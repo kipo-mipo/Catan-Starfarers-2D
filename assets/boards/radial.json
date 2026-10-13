@@ -1,0 +1,180 @@
+{
+  "connections": [],
+  "edges": [],
+  "hexes": [
+    {
+      "coord": {
+        "q": 0,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 1,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 0,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": -1,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": -1,
+        "r": 0
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 0,
+        "r": 0
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 1,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 1,
+        "r": 0
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 2,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 2,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": -1,
+        "r": 1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 0,
+        "r": 1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 2,
+        "r": 0
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 1,
+        "r": 1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 0,
+        "r": 2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": -1,
+        "r": 2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": -2,
+        "r": 2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": -2,
+        "r": 1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": -2,
+        "r": 0
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    }
+  ],
+  "name": "Radial - six arms",
+  "version": 1,
+  "vertices": []
+}

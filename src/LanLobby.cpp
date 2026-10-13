@@ -1,0 +1,526 @@
+#include "LanLobby.hpp"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <cerrno>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <iomanip>
+#include <random>
+#include <sstream>
+#include <utility>
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+#ifdef _WIN32
+using Socket = SOCKET;
+using AddressSize = int;
+constexpr Socket invalidSocket = INVALID_SOCKET;
+void closeSocket(Socket s) { if (s != invalidSocket) closesocket(s); }
+bool pending() { const int e = WSAGetLastError(); return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
+bool nonblocking(Socket s) { u_long mode = 1; return ioctlsocket(s, FIONBIO, &mode) == 0; }
+#else
+using Socket = int;
+using AddressSize = socklen_t;
+constexpr Socket invalidSocket = -1;
+void closeSocket(Socket s) { if (s != invalidSocket) close(s); }
+bool pending() { return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINPROGRESS; }
+bool nonblocking(Socket s) { return fcntl(s, F_SETFL, O_NONBLOCK) == 0; }
+#endif
+struct SocketOwner
+{
+    Socket value = invalidSocket;
+    ~SocketOwner() { closeSocket(value); }
+    SocketOwner() = default;
+    SocketOwner(const SocketOwner&) = delete;
+    SocketOwner& operator=(const SocketOwner&) = delete;
+    SocketOwner(SocketOwner&& other) noexcept : value(std::exchange(other.value, invalidSocket)) {}
+    SocketOwner& operator=(SocketOwner&& other) noexcept
+    {
+        if (this != &other) reset(std::exchange(other.value, invalidSocket));
+        return *this;
+    }
+    void reset(Socket s = invalidSocket) { closeSocket(value); value = s; }
+};
+bool option(Socket s, int name)
+{
+    const int yes = 1;
+    return setsockopt(s, SOL_SOCKET, name, reinterpret_cast<const char*>(&yes), sizeof(yes)) == 0;
+}
+sockaddr_in address(std::uint16_t port, unsigned long ip = INADDR_ANY)
+{
+    sockaddr_in result{};
+    result.sin_family = AF_INET;
+    result.sin_port = htons(port);
+    result.sin_addr.s_addr = htonl(ip);
+    return result;
+}
+bool openSocket(SocketOwner& socket, int type)
+{
+    socket.reset(::socket(AF_INET, type, 0));
+    if (socket.value == invalidSocket || !nonblocking(socket.value)) return false;
+#ifdef SO_NOSIGPIPE
+    option(socket.value, SO_NOSIGPIPE);
+#endif
+    return true;
+}
+int sendBytes(Socket socket, const std::string& text)
+{
+#ifdef MSG_NOSIGNAL
+    constexpr int flags = MSG_NOSIGNAL;
+#else
+    constexpr int flags = 0;
+#endif
+    return send(socket, text.data(), static_cast<int>(text.size()), flags);
+}
+struct Peer
+{
+    SocketOwner socket;
+    int id = 0; // Zero until the protocol handshake succeeds.
+    std::string input;
+    std::string output;
+    Clock::time_point lastReceived = Clock::now();
+};
+bool flush(Peer& peer)
+{
+    if (peer.output.size() > 4096) return false;
+    if (peer.output.empty()) return true;
+    const int sent = sendBytes(peer.socket.value, peer.output);
+    if (sent > 0) peer.output.erase(0, static_cast<std::size_t>(sent));
+    return sent > 0 || (sent < 0 && pending());
+}
+// Bounded work and buffering keep a stalled or malformed peer off the UI thread.
+bool receive(Peer& peer)
+{
+    char bytes[512];
+    const int count = recv(peer.socket.value, bytes, sizeof(bytes), 0);
+    if (count == 0) return false;
+    if (count < 0) return pending();
+    peer.lastReceived = Clock::now();
+    peer.input.append(bytes, static_cast<std::size_t>(count));
+    return peer.input.size() <= 1024;
+}
+bool takeLine(Peer& peer, std::string& line)
+{
+    const auto end = peer.input.find('\n');
+    if (end == std::string::npos) return false;
+    line = peer.input.substr(0, end);
+    peer.input.erase(0, end + 1);
+    return true;
+}
+bool validName(const std::string& name)
+{
+    return !name.empty() && name.size() <= LanLobby::maxNameLength
+        && name.find_first_not_of(' ') != std::string::npos
+        && std::all_of(name.begin(), name.end(), [](unsigned char c) { return c >= 32 && c <= 126; });
+}
+std::string identityText(const LobbyPlayer& player)
+{
+    std::ostringstream text;
+    text << ' ' << std::quoted(player.name) << ' ' << static_cast<int>(player.color.r)
+         << ' ' << static_cast<int>(player.color.g) << ' ' << static_cast<int>(player.color.b);
+    return text.str();
+}
+bool readIdentity(std::istream& packet, LobbyPlayer& player)
+{
+    int r = 0, g = 0, b = 0;
+    if (!(packet >> std::quoted(player.name) >> r >> g >> b) || !validName(player.name)
+        || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return false;
+    player.color = {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), static_cast<std::uint8_t>(b)};
+    return true;
+}
+}
+
+struct LanLobby::Impl
+{
+    explicit Impl(std::uint16_t port) : discoveryPort(port)
+    {
+#ifdef _WIN32
+        WSADATA data{};
+        networkReady = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+#endif
+        std::random_device random;
+        sessionId = (static_cast<std::uint64_t>(random()) << 32) | random();
+    }
+    ~Impl()
+    {
+        clear();
+#ifdef _WIN32
+        if (networkReady) WSACleanup();
+#endif
+    }
+    bool networkReady = true;
+    const std::uint16_t discoveryPort;
+    std::uint64_t sessionId = 0;
+    State state = State::Idle;
+    std::string message = "Join or host a game on your local network.";
+    SocketOwner discovery, advertisement, listener;
+    Peer server;
+    std::vector<Peer> peers;
+    unsigned int playerMask = 0;
+    int localId = 0;
+    bool started = false;
+    GameSettings settings;
+    std::array<LobbyPlayer, maxPlayers> identities{};
+    LobbyPlayer localIdentity;
+    bool identityDirty = false;
+    std::uint16_t gamePort = 0;
+    Clock::time_point deadline{}, nextQuery{}, nextHeartbeat{};
+
+    void clear()
+    {
+        discovery.reset(); advertisement.reset(); listener.reset();
+        server = Peer{}; peers.clear();
+        playerMask = 0; localId = 0; started = false;
+        settings = GameSettings{};
+        identities = {};
+        identityDirty = false;
+    }
+    void fail(const std::string& reason)
+    {
+        clear(); state = State::Error; message = reason;
+    }
+    void search()
+    {
+        clear();
+        if (!networkReady || !openSocket(discovery, SOCK_DGRAM)
+            || !option(discovery.value, SO_BROADCAST))
+        {
+            fail("Could not initialize LAN discovery. Try again."); return;
+        }
+        const auto endpoint = address(0);
+        if (bind(discovery.value, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != 0)
+        {
+            fail("Could not open LAN discovery. Try again."); return;
+        }
+        state = State::Searching;
+        message = "Searching for a LAN lobby...";
+        deadline = Clock::now() + 1500ms + std::chrono::milliseconds(sessionId % 500);
+        nextQuery = nextHeartbeat = Clock::now();
+    }
+    void host()
+    {
+        if (!openSocket(listener, SOCK_STREAM) || !openSocket(advertisement, SOCK_DGRAM)
+            || !option(advertisement.value, SO_REUSEADDR))
+        {
+            fail("Could not create a LAN lobby."); return;
+        }
+        auto tcp = address(0);
+        auto udp = address(discoveryPort);
+        if (bind(listener.value, reinterpret_cast<const sockaddr*>(&tcp), sizeof(tcp)) != 0
+            || listen(listener.value, maxPlayers) != 0
+            || bind(advertisement.value, reinterpret_cast<const sockaddr*>(&udp), sizeof(udp)) != 0)
+        {
+            fail("Could not host. The LAN port may be in use. Try again."); return;
+        }
+        AddressSize size = sizeof(tcp);
+        if (getsockname(listener.value, reinterpret_cast<sockaddr*>(&tcp), &size) != 0)
+        {
+            fail("Could not read the lobby address."); return;
+        }
+        gamePort = ntohs(tcp.sin_port);
+        state = State::Hosting; localId = 1; playerMask = 1;
+        identities[0] = localIdentity;
+        identities[0].id = 1;
+        message = "Hosting a LAN lobby. Waiting for players...";
+    }
+    void connectTo(sockaddr_in endpoint)
+    {
+        advertisement.reset(); listener.reset(); peers.clear();
+        playerMask = 0; localId = 0;
+        identities = {};
+        server = Peer{};
+        if (!openSocket(server.socket, SOCK_STREAM)) { search(); return; }
+        const int result = connect(server.socket.value, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint));
+        if (result != 0 && !pending()) { search(); return; }
+        state = State::Connecting;
+        message = "Connecting to the LAN host...";
+        deadline = Clock::now() + 3s;
+    }
+    void discover()
+    {
+        const auto now = Clock::now();
+        if (now >= nextQuery && (state == State::Searching || (state == State::Hosting && playerMask == 1)))
+        {
+            const std::string query = "CSF3 DISCOVER";
+            for (auto ip : std::array<unsigned long, 2>{INADDR_BROADCAST, INADDR_LOOPBACK})
+            {
+                const auto target = address(discoveryPort, ip);
+                sendto(discovery.value, query.data(), static_cast<int>(query.size()), 0,
+                       reinterpret_cast<const sockaddr*>(&target), sizeof(target));
+            }
+            nextQuery = now + 300ms;
+        }
+        for (int i = 0; i < 32; ++i)
+        {
+            char buffer[128]; sockaddr_in from{}; AddressSize size = sizeof(from);
+            const int count = recvfrom(discovery.value, buffer, sizeof(buffer), 0,
+                                       reinterpret_cast<sockaddr*>(&from), &size);
+            if (count < 0) break;
+            std::istringstream packet(std::string(buffer, static_cast<std::size_t>(count)));
+            std::string magic, kind, extra; std::uint64_t id = 0; unsigned int port = 0;
+            if (!(packet >> magic >> kind >> id >> port) || packet >> extra
+                || magic != "CSF3" || kind != "OFFER" || port == 0 || port > 65535 || id == sessionId) continue;
+            // Two simultaneous hosts converge while still alone; populated lobbies never migrate.
+            if (state == State::Searching || (state == State::Hosting && playerMask == 1 && peers.empty() && id < sessionId))
+            {
+                from.sin_port = htons(static_cast<std::uint16_t>(port));
+                connectTo(from); return;
+            }
+        }
+        if (state != State::Hosting) return;
+        for (int i = 0; i < 32; ++i)
+        {
+            char buffer[128]; sockaddr_in from{}; AddressSize size = sizeof(from);
+            const int count = recvfrom(advertisement.value, buffer, sizeof(buffer), 0,
+                                       reinterpret_cast<sockaddr*>(&from), &size);
+            if (count < 0) break;
+            if (std::string(buffer, static_cast<std::size_t>(count)) != "CSF3 DISCOVER"
+                || started || std::popcount(playerMask) >= maxPlayers) continue;
+            const std::string offer = "CSF3 OFFER " + std::to_string(sessionId) + " " + std::to_string(gamePort);
+            sendto(advertisement.value, offer.data(), static_cast<int>(offer.size()), 0,
+                   reinterpret_cast<const sockaddr*>(&from), size);
+        }
+    }
+    void broadcastState()
+    {
+        std::string values;
+        for (const auto& spec : gameSettingSpecs)
+            values += " " + std::to_string(settings.*(spec.value));
+        for (int id = 1; id <= maxPlayers; ++id)
+            if (playerMask & (1u << (id - 1))) values += identityText(identities[id - 1]);
+        for (auto& peer : peers)
+            if (peer.id != 0)
+                peer.output += "CSF3 STATE " + std::to_string(peer.id) + " "
+                    + std::to_string(started ? 1 : 0) + " " + std::to_string(playerMask) + values + "\n";
+    }
+    void updateHost()
+    {
+        bool changed = std::exchange(identityDirty, false);
+        for (int i = 0; i < 16; ++i)
+        {
+            Socket socket = accept(listener.value, nullptr, nullptr);
+            if (socket == invalidSocket) break;
+            if (started || peers.size() >= 16 || !nonblocking(socket)) { closeSocket(socket); continue; }
+#ifdef SO_NOSIGPIPE
+            option(socket, SO_NOSIGPIPE);
+#endif
+            Peer peer; peer.socket.reset(socket); peers.push_back(std::move(peer));
+        }
+        for (auto it = peers.begin(); it != peers.end();)
+        {
+            bool alive = receive(*it) && Clock::now() - it->lastReceived < (it->id == 0 ? 3s : 5s);
+            std::string line;
+            while (alive && takeLine(*it, line))
+            {
+                std::istringstream packet(line);
+                std::string magic, kind, extra;
+                packet >> magic >> kind;
+                if (magic != "CSF3") { alive = false; break; }
+                if (it->id == 0 && kind == "JOIN")
+                {
+                    LobbyPlayer identity;
+                    if (!readIdentity(packet, identity) || packet >> extra) { alive = false; break; }
+                    if (started || std::popcount(playerMask) >= maxPlayers) { alive = false; break; }
+                    for (int id = 2; id <= maxPlayers; ++id)
+                        if ((playerMask & (1u << (id - 1))) == 0) { it->id = id; break; }
+                    playerMask |= 1u << (it->id - 1); changed = true;
+                    identity.id = it->id;
+                    identities[it->id - 1] = identity;
+                }
+                else if (it->id != 0 && kind == "IDENTITY")
+                {
+                    LobbyPlayer identity;
+                    if (!readIdentity(packet, identity) || packet >> extra) { alive = false; break; }
+                    // Socket ownership determines the slot; clients cannot rename another player.
+                    if (!started)
+                    {
+                        identity.id = it->id;
+                        identities[it->id - 1] = identity;
+                        changed = true;
+                    }
+                }
+                else if (it->id == 0 || line != "CSF3 KEEP") alive = false;
+            }
+            if (alive) alive = flush(*it);
+            if (!alive)
+            {
+                if (it->id != 0)
+                {
+                    playerMask &= ~(1u << (it->id - 1)); changed = true;
+                    identities[it->id - 1] = LobbyPlayer{};
+                    // Gameplay recovery is not implemented; return everyone to the lobby.
+                    started = false;
+                }
+                it = peers.erase(it);
+            }
+            else ++it;
+        }
+        if (changed || Clock::now() >= nextHeartbeat)
+        {
+            broadcastState(); nextHeartbeat = Clock::now() + 1s;
+        }
+        message = started ? "Match started." : (std::popcount(playerMask) >= minPlayers
+            ? "Lobby ready. The host can start the match." : "Waiting for at least one more player...");
+    }
+    void updateClient()
+    {
+        if (state == State::Connecting && server.id == 0)
+        {
+            fd_set writable, errors; FD_ZERO(&writable); FD_ZERO(&errors);
+            FD_SET(server.socket.value, &writable); FD_SET(server.socket.value, &errors);
+            timeval timeout{};
+            const int ready = select(static_cast<int>(server.socket.value + 1), nullptr, &writable, &errors, &timeout);
+            if (ready < 0 || FD_ISSET(server.socket.value, &errors)) { search(); return; }
+            if (!FD_ISSET(server.socket.value, &writable))
+            {
+                if (Clock::now() >= deadline) search();
+                return;
+            }
+            int error = 0; AddressSize size = sizeof(error);
+            if (getsockopt(server.socket.value, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) != 0 || error != 0)
+            { search(); return; }
+            server.output = "CSF3 JOIN" + identityText(localIdentity) + "\n";
+            identityDirty = false;
+            // id -1 means TCP connected, awaiting the first authoritative snapshot.
+            server.id = -1;
+        }
+        if (!flush(server) || !receive(server) || Clock::now() - server.lastReceived >= 5s)
+        {
+            if (state == State::Connecting) search();
+            else fail("The host disconnected. Use Auto Host / Join to reconnect.");
+            return;
+        }
+        std::string line;
+        while (takeLine(server, line))
+        {
+            std::istringstream packet(line); std::string magic, kind, extra;
+            int id = 0, playing = 0; unsigned int mask = 0;
+            if (!(packet >> magic >> kind >> id >> playing >> mask)
+                || magic != "CSF3" || kind != "STATE" || id < 2 || id > maxPlayers
+                || (playing != 0 && playing != 1) || mask > 63 || !(mask & 1u)
+                || !(mask & (1u << (id - 1))) || (playing && std::popcount(mask) < minPlayers)
+                || (localId != 0 && localId != id))
+            { fail("Invalid response from the LAN host. Try again."); return; }
+            GameSettings receivedSettings;
+            for (const auto& spec : gameSettingSpecs)
+            {
+                if (!(packet >> receivedSettings.*(spec.value)))
+                { fail("Invalid settings from the LAN host. Try again."); return; }
+            }
+            std::array<LobbyPlayer, maxPlayers> receivedIdentities{};
+            for (int slot = 1; slot <= maxPlayers; ++slot)
+            {
+                if (!(mask & (1u << (slot - 1)))) continue;
+                auto& identity = receivedIdentities[slot - 1];
+                identity.id = slot;
+                if (!readIdentity(packet, identity))
+                { fail("Invalid player identity from the LAN host. Try again."); return; }
+            }
+            if (packet >> extra || !validGameSettings(receivedSettings)
+                || (started && playing && receivedIdentities != identities)
+                || (started && playing && receivedSettings != settings))
+            { fail("Invalid settings from the LAN host. Try again."); return; }
+            // Commit settings and start flag together, after the entire snapshot validates.
+            settings = receivedSettings;
+            identities = receivedIdentities;
+            localId = id; playerMask = mask; started = playing != 0;
+            state = State::Joined;
+            message = started ? "Match started." : "Connected. Waiting for the host to start.";
+        }
+        if (state == State::Connecting && Clock::now() >= deadline) { search(); return; }
+        if (state == State::Joined && identityDirty)
+        {
+            if (!started) server.output += "CSF3 IDENTITY" + identityText(localIdentity) + "\n";
+            identityDirty = false;
+        }
+        if (state == State::Joined && Clock::now() >= nextHeartbeat)
+        {
+            server.output += "CSF3 KEEP\n"; nextHeartbeat = Clock::now() + 1s;
+        }
+    }
+};
+
+LanLobby::LanLobby(std::uint16_t port) : impl(std::make_unique<Impl>(port)) {}
+LanLobby::~LanLobby() = default;
+void LanLobby::begin() { impl->search(); }
+void LanLobby::leave()
+{
+    impl->clear(); impl->state = State::Idle;
+    impl->message = "Join or host a game on your local network.";
+}
+void LanLobby::update()
+{
+    if (impl->state == State::Idle || impl->state == State::Error) return;
+    impl->discover();
+    if (impl->state == State::Searching && Clock::now() >= impl->deadline) impl->host();
+    if (impl->state == State::Hosting) impl->updateHost();
+    else if (impl->state == State::Connecting || impl->state == State::Joined)
+        impl->updateClient();
+}
+bool LanLobby::canStart() const
+{
+    const int count = std::popcount(impl->playerMask);
+    return impl->state == State::Hosting && !impl->started && count >= minPlayers && count <= maxPlayers;
+}
+bool LanLobby::startMatch()
+{
+    if (!canStart()) return false;
+    impl->started = true; impl->broadcastState(); return true;
+}
+bool LanLobby::setSettings(const GameSettings& settings)
+{
+    if (impl->state != State::Hosting || impl->started || !validGameSettings(settings)) return false;
+    if (impl->settings != settings)
+    {
+        impl->settings = settings;
+        impl->broadcastState();
+    }
+    return true;
+}
+const GameSettings& LanLobby::settings() const { return impl->settings; }
+bool LanLobby::setIdentity(const std::string& name, PlayerColor color)
+{
+    if (impl->started || !validName(name)) return false;
+    if (impl->localIdentity.name == name && impl->localIdentity.color == color) return true;
+    impl->localIdentity.name = name;
+    impl->localIdentity.color = color;
+    impl->identityDirty = true;
+    if (impl->state == State::Hosting)
+    {
+        impl->identities[0] = impl->localIdentity;
+        impl->identities[0].id = 1;
+    }
+    return true;
+}
+std::vector<LobbyPlayer> LanLobby::roster() const
+{
+    std::vector<LobbyPlayer> result;
+    for (int id : players()) result.push_back(impl->identities[id - 1]);
+    return result;
+}
+bool LanLobby::matchStarted() const { return impl->started; }
+LanLobby::State LanLobby::state() const { return impl->state; }
+int LanLobby::localPlayerId() const { return impl->localId; }
+const std::string& LanLobby::status() const { return impl->message; }
+std::vector<int> LanLobby::players() const
+{
+    std::vector<int> result;
+    for (int id = 1; id <= maxPlayers; ++id)
+        if (impl->playerMask & (1u << (id - 1))) result.push_back(id);
+    return result;
+}

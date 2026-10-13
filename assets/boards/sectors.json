@@ -1,0 +1,599 @@
+{
+  "version": 2,
+  "connections": [
+    {
+      "to": {
+        "kind": "vertex",
+        "coord": {
+          "y": 14,
+          "x": 4
+        }
+      },
+      "type": "Wormhole",
+      "from": {
+        "kind": "vertex",
+        "coord": {
+          "y": -14,
+          "x": -4
+        }
+      }
+    }
+  ],
+  "sectors": [
+    {
+      "node": {
+        "y": -1,
+        "x": -5
+      },
+      "type": "OneStar"
+    },
+    {
+      "node": {
+        "y": -1,
+        "x": 1
+      },
+      "type": "StartingPlanet"
+    },
+    {
+      "node": {
+        "y": -1,
+        "x": 7
+      },
+      "type": "TwoStar"
+    }
+  ],
+  "vertices": [],
+  "edges": [],
+  "hexes": [
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": -4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 1,
+        "q": -4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 2,
+        "q": -4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 3,
+        "q": -4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 4,
+        "q": -4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -1,
+        "q": -3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": -3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 1,
+        "q": -3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 2,
+        "q": -3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 3,
+        "q": -3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 4,
+        "q": -3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -2,
+        "q": -2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -1,
+        "q": -2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": -2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 1,
+        "q": -2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 2,
+        "q": -2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 3,
+        "q": -2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 4,
+        "q": -2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -3,
+        "q": -1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -2,
+        "q": -1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -1,
+        "q": -1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": -1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 1,
+        "q": -1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 2,
+        "q": -1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 3,
+        "q": -1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 4,
+        "q": -1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -4,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -3,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -2,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -1,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 1,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 2,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 3,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 4,
+        "q": 0
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -4,
+        "q": 1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -3,
+        "q": 1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -2,
+        "q": 1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -1,
+        "q": 1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": 1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 1,
+        "q": 1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 2,
+        "q": 1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 3,
+        "q": 1
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -4,
+        "q": 2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -3,
+        "q": 2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -2,
+        "q": 2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -1,
+        "q": 2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": 2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 1,
+        "q": 2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 2,
+        "q": 2
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -4,
+        "q": 3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -3,
+        "q": 3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -2,
+        "q": 3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -1,
+        "q": 3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": 3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 1,
+        "q": 3
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -4,
+        "q": 4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -3,
+        "q": 4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -2,
+        "q": 4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": -1,
+        "q": 4
+      },
+      "name": ""
+    },
+    {
+      "type": "sector",
+      "startingSector": false,
+      "coord": {
+        "r": 0,
+        "q": 4
+      },
+      "name": ""
+    }
+  ],
+  "name": "Node sectors and wormhole"
+}

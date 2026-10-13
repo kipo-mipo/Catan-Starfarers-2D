@@ -1,0 +1,1379 @@
+{
+  "connections": [],
+  "edges": [
+    {
+      "a": {
+        "x": 1,
+        "y": -1
+      },
+      "b": {
+        "x": 1,
+        "y": 1
+      },
+      "label": "Shared boundary"
+    }
+  ],
+  "hexes": [
+    {
+      "coord": {
+        "q": 0,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 0,
+        "r": 0
+      },
+      "name": "",
+      "startingSector": true,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 1,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 1,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 1,
+        "r": 0
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 2,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 2,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 1,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 2,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 2,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 2,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 3,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 3,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 3,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -10
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -10
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 3,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -1
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 15,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 15,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 16,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 16,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 17,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 17,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 18,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 17,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 16,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 15,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -9
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 3,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 3,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 3,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 4,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 5,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 6,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 7,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 15,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 16,
+        "r": -8
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 16,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 15,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -7
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 15,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 15,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 14,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 13,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 12,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -6
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -5
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -4
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 11,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 10,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 9,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -3
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    },
+    {
+      "coord": {
+        "q": 8,
+        "r": -2
+      },
+      "name": "",
+      "startingSector": false,
+      "type": "sector"
+    }
+  ],
+  "name": "Classic - 19 hexes",
+  "sectors": [
+    {
+      "node": {
+        "x": 0,
+        "y": -2
+      },
+      "type": "StartingPlanet"
+    },
+    {
+      "node": {
+        "x": 0,
+        "y": -28
+      },
+      "type": "StartingPlanet"
+    },
+    {
+      "node": {
+        "x": 0,
+        "y": -20
+      },
+      "type": "StartingPlanet"
+    },
+    {
+      "node": {
+        "x": 0,
+        "y": -10
+      },
+      "type": "StartingPlanet"
+    },
+    {
+      "node": {
+        "x": 8,
+        "y": -26
+      },
+      "type": "OneStar"
+    },
+    {
+      "node": {
+        "x": 7,
+        "y": -17
+      },
+      "type": "OneStar"
+    },
+    {
+      "node": {
+        "x": 11,
+        "y": -13
+      },
+      "type": "OneStar"
+    },
+    {
+      "node": {
+        "x": 12,
+        "y": -22
+      },
+      "type": "OneStar"
+    },
+    {
+      "node": {
+        "x": 8,
+        "y": -4
+      },
+      "type": "OneStar"
+    },
+    {
+      "node": {
+        "x": 13,
+        "y": -5
+      },
+      "type": "OneStar"
+    },
+    {
+      "node": {
+        "x": 17,
+        "y": -13
+      },
+      "type": "TwoStar"
+    },
+    {
+      "node": {
+        "x": 16,
+        "y": -26
+      },
+      "type": "OneStar"
+    },
+    {
+      "node": {
+        "x": 21,
+        "y": -17
+      },
+      "type": "TwoStar"
+    },
+    {
+      "node": {
+        "x": 21,
+        "y": -25
+      },
+      "type": "TwoStar"
+    },
+    {
+      "node": {
+        "x": 26,
+        "y": -26
+      },
+      "type": "TwoStar"
+    },
+    {
+      "node": {
+        "x": 26,
+        "y": -14
+      },
+      "type": "TwoStar"
+    },
+    {
+      "node": {
+        "x": 26,
+        "y": -4
+      },
+      "type": "TwoStar"
+    },
+    {
+      "node": {
+        "x": 22,
+        "y": -8
+      },
+      "type": "TwoStar"
+    },
+    {
+      "node": {
+        "x": 18,
+        "y": -4
+      },
+      "type": "OneStar"
+    }
+  ],
+  "version": 2,
+  "vertices": [
+    {
+      "coord": {
+        "x": 1,
+        "y": -1
+      },
+      "label": "Three-way junction"
+    }
+  ]
+}

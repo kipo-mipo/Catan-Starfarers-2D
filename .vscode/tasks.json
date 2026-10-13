@@ -1,0 +1,51 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build MyGame",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${workspaceFolder}/build",
+                "--config",
+                "Debug",
+                "--target",
+                "MyGame"
+            ],
+            "problemMatcher": ["$msCompile"],
+            "group": "build"
+        },
+        {
+            "label": "Build BoardEditor",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${workspaceFolder}/build",
+                "--config",
+                "Debug",
+                "--target",
+                "BoardEditor"
+            ],
+            "problemMatcher": ["$msCompile"],
+            "group": "build"
+        },
+        {
+            "label": "Run MyGame (No Debugger)",
+            "type": "shell",
+            "command": "${workspaceFolder}/build/Debug/MyGame.exe",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "panel": "new",
+                "reveal": "never"
+            },
+            "runOptions": {
+                "instanceLimit": 20
+            }
+        }
+    ]
+}

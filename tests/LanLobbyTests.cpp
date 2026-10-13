@@ -1,0 +1,203 @@
+#include "LanLobby.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <set>
+#include <thread>
+#include <vector>
+
+using namespace std::chrono_literals;
+void check(bool condition, const char* message)
+{
+    if (!condition) { std::cerr << message << '\n'; std::exit(1); }
+}
+template<class Predicate>
+void pump(const std::vector<LanLobby*>& lobbies, Predicate done, const char* message,
+          std::chrono::seconds timeout = 8s)
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    do
+    {
+        for (auto* lobby : lobbies) lobby->update();
+        if (done()) return;
+        std::this_thread::sleep_for(5ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    for (auto* lobby : lobbies) std::cerr << lobby->status() << '\n';
+    check(false, message);
+}
+
+int main()
+{
+    // A separate discovery port prevents tests from joining a running game.
+    constexpr std::uint16_t port = 45874;
+    LanLobby host(port);
+    check(host.setIdentity("Kiera \"Star\" \\ Captain", {10, 180, 255}), "Allow names with spaces, quotes and backslashes");
+    check(!host.setIdentity("", {0, 0, 0}) && !host.setIdentity("   ", {0, 0, 0})
+        && !host.setIdentity(std::string(25, 'x'), {0, 0, 0})
+        && !host.setIdentity("Bad\nName", {0, 0, 0}), "Reject empty, long and control-character names");
+    std::vector<LanLobby*> active{&host};
+    host.begin();
+    pump(active, [&] { return host.state() == LanLobby::State::Hosting; }, "Auto-host failed");
+    check(host.players() == std::vector<int>{1}, "The host must occupy one slot");
+    check(host.roster()[0] == LobbyPlayer{1, "Kiera \"Star\" \\ Captain", {10, 180, 255}},
+        "Hosting must retain the local identity");
+    check(!host.canStart() && !host.startMatch(), "One player must not start");
+
+    GameSettings chosen;
+    chosen.victoryPointsToWin = 25;
+    chosen.startingCannons = 6;
+    chosen.startingBoosters = 5;
+    chosen.startingFreightPods = 4;
+    chosen.startingOre = 10;
+    chosen.startingFuel = 9;
+    chosen.startingCarbon = 8;
+    chosen.startingFood = 7;
+    chosen.startingGoods = 6;
+    check(host.setSettings(chosen), "Host should edit settings before players join");
+    for (const auto& spec : gameSettingSpecs)
+    {
+        auto invalid = chosen;
+        invalid.*(spec.value) = spec.minimum - 1;
+        check(!host.setSettings(invalid), "Settings below the hard cap must fail");
+        invalid.*(spec.value) = spec.maximum + 1;
+        check(!host.setSettings(invalid), "Settings above the hard cap must fail");
+        check(host.settings() == chosen, "Invalid edits must preserve the previous settings");
+    }
+
+    std::vector<std::unique_ptr<LanLobby>> clients;
+    for (int count = 2; count <= LanLobby::maxPlayers; ++count)
+    {
+        clients.push_back(std::make_unique<LanLobby>(port));
+        check(clients.back()->setIdentity("Pilot " + std::to_string(count), {255, 40, 90}), "Choose identity before joining");
+        active.push_back(clients.back().get());
+        clients.back()->begin();
+        pump(active, [&] {
+            return std::all_of(active.begin(), active.end(), [&](const auto* lobby) {
+                return lobby->players().size() == static_cast<std::size_t>(count);
+            });
+        }, "Auto-join or roster synchronization failed");
+        check(host.canStart(), "Host should be able to start with 2-6 players");
+        check(!clients.back()->startMatch(), "Clients must not start a match");
+        check(clients.back()->settings() == chosen, "New clients must receive all host settings");
+        check(!clients.back()->setSettings(GameSettings{}), "Clients must not edit settings");
+        check(clients.back()->roster() == host.roster(), "New clients must receive the complete identities");
+        check(host.roster().back().name == "Pilot " + std::to_string(count), "Join must publish chosen name");
+    }
+    std::set<int> ids;
+    for (const auto* lobby : active) ids.insert(lobby->localPlayerId());
+    check(ids == std::set<int>({1, 2, 3, 4, 5, 6}), "Players need unique host-assigned slots");
+    const auto originalHost = host.roster().front();
+    for (int i = 0; i < 200; ++i)
+        check(clients.front()->setIdentity("Edited " + std::to_string(i), {0, 0, 0}), "Allow rapid client edits");
+    pump(active, [&] {
+        return host.roster()[1].name == "Edited 199"
+            && std::all_of(active.begin(), active.end(), [&](auto* l) { return l->roster() == host.roster(); });
+    }, "Name and RGB edits must synchronize to all six players");
+    check(host.roster()[1].color == PlayerColor{0, 0, 0}, "Black is a valid RGB player color");
+    check(host.roster()[0] == originalHost, "A client edit must preserve the host identity");
+    check(host.setIdentity(std::string(24, 'H'), {255, 255, 255}), "Host may choose a maximum-length name");
+    pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) {
+        return l->roster() == host.roster();
+    }); }, "Host identity must synchronize");
+
+    // A full lobby must not advertise an available seat.
+    LanLobby extra(port); extra.begin(); active.push_back(&extra);
+    pump(active, [&] { return extra.state() == LanLobby::State::Hosting; }, "Seventh player should host a separate lobby");
+    check(host.players().size() == 6 && extra.players().size() == 1, "Lobby exceeded six players");
+    extra.leave(); active.pop_back();
+
+    chosen.startingFreightPods = 5;
+    chosen.victoryPointsToWin = 5;
+    check(host.setSettings(chosen), "Host should edit a populated lobby");
+    pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) {
+        return l->settings() == chosen;
+    }); }, "Settings edits were not synchronized before start");
+    chosen.startingFood = 10;
+    check(host.setSettings(chosen), "Host should edit immediately before start");
+    check(host.startMatch(), "Six players should start");
+    pump(active, [&] { return std::all_of(active.begin(), active.end(), [](auto* l) { return l->matchStarted(); }); },
+         "Start was not synchronized");
+    check(!host.startMatch(), "Already started match cannot start again");
+    for (const auto* lobby : active)
+        check(lobby->settings() == chosen, "Start must use the latest host settings everywhere");
+    check(!host.setSettings(GameSettings{}), "Settings must freeze once a match starts");
+    const auto finalizedRoster = host.roster();
+    for (auto* lobby : active)
+    {
+        check(lobby->roster() == finalizedRoster, "Start must preserve the final identities everywhere");
+        check(!lobby->setIdentity("Too late", {1, 2, 3}), "Identity edits must freeze at start");
+    }
+
+    clients.back()->leave();
+    pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
+        && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");
+    clients.back()->begin();
+    pump(active, [&] { return clients.back()->state() == LanLobby::State::Joined && host.players().size() == 6; },
+         "Vacated slot was not reusable");
+    pump(active, [&] { return clients.back()->roster() == host.roster(); }, "Rejoined roster must synchronize");
+    check(host.roster().back().name == "Pilot 6", "Rejoining must preserve the player's chosen identity");
+    host.leave();
+    check(host.settings() == GameSettings{}, "Leaving must reset settings for the next lobby");
+    pump(active, [&] { return std::all_of(clients.begin(), clients.end(), [](const auto& l) {
+        return l->state() == LanLobby::State::Error && l->players().empty();
+    }); }, "Host loss did not clear clients");
+    for (const auto& client : clients)
+        check(client->settings() == GameSettings{}, "Host loss must clear the old settings");
+
+    // Starting together must converge on one host, including multiple local instances.
+    LanLobby a(port), b(port), c(port);
+    a.begin(); b.begin(); c.begin();
+    pump({&a, &b, &c}, [&] { return a.players().size() == 3 && b.players().size() == 3 && c.players().size() == 3; },
+         "Simultaneous discovery did not converge");
+    const int hosts = (a.state() == LanLobby::State::Hosting) + (b.state() == LanLobby::State::Hosting)
+        + (c.state() == LanLobby::State::Hosting);
+    check(hosts == 1, "There should be exactly one host");
+    a.leave(); b.leave(); c.leave();
+    a.begin(); a.leave();
+    check(a.state() == LanLobby::State::Idle && a.players().empty(), "Cancel must release the lobby");
+
+    // All six candidates receive an offer before the host processes their joins.
+    // Capacity must also be enforced during admission, not only in discovery.
+    host.begin();
+    active = {&host};
+    clients.clear();
+    pump(active, [&] { return host.state() == LanLobby::State::Hosting; }, "Host restart failed");
+    for (int i = 0; i < 6; ++i)
+    {
+        clients.push_back(std::make_unique<LanLobby>(port));
+        active.push_back(clients.back().get());
+        clients.back()->begin();
+    }
+    pump(active, [&] {
+        for (const auto* lobby : active)
+            check(lobby->players().size() <= 6, "Concurrent joins exceeded capacity");
+        return host.players().size() == 6
+            && std::count_if(clients.begin(), clients.end(), [](const auto& lobby) {
+                return lobby->state() == LanLobby::State::Joined;
+            }) == 5
+            && std::count_if(clients.begin(), clients.end(), [](const auto& lobby) {
+                return lobby->state() == LanLobby::State::Hosting && lobby->players().size() == 1;
+            }) == 1;
+    }, "Concurrent joins did not respect the six-player limit");
+    for (auto& client : clients) client->leave();
+    pump(active, [&] { return host.players().size() == 1; }, "Client cleanup failed");
+    clients.clear();
+    active = {&host, &a};
+    a.begin();
+    pump(active, [&] { return a.state() == LanLobby::State::Joined && host.players().size() == 2; }, "Two-player join failed");
+    check(host.startMatch(), "Exactly two players should be able to start");
+    pump(active, [&] { return a.matchStarted(); }, "Two-player start was not synchronized");
+    b.begin(); active.push_back(&b);
+    pump(active, [&] { return b.state() == LanLobby::State::Hosting; }, "A started match must not accept late joins");
+    check(host.players().size() == 2 && b.players().size() == 1, "A late join changed the started match");
+    b.leave();
+
+    // Simulate a stalled client without closing its TCP connection.
+    pump({&host}, [&] { return host.players().size() == 1 && !host.matchStarted(); }, "Silent client did not time out");
+    check(!host.canStart(), "A timed-out player must not count toward the minimum");
+    a.leave(); host.leave();
+    std::cout << "LAN lobby checks passed\n";
+}

@@ -1,0 +1,132 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(MyGame
+    VERSION 0.1.0
+    LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Keep SDL inside the project and build it with us.
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+
+add_subdirectory(external/SDL EXCLUDE_FROM_ALL)
+
+add_library(LanLobby src/LanLobby.cpp)
+target_include_directories(LanLobby PUBLIC include)
+if(WIN32)
+    target_link_libraries(LanLobby PRIVATE ws2_32)
+endif()
+
+add_executable(MyGame
+    src/main.cpp
+    src/Game.cpp
+    src/Button.cpp
+    src/Slider.cpp
+    src/SettingsPanel.cpp
+    src/LobbyIdentityPanel.cpp
+)
+
+add_library(GameLogic src/GameRules.cpp src/Player.cpp)
+target_include_directories(GameLogic PUBLIC include)
+
+target_include_directories(MyGame PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(MyGame PRIVATE
+    SDL3::SDL3
+    LanLobby
+    GameLogic
+)
+
+# Helpful compiler warnings.
+if(MSVC)
+    target_compile_options(GameLogic PRIVATE /W4 /permissive-)
+    target_compile_options(LanLobby PRIVATE /W4 /permissive-)
+    target_compile_options(MyGame PRIVATE
+        /W4
+        /permissive-
+    )
+else()
+    target_compile_options(GameLogic PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(LanLobby PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(MyGame PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+endif()
+
+include(CTest)
+
+# The reusable board library has no SDL or editor dependency.
+add_library(BoardCore
+    src/board/BoardTopology.cpp
+    src/board/BoardValidator.cpp
+    src/board/BoardSerializer.cpp
+)
+target_include_directories(BoardCore PUBLIC include)
+target_include_directories(BoardCore SYSTEM PRIVATE external/json)
+
+option(BUILD_BOARD_EDITOR "Build the standalone desktop hex board editor" ON)
+if(BUILD_BOARD_EDITOR)
+    add_library(BoardEditorImGui STATIC
+        external/imgui/imgui.cpp
+        external/imgui/imgui_draw.cpp
+        external/imgui/imgui_tables.cpp
+        external/imgui/imgui_widgets.cpp
+        external/imgui/backends/imgui_impl_sdl3.cpp
+        external/imgui/backends/imgui_impl_sdlrenderer3.cpp
+        external/imgui/misc/cpp/imgui_stdlib.cpp
+    )
+    target_include_directories(BoardEditorImGui SYSTEM PUBLIC
+        external/imgui external/imgui/backends external/imgui/misc/cpp)
+    target_link_libraries(BoardEditorImGui PUBLIC SDL3::SDL3)
+    add_executable(BoardEditor
+        tools/BoardEditor/main.cpp
+        tools/BoardEditor/EditorApp.cpp
+        tools/BoardEditor/EditorCanvas.cpp
+        tools/BoardEditor/EditorPanels.cpp
+    )
+    target_link_libraries(BoardEditor PRIVATE BoardCore BoardEditorImGui)
+    set_property(TARGET BoardEditor PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+if(MSVC)
+    target_compile_options(BoardCore PRIVATE /W4 /permissive-)
+    if(BUILD_BOARD_EDITOR)
+        target_compile_options(BoardEditor PRIVATE /W4 /permissive-)
+    endif()
+else()
+    target_compile_options(BoardCore PRIVATE -Wall -Wextra -Wpedantic)
+    if(BUILD_BOARD_EDITOR)
+        target_compile_options(BoardEditor PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endif()
+
+if(BUILD_TESTING)
+    add_executable(BoardTests tests/BoardTests.cpp)
+    target_link_libraries(BoardTests PRIVATE BoardCore)
+    target_include_directories(BoardTests PRIVATE tools/BoardEditor)
+    add_test(NAME BoardTests COMMAND BoardTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
+    add_executable(ButtonTests tests/ButtonTests.cpp src/Button.cpp)
+    target_include_directories(ButtonTests PRIVATE include)
+    target_link_libraries(ButtonTests PRIVATE SDL3::SDL3)
+    add_test(NAME ButtonTests COMMAND ButtonTests)
+    add_executable(LanLobbyTests tests/LanLobbyTests.cpp)
+    target_link_libraries(LanLobbyTests PRIVATE LanLobby)
+    add_test(NAME LanLobbyTests COMMAND LanLobbyTests)
+    set_tests_properties(LanLobbyTests PROPERTIES TIMEOUT 60)
+    add_executable(SettingsTests tests/SettingsTests.cpp src/Slider.cpp src/SettingsPanel.cpp)
+    target_include_directories(SettingsTests PRIVATE include)
+    target_link_libraries(SettingsTests PRIVATE SDL3::SDL3 GameLogic)
+    add_test(NAME SettingsTests COMMAND SettingsTests)
+    add_executable(LobbyIdentityTests tests/LobbyIdentityTests.cpp src/LobbyIdentityPanel.cpp)
+    target_include_directories(LobbyIdentityTests PRIVATE include)
+    target_link_libraries(LobbyIdentityTests PRIVATE SDL3::SDL3)
+    add_test(NAME LobbyIdentityTests COMMAND LobbyIdentityTests)
+endif()

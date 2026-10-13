@@ -1,32 +1,17 @@
-# Prerequisites
-*.d
+# CMake build output
+/build/
 
-# Compiled Object files
-*.slo
-*.lo
-*.o
+# VS Code local cache
+.vscode/.cmake/
+
+# Compiler output
 *.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
+*.o
 *.exe
-*.out
-*.app
+*.dll
+*.lib
+*.pdb
+
+# OS junk
+.DS_Store
+Thumbs.db
