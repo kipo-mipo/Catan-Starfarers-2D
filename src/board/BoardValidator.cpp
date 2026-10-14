@@ -37,7 +37,7 @@ bool BoardValidator::hasErrors(const std::vector<ValidationIssue>& issues)
     return std::any_of(issues.begin(), issues.end(), [](const auto& issue) { return issue.severity == Severity::Error; });
 }
 
-std::vector<ValidationIssue> BoardValidator::validate(const BoardDefinition& definition)
+std::vector<ValidationIssue> BoardValidator::validate(const BoardDefinition& definition, ValidationMode mode)
 {
     std::vector<ValidationIssue> issues;
     const auto error = [&](std::string message) { issues.push_back({Severity::Error, std::move(message)}); };
@@ -66,12 +66,27 @@ std::vector<ValidationIssue> BoardValidator::validate(const BoardDefinition& def
     }
     std::set<VertexCoord> sectorNodes;
     std::set<HexCoord> sectorHexes;
+    std::set<StartingTag> usedTags;
+    std::size_t startingCount = 0;
     for (const auto& sector : definition.sectors)
     {
         const auto prefix = std::string(sectorName(sector.type)) + " at (" + std::to_string(sector.node.x)
             + ", " + std::to_string(sector.node.y) + "): ";
         if (sector.type != SectorType::StartingPlanet && sector.type != SectorType::OneStar && sector.type != SectorType::TwoStar)
             error(prefix + "unsupported sector type.");
+        if (sector.type == SectorType::StartingPlanet)
+        {
+            ++startingCount;
+            if (!sector.tag)
+            {
+                if (mode == ValidationMode::Complete) error(prefix + "select a starting tag (alpha through zeta).");
+            }
+            else if (std::find(StartingTags.begin(), StartingTags.end(), *sector.tag) == StartingTags.end())
+                error(prefix + "unsupported starting tag.");
+            else if (!usedTags.insert(*sector.tag).second)
+                error(prefix + "duplicate starting tag '" + startingTagName(*sector.tag) + "'.");
+        }
+        else if (sector.tag) error(prefix + "only starting planet sectors may have starting tags.");
         if (!sectorNodes.insert(sector.node).second) error(prefix + "a node can hold only one sector.");
         const auto* node = topology.findNode(sector.node);
         if (!validVertex(sector.node) || !node || node->hexes.size() != 3)
@@ -108,8 +123,8 @@ std::vector<ValidationIssue> BoardValidator::validate(const BoardDefinition& def
         const auto key = std::minmax(connection.from, connection.to);
         if (!connectionKeys.emplace(key.first, key.second).second) error(prefix + "duplicate special connection.");
     }
-    if (std::none_of(definition.sectors.begin(), definition.sectors.end(), [](const auto& sector) { return sector.type == SectorType::StartingPlanet; }))
-        warning("No starting planet sectors placed on nodes.");
+    if (mode == ValidationMode::Complete && startingCount < 2)
+        error("A map requires at least 2 starting planet sectors with unique tags (currently " + std::to_string(startingCount) + ").");
 
     // Ordinary edge-sharing regions only. Wormholes do not imply movement rules.
     int regions = 0;

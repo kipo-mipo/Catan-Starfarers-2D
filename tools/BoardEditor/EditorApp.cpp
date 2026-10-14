@@ -120,7 +120,7 @@ void EditorApp::deleteHex(board::HexCoord coord)
 
 bool EditorApp::commitBoardEdit(board::BoardDefinition candidate)
 {
-    const auto issues = board::BoardValidator::validate(candidate);
+    const auto issues = board::BoardValidator::validate(candidate, board::ValidationMode::Editing);
     for (const auto& issue : issues)
         if (issue.severity == board::Severity::Error)
         {

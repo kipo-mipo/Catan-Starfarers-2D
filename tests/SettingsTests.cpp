@@ -69,7 +69,7 @@ int main(int argc, char** argv)
     for (std::size_t i = 0; i < gameSettingSpecs.size(); ++i)
     {
         const auto& spec = gameSettingSpecs[i];
-        const float y = 209 + static_cast<float>(i) * 52;
+        const float y = 303 + static_cast<float>(i) * 42;
         panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 1141, y));
         panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_UP, 1141, y));
         check(panel.settings().*(spec.value) == spec.maximum, "Each row must edit the correct setting to its cap");
@@ -77,10 +77,10 @@ int main(int argc, char** argv)
         panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_UP, 873, y));
         check(panel.settings().*(spec.value) == spec.minimum, "Each row must reach its minimum");
     }
-    panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 1000, 209));
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 1000, 303));
     panel.cancelInteraction();
     const auto canceled = panel.settings();
-    panel.handleEvent(mouse(SDL_EVENT_MOUSE_MOTION, 1141, 209));
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_MOTION, 1141, 303));
     check(panel.settings() == canceled, "Hiding the panel must cancel a drag");
 
     GameSettings chosen;

@@ -35,7 +35,110 @@ board::BoardDefinition makeBoard(std::initializer_list<board::HexCoord> coordina
 }
 bool hasError(const board::BoardDefinition& definition)
 {
-    return board::BoardValidator::hasErrors(board::BoardValidator::validate(definition));
+    // Geometry tests intentionally use unfinished boards. Completeness has
+    // separate tests below and is always required by the serializer.
+    return board::BoardValidator::hasErrors(board::BoardValidator::validate(definition, board::ValidationMode::Editing));
+}
+
+board::BoardDefinition completeBoard(board::BoardDefinition definition)
+{
+    using namespace board;
+    std::set<StartingTag> tags;
+    for (auto& sector : definition.sectors)
+        if (sector.type == SectorType::StartingPlanet)
+        {
+            if (!sector.tag)
+                for (const auto tag : StartingTags)
+                    if (!tags.contains(tag)) { sector.tag = tag; break; }
+            tags.insert(*sector.tag);
+        }
+    // Add remote, separated starts to persistence fixtures without changing
+    // the local geometry that each test is investigating.
+    while (tags.size() < 2)
+    {
+        const int q = 100 + 3 * static_cast<int>(tags.size());
+        definition.hexes.push_back({{q, 100}});
+        definition.hexes.push_back({{q + 1, 100}});
+        definition.hexes.push_back({{q + 1, 99}});
+        const auto tag = *std::find_if(StartingTags.begin(), StartingTags.end(), [&](auto value) { return !tags.contains(value); });
+        definition.sectors.push_back({{2 * q + 101, 299}, SectorType::StartingPlanet, tag});
+        tags.insert(tag);
+    }
+    return definition;
+}
+
+bool roundTrips(const board::BoardDefinition& definition)
+{
+    const auto complete = completeBoard(definition);
+    return board::BoardSerializer::fromJson(board::BoardSerializer::toJson(complete)) == complete;
+}
+
+void testStartingTags()
+{
+    using namespace board;
+    const auto completeError = [](const BoardDefinition& definition)
+        { return BoardValidator::hasErrors(BoardValidator::validate(definition)); };
+    BoardDefinition definition;
+    check(completeError(definition), "Zero starts fail complete-map validation");
+    check(!hasError(definition), "Empty map can still be edited");
+    rejects([&] { BoardSerializer::toJson(definition); }, "Cannot save a map with zero starts");
+    for (std::size_t i = 0; i < StartingTags.size(); ++i)
+    {
+        const int q = static_cast<int>(i) * 3;
+        definition.hexes.push_back({{q, 0}});
+        definition.hexes.push_back({{q + 1, 0}});
+        definition.hexes.push_back({{q + 1, -1}});
+        definition.sectors.push_back({{2 * q + 1, -1}, SectorType::StartingPlanet, StartingTags[i]});
+        check(!hasError(definition), "Placing each unique tag is legal while editing");
+        check(completeError(definition) == (i == 0), "Minimum two starting planets required");
+        if (i == 0) rejects([&] { BoardSerializer::toJson(definition); }, "Cannot save a map with one start");
+        else check(BoardSerializer::fromJson(BoardSerializer::toJson(definition)) == definition, "Each unique tag survives save/load");
+    }
+    auto invalid = definition;
+    invalid.sectors.back().tag = StartingTag::Alpha;
+    check(completeError(invalid) && hasError(invalid), "Duplicate tags are errors in complete and editing validation");
+    rejects([&] { BoardSerializer::toJson(invalid); }, "Duplicate tags cannot be saved");
+    invalid.sectors.back().tag = static_cast<StartingTag>(999);
+    check(completeError(invalid) && hasError(invalid), "Invalid tag enum rejected");
+    invalid = definition;
+    invalid.sectors.back().tag.reset();
+    check(completeError(invalid) && !hasError(invalid), "Missing legacy tags can be repaired but do not validate");
+    invalid = definition;
+    invalid.sectors.back().type = SectorType::OneStar;
+    check(completeError(invalid) && hasError(invalid), "Non-starting sectors cannot carry starting tags");
+    const auto original = BoardSerializer::toJson(definition);
+    auto replace = [](std::string text, const std::string& from, const std::string& to)
+    {
+        const auto pos = text.find(from);
+        check(pos != std::string::npos, "JSON tag test fixture field exists");
+        text.replace(pos, from.size(), to);
+        return text;
+    };
+    for (const auto* bad : {"alpha", "omega", "Alpha"})
+    {
+        const auto json = replace(original, "\"tag\": \"beta\"", std::string("\"tag\": \"") + bad + "\"");
+        rejects([&] { BoardSerializer::fromJson(json); }, "Duplicate and unsupported tag strings rejected on load");
+    }
+    const auto missing = replace(original, "\"tag\": \"alpha\",", "");
+    rejects([&] { BoardSerializer::fromJson(missing); }, "V3 requires a starting tag");
+    auto legacy = replace(missing, "\"version\": 3", "\"version\": 2");
+    auto repaired = BoardSerializer::fromJson(legacy);
+    check(!repaired.sectors.front().tag && completeError(repaired), "V2 missing tag preserved for explicit repair");
+    repaired.sectors.front().tag = StartingTag::Alpha;
+    check(repaired == definition && !completeError(repaired), "Selecting the missing tag repairs the old map");
+    auto fewerStarts = original;
+    for (const auto tag : {StartingTag::Beta, StartingTag::Gamma, StartingTag::Delta, StartingTag::Epsilon, StartingTag::Zeta})
+    {
+        const auto field = std::string("\"tag\": \"") + startingTagName(tag) + "\",\n      \"type\": \"StartingPlanet\"";
+        fewerStarts = replace(fewerStarts, field, "\"type\": \"OneStar\"");
+    }
+    rejects([&] { BoardSerializer::fromJson(fewerStarts); }, "V3 loader rejects fewer than two starts");
+    // Six available unique tags also imply a maximum of six starting planets.
+    definition.hexes.push_back({{18, 0}});
+    definition.hexes.push_back({{19, 0}});
+    definition.hexes.push_back({{19, -1}});
+    definition.sectors.push_back({{37, -1}, SectorType::StartingPlanet, StartingTag::Alpha});
+    check(completeError(definition), "A seventh start cannot reuse a tag");
 }
 
 void testSectors()
@@ -54,7 +157,7 @@ void testSectors()
         auto definition = layout;
         definition.sectors.push_back({origin, type});
         check(!hasError(definition), "All three sector types can occupy interior nodes");
-        check(BoardSerializer::fromJson(BoardSerializer::toJson(definition)) == definition, "Sector type and stable node persist");
+        check(roundTrips(definition), "Sector type and stable node persist");
         auto incomplete = makeBoard({{0, 0}});
         incomplete.sectors.push_back({origin, type});
         check(hasError(incomplete), "A one-hex boundary node cannot hold a sector");
@@ -115,7 +218,7 @@ void testSectors()
     check(!hasError(separated), "Missing hexes count as empty separation");
     definition.sectors.push_back({{7, -1}, SectorType::OneStar});
     definition.sectors.push_back({{-5, -1}, SectorType::TwoStar});
-    check(BoardSerializer::fromJson(BoardSerializer::toJson(definition)) == definition, "Mixed sectors round trip together");
+    check(roundTrips(definition), "Mixed sectors round trip together");
     auto malformed = definition;
     malformed.sectors.front().node = {999, 999};
     check(hasError(malformed), "Nonexistent sector node rejected");
@@ -124,13 +227,13 @@ void testSectors()
     malformed = definition;
     malformed.connections.push_back({ConnectionType::Wormhole, origin, {12, 2}});
     check(hasError(malformed), "Placing a sector on an existing wormhole is also rejected");
-    rejects([&] { BoardSerializer::toJson(malformed); }, "Saving a sector-wormhole conflict rejected");
+    rejects([&] { BoardSerializer::toJson(completeBoard(malformed)); }, "Saving a sector-wormhole conflict rejected");
     malformed.sectors.clear();
-    auto json = BoardSerializer::toJson(malformed);
-    const auto at = json.find("\"sectors\": []");
-    json.replace(at, std::string("\"sectors\": []").size(), "\"sectors\": [{\"node\":{\"x\":1,\"y\":-1},\"type\":\"StartingPlanet\"}]");
+    auto json = BoardSerializer::toJson(completeBoard(malformed));
+    const auto at = json.find("\"sectors\": [") + std::string("\"sectors\": [").size();
+    json.insert(at, "{\"node\":{\"x\":1,\"y\":-1},\"type\":\"StartingPlanet\",\"tag\":\"gamma\"},");
     rejects([&] { BoardSerializer::fromJson(json); }, "Loading a sector-wormhole conflict rejected");
-    json = BoardSerializer::toJson(definition);
+    json = BoardSerializer::toJson(completeBoard(definition));
     const auto typeAt = json.find("StartingPlanet");
     json.replace(typeAt, std::string("StartingPlanet").size(), "UnknownSector");
     rejects([&] { BoardSerializer::fromJson(json); }, "Unknown sector JSON type rejected");
@@ -138,10 +241,11 @@ void testSectors()
     const std::string legacy = R"({"version":1,"name":"Legacy","hexes":[{"coord":{"q":0,"r":0},"type":"sector","name":"","startingSector":true}],"vertices":[],"edges":[],"connections":[]})";
     const auto loaded = BoardSerializer::fromJson(legacy);
     check(loaded.sectors.empty() && loaded.hexes.front().startingSector, "V1 data retained without guessing a node for legacy start flags");
-    check(BoardSerializer::fromJson(BoardSerializer::toJson(loaded)) == loaded, "V1 to V2 save retains legacy data");
+    rejects([&] { BoardSerializer::toJson(loaded); }, "Legacy boards must be completed before saving");
+    check(roundTrips(loaded), "Completed legacy boards retain legacy metadata");
     for (const auto* kind : {"hex", "edge"})
     {
-        auto legacyEndpoint = BoardSerializer::toJson(makeBoard({{0, 0}}));
+        auto legacyEndpoint = BoardSerializer::toJson(completeBoard(makeBoard({{0, 0}})));
         const auto connectionsAt = legacyEndpoint.find("\"connections\": []");
         legacyEndpoint.replace(connectionsAt, std::string("\"connections\": []").size(),
             std::string("\"connections\": [{\"type\":\"Wormhole\",\"from\":{\"kind\":\"") + kind
@@ -160,7 +264,7 @@ int main(int argc, char* argv[])
         const BoardTopology single(definition);
         check(single.nodes().size() == 6 && single.edges().size() == 6, "Single hex: 6 vertices, 6 edges");
         for (const auto& node : single.nodes()) check(node.hexes.size() == 1 && node.neighbors.size() == 2, "Boundary nodes are ordinary valid nodes");
-        check(!hasError(definition), "No starting sectors is a warning, not an error");
+        check(!hasError(definition), "An unfinished board remains editable");
         definition.hexes.push_back({{1, 0}});
         const BoardTopology pair(definition);
         check(pair.nodes().size() == 10 && pair.edges().size() == 11, "Two hexes: 10 vertices, 11 edges");
@@ -204,6 +308,7 @@ int main(int argc, char* argv[])
         check(!hasError(definition), "Node-to-node wormhole endpoints are valid");
         const BoardTopology withLinks(definition);
         check(withLinks.connections() == definition.connections && withLinks.edges() == pair.edges(), "Special connections stay separate from ordinary adjacency");
+        definition = completeBoard(definition);
         const auto json = BoardSerializer::toJson(definition);
         const auto loaded = BoardSerializer::fromJson(json);
         check(loaded == definition && BoardSerializer::fromJson(BoardSerializer::toJson(loaded)) == loaded,
@@ -276,6 +381,7 @@ int main(int argc, char* argv[])
                 check(!sample.hexes.empty() && !hasError(sample), "Sample map loads and validates");
             }
         testSectors();
+        testStartingTags();
         std::cout << "Passed " << checks << " board and geometry checks.\n";
         return 0;
     }

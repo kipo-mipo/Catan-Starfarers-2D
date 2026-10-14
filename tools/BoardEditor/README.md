@@ -17,6 +17,10 @@ installed MSVC toolchain. Dependencies are vendored; builds require no download.
 
 ## Controls
 
+- **Board name and count**: enter a title without a count. The editor shows the
+  current sector total below the name, and the lobby calculates the same total
+  from the saved `sectors` array. Save to `assets/boards`, then use the host's
+  **Refresh / Reload** button to update the lobby selection and count.
 - **Place hex**: left-click a preview on the canvas. Existing hexes are protected
   from duplicate placement. **Delete hex** removes the clicked hex.
 - **Select**: click a face, corner, or boundary; corners have picking priority.
@@ -35,6 +39,15 @@ installed MSVC toolchain. Dependencies are vendored; builds require no download.
   of type. At least one empty hex coordinate must separate them; missing hexes
   count as empty separation. Markers use `SP`, `*`, and `**`, with corresponding
   footprint shading. Markers remain selectable with the vertex overlay hidden.
+- **Starting tags**: choose `alpha`, `beta`, `gamma`, `delta`, `epsilon`, or
+  `zeta` in **New tag** before placement, or select an existing starting node
+  and use **Starting tag** in its inspector. Tags already used by other starting
+  sectors are disabled. The placement tool suggests the next unused tag.
+  Tags appear beside their sector markers on the canvas.
+  A complete map requires at least **two** starting planet sectors, each with
+  a different tag (therefore at most six). Validation and saving reject fewer
+  than two, missing tags, duplicate tags, and unsupported tags. New or partially
+  edited maps can still be edited; finish tagging/placing starts before saving.
 - **Create wormhole**: click two existing nodes. Sector nodes and their three
   directly edge-connected neighbors are blocked (shown red with this tool).
   Hex centers and edge midpoints cannot be endpoints. A sector also cannot be
@@ -45,8 +58,8 @@ installed MSVC toolchain. Dependencies are vendored; builds require no download.
   dialog. Paths are relative to the process working directory unless absolute.
   Parent directories must already exist. Existing Save As targets need an
   overwrite confirmation. Unsaved changes are protected on New, Open, and Quit.
-- **Validate board** reports structural errors and warnings. A disconnected
-  shape or missing starting sector is allowed; no balancing rules are applied.
+- **Validate board** reports structural and setup errors and warnings. A
+  disconnected shape is allowed; the minimum-start and unique-tag rules apply.
 
 Remove a sector before deleting any of its three supporting hexes; the editor
 rejects that deletion with an explanation. Other hex deletions rebuild topology
@@ -86,6 +99,13 @@ of these placement rules. `BoardValidator` derives the sector footprints from
 node adjacency and checks spacing before accepting edits or JSON. The same
 validator checks sector/wormhole conflicts in either placement order.
 
+Starting tags are a strongly typed `StartingTag` enum, stored as an optional
+value because non-starting sectors have no tag and old maps may need one chosen.
+Validation defaults to **Complete** mode. **Editing** mode skips only the
+minimum-start count and missing-tag checks so users can build or repair a map
+incrementally; it still rejects duplicate/invalid tags and illegal placements.
+Saving always requires Complete validation.
+
 Wormholes are explicit links in a separate collection. The format disallows
 self-links and repeated endpoint pairs (including reversed pairs). These are
 storage constraints, not movement rules; direction/cost/turn behavior is TODO
@@ -97,42 +117,54 @@ events to ImGui, builds panels and the canvas, and renders through the official
 SDL3 + SDL_Renderer3 backends. Canvas drawing uses ImGui's draw list, which the
 SDL renderer backend submits through SDL's 2D pipeline.
 
-## JSON format v2
+## JSON format v3
 
 See `assets/boards/classic.json` and `radial.json` for existing layouts. The new
 `sectors.json` shows all three sector types with legal spacing and a node-to-node
 wormhole. These are sample layouts, not gameplay implementations or balanced maps.
+`tagged-starts.json` is a complete v3 example with two uniquely tagged starts.
+The older samples can be opened for editing but may need starting sectors/tags
+added before they meet the new save requirements.
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "name": "Example",
   "hexes": [
-    {"coord": {"q": 0, "r": 0}, "type": "sector", "name": "Home", "startingSector": false}
+    {"coord": {"q": 0, "r": 0}, "type": "sector", "name": "", "startingSector": false},
+    {"coord": {"q": 1, "r": 0}, "type": "sector", "name": "", "startingSector": false},
+    {"coord": {"q": 1, "r": -1}, "type": "sector", "name": "", "startingSector": false},
+    {"coord": {"q": 3, "r": 0}, "type": "sector", "name": "", "startingSector": false},
+    {"coord": {"q": 4, "r": 0}, "type": "sector", "name": "", "startingSector": false},
+    {"coord": {"q": 4, "r": -1}, "type": "sector", "name": "", "startingSector": false}
   ],
   "vertices": [{"coord": {"x": 0, "y": -2}, "label": "North"}],
   "edges": [{"a": {"x": 0, "y": -2}, "b": {"x": 1, "y": -1}, "label": "Route"}],
-  "connections": [
-    {"type": "Wormhole", "from": {"kind": "vertex", "coord": {"x": 0, "y": -2}},
-     "to": {"kind": "vertex", "coord": {"x": 0, "y": 2}}}
-  ],
-  "sectors": []
+  "connections": [],
+  "sectors": [
+    {"node": {"x": 1, "y": -1}, "type": "StartingPlanet", "tag": "alpha"},
+    {"node": {"x": 7, "y": -1}, "type": "StartingPlanet", "tag": "beta"}
+  ]
 }
 ```
 
-Sector entries look like `{"node":{"x":1,"y":-1},"type":"StartingPlanet"}`;
+Sector entries look like `{"node":{"x":1,"y":-1},"type":"StartingPlanet","tag":"alpha"}`;
 the other type strings are `OneStar` and `TwoStar`. A saved sector's node must
 exist with three surrounding hexes. Arrays of custom properties act as coordinate-keyed
 tables, not generated adjacency. All shown top-level fields are required, with
-empty arrays allowed. Duplicate JSON keys and duplicate property keys are
+empty arrays allowed except for the required starting sectors. Only starting
+planet sectors may have `tag`, using one of the six lowercase strings.
+Duplicate JSON keys and duplicate property keys are
 rejected; endpoint pairs are canonicalized during loading. Unknown additional
 fields are ignored and are not preserved when saved.
 
-The loader also accepts v1 boards without node sectors and applies current
+The loader also accepts v1/v2 boards for repair, retaining missing tags for the
+user to choose explicitly, and applies current
 validation to their wormholes. Legacy hex/edge endpoints are rejected with an
 explicit message; there is no unambiguous node conversion. Legacy hex starting
 flags are preserved as metadata, without inventing a sector position. Saving
-always writes v2 so old editors will not silently discard node sectors.
+always writes v3 so old editors will not silently discard tags. V3 input must
+satisfy all completed-map rules, including the two-start minimum.
 
 Format limits: 10,000 hexes, axial components within +/-1,000,000, 16 MiB JSON,
 and nesting at most 32 levels. These keep integer math safe and input bounded.
@@ -161,6 +193,8 @@ Sector checks cover all type pairs, both vertex orientations and all directions,
 boundary/duplicate nodes, overlapping/touching footprints, exactly one empty
 hex of separation, missing hexes, both wormhole endpoints, all three excluded
 neighbors, removal of supporting hexes, persistence, and legacy compatibility.
+Tag tests cover all six choices, the minimum of two, duplicate/invalid/missing
+tags, prohibited tags on other sector types, persistence, and legacy repair.
 The executable also supports `--smoke-test` to render four hidden frames and exit;
 add `--screenshot build/editor.bmp` to capture the final frame. This render check
 requires an available SDL video/renderer backend and does not simulate UI input.

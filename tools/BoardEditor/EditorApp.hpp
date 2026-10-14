@@ -19,6 +19,13 @@ inline std::string pathToUtf8(const std::filesystem::path& path)
     const auto text = path.u8string();
     return {text.begin(), text.end()};
 }
+inline bool tagUsed(const board::BoardDefinition& definition, board::StartingTag tag,
+                    std::optional<board::VertexCoord> except = {})
+{
+    for (const auto& sector : definition.sectors)
+        if (sector.type == board::SectorType::StartingPlanet && sector.tag == tag && sector.node != except) return true;
+    return false;
+}
 
 enum class Tool { Select, PlaceHex, DeleteHex, Vertex, Edge, Wormhole, StartingPlanet, OneStar, TwoStar };
 inline std::optional<board::SectorType> sectorTool(Tool tool)
@@ -69,6 +76,7 @@ private:
     board::BoardTopology topology_{board_};
     Camera camera_;
     Tool tool_ = Tool::Select;
+    board::StartingTag placementTag_ = board::StartingTag::Alpha;
     std::optional<board::BoardLocation> selection_;
     std::optional<std::size_t> selectedConnection_;
     std::optional<board::VertexCoord> connectionStart_;

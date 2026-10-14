@@ -1,0 +1,213 @@
+#include "BoardRenderer.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <map>
+
+namespace
+{
+constexpr double MinimumScale = 0.00001;
+constexpr double MaximumScale = 220;
+
+bool usable(SDL_FRect viewport)
+{
+    return std::isfinite(viewport.x) && std::isfinite(viewport.y)
+        && std::isfinite(viewport.w) && std::isfinite(viewport.h)
+        && viewport.w > 0 && viewport.h > 0;
+}
+
+bool contains(SDL_FRect viewport, float x, float y)
+{
+    return usable(viewport) && x >= viewport.x && y >= viewport.y
+        && x < viewport.x + viewport.w && y < viewport.y + viewport.h;
+}
+
+SDL_FPoint point(BoardPoint p) { return {static_cast<float>(p.x), static_cast<float>(p.y)}; }
+
+SDL_Color sectorColor(board::SectorType type, bool fill)
+{
+    switch (type)
+    {
+    case board::SectorType::StartingPlanet: return fill ? SDL_Color{38, 78, 65, 255} : SDL_Color{97, 221, 163, 255};
+    case board::SectorType::OneStar: return fill ? SDL_Color{81, 68, 39, 255} : SDL_Color{250, 198, 83, 255};
+    case board::SectorType::TwoStar: return fill ? SDL_Color{39, 60, 89, 255} : SDL_Color{121, 177, 255, 255};
+    }
+    return {38, 51, 69, 255};
+}
+
+void color(SDL_Renderer* renderer, SDL_Color value)
+{
+    SDL_SetRenderDrawColor(renderer, value.r, value.g, value.b, value.a);
+}
+
+void ring(SDL_Renderer* renderer, SDL_FPoint center, float radius)
+{
+    std::array<SDL_FPoint, 25> points;
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        const double angle = 6.283185307179586 * static_cast<double>(i) / 24;
+        points[i] = {center.x + radius * static_cast<float>(std::cos(angle)),
+                     center.y + radius * static_cast<float>(std::sin(angle))};
+    }
+    SDL_RenderLines(renderer, points.data(), static_cast<int>(points.size()));
+}
+}
+
+BoardPoint BoardRenderer::world(board::VertexCoord vertex)
+{
+    return {0.8660254037844386 * vertex.x, 0.5 * vertex.y};
+}
+
+BoardPoint BoardRenderer::toScreen(BoardPoint p, SDL_FRect viewport) const
+{
+    return {viewport.x + viewport.w / 2 + (p.x - center_.x) * scale_,
+            viewport.y + viewport.h / 2 + (p.y - center_.y) * scale_};
+}
+
+BoardPoint BoardRenderer::toWorld(BoardPoint p, SDL_FRect viewport) const
+{
+    return {center_.x + (p.x - viewport.x - viewport.w / 2) / scale_,
+            center_.y + (p.y - viewport.y - viewport.h / 2) / scale_};
+}
+
+void BoardRenderer::reset()
+{
+    center_ = {};
+    scale_ = 32;
+    dragging_ = false;
+}
+
+void BoardRenderer::fit(const board::BoardTopology& topology, SDL_FRect viewport)
+{
+    reset();
+    if (!usable(viewport) || topology.nodes().empty()) return;
+    BoardPoint low{std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
+    BoardPoint high{-low.x, -low.y};
+    for (const auto& node : topology.nodes())
+    {
+        const auto p = world(node.coord);
+        low.x = std::min(low.x, p.x); low.y = std::min(low.y, p.y);
+        high.x = std::max(high.x, p.x); high.y = std::max(high.y, p.y);
+    }
+    center_ = {(low.x + high.x) / 2, (low.y + high.y) / 2};
+    scale_ = std::clamp(std::min(std::max(1.0, viewport.w - 64.0) / std::max(1.0, high.x - low.x),
+                                std::max(1.0, viewport.h - 64.0) / std::max(1.0, high.y - low.y)),
+                        MinimumScale, MaximumScale);
+}
+
+void BoardRenderer::handleEvent(const SDL_Event& event, SDL_FRect viewport)
+{
+    if (!usable(viewport)) { dragging_ = false; return; }
+    switch (event.type)
+    {
+    case SDL_EVENT_MOUSE_WHEEL:
+        if (contains(viewport, event.wheel.mouse_x, event.wheel.mouse_y) && std::isfinite(event.wheel.y))
+        {
+            const BoardPoint mouse{event.wheel.mouse_x, event.wheel.mouse_y};
+            const auto before = toWorld(mouse, viewport);
+            const double amount = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+            scale_ = std::clamp(scale_ * std::pow(1.15, std::clamp(amount, -100.0, 100.0)), MinimumScale, MaximumScale);
+            const auto after = toWorld(mouse, viewport);
+            center_.x += before.x - after.x;
+            center_.y += before.y - after.y;
+        }
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (event.button.button == SDL_BUTTON_MIDDLE)
+            dragging_ = contains(viewport, event.button.x, event.button.y);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (event.button.button == SDL_BUTTON_MIDDLE) dragging_ = false;
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        if (!(event.motion.state & SDL_BUTTON_MMASK)) dragging_ = false;
+        if (dragging_ && std::isfinite(event.motion.xrel) && std::isfinite(event.motion.yrel))
+        {
+            center_.x -= event.motion.xrel / scale_;
+            center_.y -= event.motion.yrel / scale_;
+        }
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        dragging_ = false;
+        break;
+    default: break;
+    }
+}
+
+void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition& definition,
+                           const board::BoardTopology& topology, SDL_FRect viewport) const
+{
+    if (!usable(viewport)) return;
+    SDL_Color previousColor;
+    SDL_GetRenderDrawColor(renderer, &previousColor.r, &previousColor.g, &previousColor.b, &previousColor.a);
+    const bool hadClip = SDL_RenderClipEnabled(renderer);
+    SDL_Rect previousClip;
+    SDL_GetRenderClipRect(renderer, &previousClip);
+    SDL_Rect clip{static_cast<int>(viewport.x), static_cast<int>(viewport.y),
+                  static_cast<int>(viewport.w), static_cast<int>(viewport.h)};
+    if (hadClip) SDL_GetRectIntersection(&clip, &previousClip, &clip);
+    SDL_SetRenderClipRect(renderer, &clip);
+    color(renderer, {18, 25, 35, 255});
+    SDL_RenderFillRect(renderer, &viewport);
+
+    std::map<board::HexCoord, board::SectorType> footprints;
+    for (const auto& sector : definition.sectors)
+        if (const auto* node = topology.findNode(sector.node))
+            for (const auto hex : node->hexes) footprints.emplace(hex, sector.type);
+
+    for (const auto& hex : definition.hexes)
+    {
+        SDL_Color fill{38, 51, 69, 255};
+        if (const auto sector = footprints.find(hex.coord); sector != footprints.end())
+            fill = sectorColor(sector->second, true);
+        const SDL_FColor fillColor{fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, 1};
+        std::array<SDL_Vertex, 6> vertices;
+        std::array<SDL_FPoint, 7> outline;
+        const auto corners = board::corners(hex.coord);
+        for (std::size_t i = 0; i < corners.size(); ++i)
+        {
+            outline[i] = point(toScreen(world(corners[i]), viewport));
+            vertices[i] = {outline[i], fillColor, {0, 0}};
+        }
+        outline.back() = outline.front();
+        constexpr int indices[]{0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5};
+        SDL_RenderGeometry(renderer, nullptr, vertices.data(), 6, indices, 12);
+        color(renderer, {69, 88, 108, 255});
+        SDL_RenderLines(renderer, outline.data(), static_cast<int>(outline.size()));
+    }
+
+    color(renderer, {181, 119, 228, 255});
+    for (const auto& connection : definition.connections)
+    {
+        const auto from = point(toScreen(world(connection.from), viewport));
+        const auto to = point(toScreen(world(connection.to), viewport));
+        // Parallel strokes and endpoint rings distinguish wormholes from grid edges.
+        const float dx = to.x - from.x, dy = to.y - from.y;
+        const float length = std::hypot(dx, dy);
+        const float nx = length > 0 ? -dy / length : 0;
+        const float ny = length > 0 ? dx / length : 0;
+        for (int offset = -1; offset <= 1; ++offset)
+            SDL_RenderLine(renderer, from.x + nx * offset, from.y + ny * offset,
+                           to.x + nx * offset, to.y + ny * offset);
+        ring(renderer, from, 7);
+        ring(renderer, to, 7);
+    }
+
+    for (const auto& sector : definition.sectors)
+    {
+        const auto center = point(toScreen(world(sector.node), viewport));
+        const SDL_FRect backing{center.x - 10, center.y - 7, 20, 14};
+        color(renderer, {20, 29, 40, 255});
+        SDL_RenderFillRect(renderer, &backing);
+        color(renderer, sectorColor(sector.type, false));
+        ring(renderer, center, 13);
+        const char* symbol = sector.type == board::SectorType::StartingPlanet ? "SP"
+            : sector.type == board::SectorType::OneStar ? "*" : "**";
+        SDL_RenderDebugText(renderer, center.x - (sector.type == board::SectorType::OneStar ? 4 : 8), center.y - 4, symbol);
+    }
+    SDL_SetRenderClipRect(renderer, hadClip ? &previousClip : nullptr);
+    color(renderer, previousColor);
+}

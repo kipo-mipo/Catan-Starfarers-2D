@@ -1,4 +1,5 @@
 #include "LanLobby.hpp"
+#include "board/BoardSerializer.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -29,8 +30,13 @@ void pump(const std::vector<LanLobby*>& lobbies, Predicate done, const char* mes
     check(false, message);
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    check(argc >= 2, "Supply the sample map directory");
+    auto selected = board::BoardSerializer::load(std::filesystem::path(argv[1]) / "classic.json");
+    selected.name = "Host custom \"map\" \\ with\nnewline";
+    // Exceeds the old 1 KiB receive buffer and spans many TCP reads.
+    selected.hexes.front().name = std::string(180000, 'x');
     // A separate discovery port prevents tests from joining a running game.
     constexpr std::uint16_t port = 45874;
     LanLobby host(port);
@@ -45,6 +51,15 @@ int main()
     check(host.roster()[0] == LobbyPlayer{1, "Kiera \"Star\" \\ Captain", {10, 180, 255}},
         "Hosting must retain the local identity");
     check(!host.canStart() && !host.startMatch(), "One player must not start");
+    check(!host.selectedBoard(), "A new lobby has no implicit local-file selection");
+    check(host.setBoard(selected), "Host may select a custom layout before joins");
+    auto invalidBoard = selected;
+    invalidBoard.hexes.clear();
+    check(!host.setBoard(invalidBoard) && host.selectedBoard() == selected && !host.boardError().empty(),
+        "Reject invalid board without replacing the selection");
+    invalidBoard = selected;
+    invalidBoard.hexes.front().name = std::string(LanLobby::maxBoardBytes, 'x');
+    check(!host.setBoard(invalidBoard) && host.selectedBoard() == selected, "Reject oversized LAN boards");
 
     GameSettings chosen;
     chosen.victoryPointsToWin = 25;
@@ -83,6 +98,8 @@ int main()
         check(!clients.back()->startMatch(), "Clients must not start a match");
         check(clients.back()->settings() == chosen, "New clients must receive all host settings");
         check(!clients.back()->setSettings(GameSettings{}), "Clients must not edit settings");
+        check(clients.back()->selectedBoard() == selected, "Late joins receive complete custom layout data");
+        check(!clients.back()->setBoard(selected), "Clients must not select boards");
         check(clients.back()->roster() == host.roster(), "New clients must receive the complete identities");
         check(host.roster().back().name == "Pilot " + std::to_string(count), "Join must publish chosen name");
     }
@@ -117,6 +134,12 @@ int main()
     }); }, "Settings edits were not synchronized before start");
     chosen.startingFood = 10;
     check(host.setSettings(chosen), "Host should edit immediately before start");
+    selected = board::BoardSerializer::load(std::filesystem::path(argv[1]) / "tagged-starts.json");
+    for (int edit = 0; edit < 20; ++edit)
+    {
+        selected.name = "Latest layout " + std::to_string(edit);
+        check(host.setBoard(selected), "Rapid host board edits should coalesce");
+    }
     check(host.startMatch(), "Six players should start");
     pump(active, [&] { return std::all_of(active.begin(), active.end(), [](auto* l) { return l->matchStarted(); }); },
          "Start was not synchronized");
@@ -124,10 +147,12 @@ int main()
     for (const auto* lobby : active)
         check(lobby->settings() == chosen, "Start must use the latest host settings everywhere");
     check(!host.setSettings(GameSettings{}), "Settings must freeze once a match starts");
+    check(!host.setBoard(selected), "The selected board freezes at match start");
     const auto finalizedRoster = host.roster();
     for (auto* lobby : active)
     {
         check(lobby->roster() == finalizedRoster, "Start must preserve the final identities everywhere");
+        check(lobby->selectedBoard() == selected, "Start uses the latest complete board on every client");
         check(!lobby->setIdentity("Too late", {1, 2, 3}), "Identity edits must freeze at start");
     }
 
@@ -139,13 +164,18 @@ int main()
          "Vacated slot was not reusable");
     pump(active, [&] { return clients.back()->roster() == host.roster(); }, "Rejoined roster must synchronize");
     check(host.roster().back().name == "Pilot 6", "Rejoining must preserve the player's chosen identity");
+    check(clients.back()->selectedBoard() == selected, "Rejoining receives the retained host board");
     host.leave();
     check(host.settings() == GameSettings{}, "Leaving must reset settings for the next lobby");
+    check(!host.selectedBoard(), "Leaving clears the selected layout");
     pump(active, [&] { return std::all_of(clients.begin(), clients.end(), [](const auto& l) {
         return l->state() == LanLobby::State::Error && l->players().empty();
     }); }, "Host loss did not clear clients");
     for (const auto& client : clients)
+    {
         check(client->settings() == GameSettings{}, "Host loss must clear the old settings");
+        check(!client->selectedBoard(), "Host loss must clear the old layout");
+    }
 
     // Starting together must converge on one host, including multiple local instances.
     LanLobby a(port), b(port), c(port);
@@ -188,6 +218,8 @@ int main()
     active = {&host, &a};
     a.begin();
     pump(active, [&] { return a.state() == LanLobby::State::Joined && host.players().size() == 2; }, "Two-player join failed");
+    check(!host.canStart() && !host.startMatch(), "Two players cannot start without a valid board");
+    check(host.setBoard(selected), "Select a layout for the restarted host");
     check(host.startMatch(), "Exactly two players should be able to start");
     pump(active, [&] { return a.matchStarted(); }, "Two-player start was not synchronized");
     b.begin(); active.push_back(&b);

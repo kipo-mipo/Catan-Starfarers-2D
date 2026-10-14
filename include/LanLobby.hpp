@@ -2,9 +2,11 @@
 
 #include "GameSettings.hpp"
 #include "GameTypes.hpp"
+#include "board/BoardDefinition.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,11 @@ public:
     // Only the host may change settings, and only before starting a match.
     bool setSettings(const GameSettings& settings);
     const GameSettings& settings() const;
+    // Transfers the definition, never a host filesystem path. Invalid edits preserve the selection.
+    static constexpr std::size_t maxBoardBytes = 2 * 1024 * 1024;
+    bool setBoard(const board::BoardDefinition& definition);
+    const std::optional<board::BoardDefinition>& selectedBoard() const;
+    const std::string& boardError() const;
     bool canStart() const;
     bool matchStarted() const;
     State state() const;

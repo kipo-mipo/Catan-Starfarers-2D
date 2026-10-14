@@ -1,6 +1,28 @@
 #include "Game.hpp"
 
 #include <iostream>
+#include <algorithm>
+
+namespace
+{
+// Bound long file/parser diagnostics to their panel. Full details go to stderr.
+void wrappedText(SDL_Renderer* renderer, const std::string& text, float x, float y,
+                 std::size_t columns, int rows)
+{
+    std::size_t offset = 0;
+    for (int row = 0; row < rows && offset < text.size(); ++row)
+    {
+        const auto newline = text.find('\n', offset);
+        const auto count = std::min({columns, text.size() - offset,
+                                    newline == std::string::npos ? text.size() : newline - offset});
+        auto line = text.substr(offset, count);
+        offset += count;
+        if (offset < text.size() && text[offset] == '\n') ++offset;
+        if (row == rows - 1 && offset < text.size()) line = line.substr(0, columns - 3) + "...";
+        SDL_RenderDebugText(renderer, x, y + row * 16.0f, line.c_str());
+    }
+}
+}
 
 bool Game::init()
 {
@@ -14,7 +36,7 @@ bool Game::init()
         "Catan Starfarers 2D",
         1280,
         720,
-        0
+        SDL_WINDOW_RESIZABLE
     );
 
     if (!window)
@@ -81,6 +103,12 @@ void Game::handleEvents()
             running = false;
         }
         const auto state = lobby.state();
+        boardSelectionPanel.handleEvent(event, lobby);
+        if (lobby.matchStarted() && matchBoard.data())
+        {
+            boardRenderer.handleEvent(event, boardViewport);
+            if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, boardViewport);
+        }
         if (!lobby.matchStarted())
         {
             if (identityPanel.handleEvent(event, window))
@@ -111,6 +139,7 @@ void Game::handleEvents()
 void Game::update(float /* deltaTime */)
 {
     lobby.update();
+    boardSelectionPanel.update(lobby);
     if (lobby.matchStarted() && !gameRules)
     {
         // The same validated host snapshot initializes the host and every client.
@@ -121,11 +150,16 @@ void Game::update(float /* deltaTime */)
             matchPlayers.emplace_back(player.name, player.color);
             gameRules->setupPlayer(matchPlayers.back());
         }
+        if (lobby.selectedBoard() && matchBoard.load(*lobby.selectedBoard()))
+            boardRenderer.fit(matchBoard.data()->topology, boardViewport);
     }
-    else if (!lobby.matchStarted())
+    else if (!lobby.matchStarted() && gameRules)
     {
         gameRules.reset();
         matchPlayers.clear();
+        matchBoard.reset();
+        boardRenderer.reset();
+        fitButton.setBounds({80, 430, 400, 56});
     }
 
     if (lobby.state() == LanLobby::State::Hosting && !lobby.matchStarted())
@@ -139,6 +173,12 @@ void Game::render()
 {
     SDL_SetRenderDrawColor(renderer, 30, 30, 40, 255);
     SDL_RenderClear(renderer);
+    if (lobby.matchStarted() && gameRules)
+    {
+        renderMatch();
+        SDL_RenderPresent(renderer);
+        return;
+    }
     SDL_SetRenderScale(renderer, 2.0f, 2.0f);
     SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
     SDL_RenderDebugText(renderer, 220, 28, "CATAN STARFARERS 2D");
@@ -168,6 +208,7 @@ void Game::render()
     }
     SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
     const auto state = lobby.state();
+    boardSelectionPanel.render(renderer, lobby);
     if (state == LanLobby::State::Idle || state == LanLobby::State::Error)
         autoButton.render(renderer);
     else
@@ -176,17 +217,10 @@ void Game::render()
         {
             settingsPanel.render(renderer);
             const bool ready = lobby.canStart();
-            startButton.setText(ready ? "Start Match" : "Waiting for 2 Players");
+            startButton.setText(ready ? "Start Match" : (!lobby.selectedBoard() ? "Select a Valid Board" : "Waiting for 2 Players"));
             startButton.setColors(ready ? ButtonColors{} : ButtonColors{
                 {48, 48, 58, 255}, {48, 48, 58, 255}, {150, 150, 160, 255}});
             startButton.render(renderer);
-        }
-        if (lobby.matchStarted() && gameRules)
-        {
-            SDL_RenderDebugText(renderer, 80, 430, "Match initialized. Board gameplay is still TODO.");
-            const std::string target = "Victory points to win: "
-                + std::to_string(gameRules->settings().victoryPointsToWin);
-            SDL_RenderDebugText(renderer, 80, 450, target.c_str());
         }
         leaveButton.render(renderer);
     }
@@ -194,10 +228,64 @@ void Game::render()
     SDL_RenderPresent(renderer);
 }
 
+void Game::renderMatch()
+{
+    SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
+    SDL_RenderDebugText(renderer, 80, 40, "CATAN STARFARERS 2D | MATCH");
+    wrappedText(renderer, lobby.status(), 80, 65, 48, 3);
+    const std::string target = "Victory points to win: "
+        + std::to_string(gameRules->settings().victoryPointsToWin);
+    SDL_RenderDebugText(renderer, 80, 125, target.c_str());
+    SDL_SetRenderDrawColor(renderer, 97, 221, 163, 255);
+    SDL_RenderDebugText(renderer, 80, 165, "SP  Starting planetary sector");
+    SDL_SetRenderDrawColor(renderer, 250, 198, 83, 255);
+    SDL_RenderDebugText(renderer, 80, 185, "*   One-star sector");
+    SDL_SetRenderDrawColor(renderer, 121, 177, 255, 255);
+    SDL_RenderDebugText(renderer, 80, 205, "**  Two-star sector");
+    SDL_SetRenderDrawColor(renderer, 181, 119, 228, 255);
+    SDL_RenderDebugText(renderer, 80, 225, "o-o Wormhole connection");
+    const auto players = lobby.roster();
+    for (std::size_t i = 0; i < players.size(); ++i)
+    {
+        const auto& player = players[i];
+        const std::string label = player.name + (player.id == 1 ? " (Host)" : "")
+            + (player.id == lobby.localPlayerId() ? " (You)" : "");
+        const float y = 265 + static_cast<float>(i) * 25;
+        const SDL_FRect row{76, y - 4, 404, 21};
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderFillRect(renderer, &row);
+        SDL_SetRenderDrawColor(renderer, player.color.r, player.color.g, player.color.b, 255);
+        SDL_RenderDebugText(renderer, 80, y, label.c_str());
+    }
+    SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
+    if (const auto& data = matchBoard.data())
+    {
+        wrappedText(renderer, "Board: " + data->definition.name, 520, 40, 90, 2);
+        SDL_RenderDebugText(renderer, 520, 85, "Middle drag: pan | Wheel: zoom | Fit Board: reset view");
+        boardRenderer.render(renderer, data->definition, data->topology, boardViewport);
+        fitButton.render(renderer);
+    }
+    else
+    {
+        SDL_SetRenderDrawColor(renderer, 255, 170, 155, 255);
+        SDL_RenderDebugText(renderer, 520, 120, "BOARD LOAD FAILED");
+        wrappedText(renderer, matchBoard.error(), 520, 155, 88, 25);
+        SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
+        SDL_RenderDebugText(renderer, 520, 610, "See the console for full details. Fix the map, then leave");
+        SDL_RenderDebugText(renderer, 520, 630, "and start a new match to retry. LAN updates remain active.");
+    }
+    leaveButton.render(renderer);
+    quitButton.render(renderer);
+}
+
 void Game::shutdown()
 {
     running = false;
     lobby.leave();
+    matchBoard.reset();
+    boardRenderer.reset();
+    gameRules.reset();
+    matchPlayers.clear();
     identityPanel.cancelInteraction(window);
 
     SDL_DestroyRenderer(renderer);

@@ -52,6 +52,7 @@ void EditorApp::drawPanels()
     ImGui::TextUnformatted("BOARD");
     ImGui::SetNextItemWidth(-1);
     if (ImGui::InputText("##Board name", &board_.name)) changed();
+    ImGui::Text("Sectors: %zu", board_.sectors.size());
     ImGui::Text("%zu hexes | %zu nodes | %zu edges", board_.hexes.size(), topology_.nodes().size(), topology_.edges().size());
     ImGui::SeparatorText("Tools");
     const char* labels[] = {"Select", "Place hex", "Delete hex", "Select vertex", "Select edge", "Create wormhole"};
@@ -72,6 +73,26 @@ void EditorApp::drawPanels()
             connectionStart_.reset();
         }
     if (sectorTool(tool_)) ImGui::TextWrapped("Choose a node with 3 surrounding hexes. Leave one empty hex between sector footprints.");
+    const auto startCount = std::count_if(board_.sectors.begin(), board_.sectors.end(),
+        [](const auto& sector) { return sector.type == board::SectorType::StartingPlanet; });
+    ImGui::Text("Starting planets: %d (minimum 2)", static_cast<int>(startCount));
+    if (tool_ == Tool::StartingPlanet)
+    {
+        if (tagUsed(board_, placementTag_))
+            for (const auto tag : board::StartingTags)
+                if (!tagUsed(board_, tag)) { placementTag_ = tag; break; }
+        if (ImGui::BeginCombo("New tag", board::startingTagName(placementTag_)))
+        {
+            for (const auto tag : board::StartingTags)
+            {
+                ImGui::BeginDisabled(tagUsed(board_, tag));
+                if (ImGui::Selectable(board::startingTagName(tag), tag == placementTag_)) placementTag_ = tag;
+                ImGui::EndDisabled();
+            }
+            ImGui::EndCombo();
+        }
+        if (tagUsed(board_, placementTag_)) ImGui::TextWrapped("All six tags are in use. Remove a starting sector to free a tag.");
+    }
     if (tool_ == Tool::Wormhole) ImGui::TextWrapped("Choose two nodes. Red nodes are blocked by sectors.");
     if (connectionStart_ && ImGui::Button("Cancel connection")) connectionStart_.reset();
     if (tool_ == Tool::DeleteHex) ImGui::TextWrapped("Remove a sector before deleting its surrounding hexes. Other orphaned labels and connections are removed.");
@@ -163,6 +184,22 @@ void EditorApp::drawInspector()
             if (sector != board_.sectors.end())
             {
                 ImGui::TextWrapped("%s", board::sectorName(sector->type));
+                if (sector->type == board::SectorType::StartingPlanet
+                    && ImGui::BeginCombo("Starting tag", sector->tag ? board::startingTagName(*sector->tag) : "Select a tag"))
+                {
+                    for (const auto tag : board::StartingTags)
+                    {
+                        ImGui::BeginDisabled(tagUsed(board_, tag, sector->node));
+                        if (ImGui::Selectable(board::startingTagName(tag), sector->tag == tag))
+                        {
+                            sector->tag = tag;
+                            changed();
+                            status_ = std::string("Starting tag changed to ") + board::startingTagName(tag) + ".";
+                        }
+                        ImGui::EndDisabled();
+                    }
+                    ImGui::EndCombo();
+                }
                 if (ImGui::Button("Remove sector"))
                 {
                     board_.sectors.erase(sector);

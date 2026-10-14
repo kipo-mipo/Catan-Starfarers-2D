@@ -1,4 +1,6 @@
 #include "LanLobby.hpp"
+#include "board/BoardSerializer.hpp"
+#include "board/BoardValidator.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -20,6 +22,7 @@
 #include <iomanip>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 namespace
@@ -93,26 +96,28 @@ struct Peer
     int id = 0; // Zero until the protocol handshake succeeds.
     std::string input;
     std::string output;
+    std::uint64_t boardRevision = 0; // Last definition queued on this ordered TCP stream.
+    bool needsState = true;
     Clock::time_point lastReceived = Clock::now();
 };
 bool flush(Peer& peer)
 {
-    if (peer.output.size() > 4096) return false;
+    if (peer.output.size() > 2 * LanLobby::maxBoardBytes + 4096) return false;
     if (peer.output.empty()) return true;
     const int sent = sendBytes(peer.socket.value, peer.output);
     if (sent > 0) peer.output.erase(0, static_cast<std::size_t>(sent));
     return sent > 0 || (sent < 0 && pending());
 }
 // Bounded work and buffering keep a stalled or malformed peer off the UI thread.
-bool receive(Peer& peer)
+bool receive(Peer& peer, std::size_t limit = 1024)
 {
-    char bytes[512];
-    const int count = recv(peer.socket.value, bytes, sizeof(bytes), 0);
+    char bytes[64 * 1024];
+    const int count = recv(peer.socket.value, bytes, static_cast<int>(std::min(sizeof(bytes), limit)), 0);
     if (count == 0) return false;
     if (count < 0) return pending();
     peer.lastReceived = Clock::now();
     peer.input.append(bytes, static_cast<std::size_t>(count));
-    return peer.input.size() <= 1024;
+    return peer.input.size() <= limit;
 }
 bool takeLine(Peer& peer, std::string& line)
 {
@@ -142,6 +147,45 @@ bool readIdentity(std::istream& packet, LobbyPlayer& player)
         || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return false;
     player.color = {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), static_cast<std::uint8_t>(b)};
     return true;
+}
+
+void validateBoard(const board::BoardDefinition& definition)
+{
+    if (definition.hexes.empty()) throw std::runtime_error("The board has no hexagons.");
+    for (const auto& issue : board::BoardValidator::validate(definition))
+        if (issue.severity == board::Severity::Error) throw std::runtime_error(issue.message);
+}
+
+// Hex encoding keeps arbitrary JSON strings/newlines inside one bounded protocol line.
+std::string encodeBoard(const std::string& json)
+{
+    constexpr char digits[] = "0123456789abcdef";
+    std::string encoded;
+    encoded.reserve(json.size() * 2);
+    for (unsigned char byte : json)
+    {
+        encoded += digits[byte >> 4];
+        encoded += digits[byte & 15];
+    }
+    return encoded;
+}
+
+board::BoardDefinition decodeBoard(const std::string& encoded)
+{
+    if (encoded.empty() || encoded.size() % 2 || encoded.size() > 2 * LanLobby::maxBoardBytes)
+        throw std::runtime_error("Invalid board transfer size.");
+    const auto digit = [](char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        throw std::runtime_error("Invalid board encoding.");
+    };
+    std::string json;
+    json.reserve(encoded.size() / 2);
+    for (std::size_t i = 0; i < encoded.size(); i += 2)
+        json += static_cast<char>((digit(encoded[i]) << 4) | digit(encoded[i + 1]));
+    auto definition = board::BoardSerializer::fromJson(json);
+    validateBoard(definition);
+    return definition;
 }
 }
 
@@ -175,6 +219,9 @@ struct LanLobby::Impl
     int localId = 0;
     bool started = false;
     GameSettings settings;
+    std::optional<board::BoardDefinition> selectedBoard, pendingBoard;
+    std::uint64_t boardRevision = 0, pendingBoardRevision = 0;
+    std::string boardPayload, boardError;
     std::array<LobbyPlayer, maxPlayers> identities{};
     LobbyPlayer localIdentity;
     bool identityDirty = false;
@@ -187,6 +234,9 @@ struct LanLobby::Impl
         server = Peer{}; peers.clear();
         playerMask = 0; localId = 0; started = false;
         settings = GameSettings{};
+        selectedBoard.reset(); pendingBoard.reset();
+        boardRevision = pendingBoardRevision = 0;
+        boardPayload.clear(); boardError.clear();
         identities = {};
         identityDirty = false;
     }
@@ -243,20 +293,23 @@ struct LanLobby::Impl
         advertisement.reset(); listener.reset(); peers.clear();
         playerMask = 0; localId = 0;
         identities = {};
+        selectedBoard.reset(); pendingBoard.reset();
+        boardRevision = pendingBoardRevision = 0;
+        boardPayload.clear(); boardError.clear();
         server = Peer{};
         if (!openSocket(server.socket, SOCK_STREAM)) { search(); return; }
         const int result = connect(server.socket.value, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint));
         if (result != 0 && !pending()) { search(); return; }
         state = State::Connecting;
         message = "Connecting to the LAN host...";
-        deadline = Clock::now() + 3s;
+        deadline = Clock::now() + 15s;
     }
     void discover()
     {
         const auto now = Clock::now();
         if (now >= nextQuery && (state == State::Searching || (state == State::Hosting && playerMask == 1)))
         {
-            const std::string query = "CSF3 DISCOVER";
+            const std::string query = "CSF4 DISCOVER";
             for (auto ip : std::array<unsigned long, 2>{INADDR_BROADCAST, INADDR_LOOPBACK})
             {
                 const auto target = address(discoveryPort, ip);
@@ -274,7 +327,7 @@ struct LanLobby::Impl
             std::istringstream packet(std::string(buffer, static_cast<std::size_t>(count)));
             std::string magic, kind, extra; std::uint64_t id = 0; unsigned int port = 0;
             if (!(packet >> magic >> kind >> id >> port) || packet >> extra
-                || magic != "CSF3" || kind != "OFFER" || port == 0 || port > 65535 || id == sessionId) continue;
+                || magic != "CSF4" || kind != "OFFER" || port == 0 || port > 65535 || id == sessionId) continue;
             // Two simultaneous hosts converge while still alone; populated lobbies never migrate.
             if (state == State::Searching || (state == State::Hosting && playerMask == 1 && peers.empty() && id < sessionId))
             {
@@ -289,24 +342,35 @@ struct LanLobby::Impl
             const int count = recvfrom(advertisement.value, buffer, sizeof(buffer), 0,
                                        reinterpret_cast<sockaddr*>(&from), &size);
             if (count < 0) break;
-            if (std::string(buffer, static_cast<std::size_t>(count)) != "CSF3 DISCOVER"
+            if (std::string(buffer, static_cast<std::size_t>(count)) != "CSF4 DISCOVER"
                 || started || std::popcount(playerMask) >= maxPlayers) continue;
-            const std::string offer = "CSF3 OFFER " + std::to_string(sessionId) + " " + std::to_string(gamePort);
+            const std::string offer = "CSF4 OFFER " + std::to_string(sessionId) + " " + std::to_string(gamePort);
             sendto(advertisement.value, offer.data(), static_cast<int>(offer.size()), 0,
                    reinterpret_cast<const sockaddr*>(&from), size);
         }
     }
     void broadcastState()
     {
+        for (auto& peer : peers) peer.needsState = true;
+    }
+    void queueState(Peer& peer)
+    {
         std::string values;
         for (const auto& spec : gameSettingSpecs)
             values += " " + std::to_string(settings.*(spec.value));
         for (int id = 1; id <= maxPlayers; ++id)
             if (playerMask & (1u << (id - 1))) values += identityText(identities[id - 1]);
-        for (auto& peer : peers)
-            if (peer.id != 0)
-                peer.output += "CSF3 STATE " + std::to_string(peer.id) + " "
-                    + std::to_string(started ? 1 : 0) + " " + std::to_string(playerMask) + values + "\n";
+        // A slow peer finishes its current snapshot before the latest one is queued.
+        // Intermediate edits coalesce instead of growing an unbounded output backlog.
+        if (peer.boardRevision != boardRevision)
+        {
+            peer.output += "CSF4 BOARD " + std::to_string(boardRevision) + " " + boardPayload + "\n";
+            peer.boardRevision = boardRevision;
+        }
+        peer.output += "CSF4 STATE " + std::to_string(peer.id) + " "
+            + std::to_string(started ? 1 : 0) + " " + std::to_string(playerMask)
+            + " " + std::to_string(boardRevision) + values + "\n";
+        peer.needsState = false;
     }
     void updateHost()
     {
@@ -330,7 +394,7 @@ struct LanLobby::Impl
                 std::istringstream packet(line);
                 std::string magic, kind, extra;
                 packet >> magic >> kind;
-                if (magic != "CSF3") { alive = false; break; }
+                if (magic != "CSF4") { alive = false; break; }
                 if (it->id == 0 && kind == "JOIN")
                 {
                     LobbyPlayer identity;
@@ -354,7 +418,7 @@ struct LanLobby::Impl
                         changed = true;
                     }
                 }
-                else if (it->id == 0 || line != "CSF3 KEEP") alive = false;
+                else if (it->id == 0 || line != "CSF4 KEEP") alive = false;
             }
             if (alive) alive = flush(*it);
             if (!alive)
@@ -374,8 +438,11 @@ struct LanLobby::Impl
         {
             broadcastState(); nextHeartbeat = Clock::now() + 1s;
         }
-        message = started ? "Match started." : (std::popcount(playerMask) >= minPlayers
-            ? "Lobby ready. The host can start the match." : "Waiting for at least one more player...");
+        for (auto& peer : peers)
+            if (peer.id != 0 && peer.needsState && peer.output.empty()) queueState(peer);
+        message = started ? "Match started." : (!selectedBoard ? "Select a valid board before starting."
+            : (std::popcount(playerMask) >= minPlayers
+            ? "Lobby ready. The host can start the match." : "Waiting for at least one more player..."));
     }
     void updateClient()
     {
@@ -394,12 +461,12 @@ struct LanLobby::Impl
             int error = 0; AddressSize size = sizeof(error);
             if (getsockopt(server.socket.value, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) != 0 || error != 0)
             { search(); return; }
-            server.output = "CSF3 JOIN" + identityText(localIdentity) + "\n";
+            server.output = "CSF4 JOIN" + identityText(localIdentity) + "\n";
             identityDirty = false;
             // id -1 means TCP connected, awaiting the first authoritative snapshot.
             server.id = -1;
         }
-        if (!flush(server) || !receive(server) || Clock::now() - server.lastReceived >= 5s)
+        if (!flush(server) || !receive(server, 2 * maxBoardBytes + 64 * 1024 + 4096) || Clock::now() - server.lastReceived >= 5s)
         {
             if (state == State::Connecting) search();
             else fail("The host disconnected. Use Auto Host / Join to reconnect.");
@@ -409,9 +476,24 @@ struct LanLobby::Impl
         while (takeLine(server, line))
         {
             std::istringstream packet(line); std::string magic, kind, extra;
+            packet >> magic >> kind;
+            if (magic == "CSF4" && kind == "BOARD")
+            {
+                std::uint64_t revision = 0;
+                std::string payload;
+                if (pendingBoard || !(packet >> revision >> payload) || packet >> extra
+                    || revision <= boardRevision)
+                { fail("Invalid board update from the LAN host."); return; }
+                try { pendingBoard = decodeBoard(payload); }
+                catch (const std::exception& exception)
+                { fail(std::string("Invalid board from the LAN host: ") + exception.what()); return; }
+                pendingBoardRevision = revision;
+                continue;
+            }
             int id = 0, playing = 0; unsigned int mask = 0;
-            if (!(packet >> magic >> kind >> id >> playing >> mask)
-                || magic != "CSF3" || kind != "STATE" || id < 2 || id > maxPlayers
+            std::uint64_t revision = 0;
+            if (!(packet >> id >> playing >> mask >> revision)
+                || magic != "CSF4" || kind != "STATE" || id < 2 || id > maxPlayers
                 || (playing != 0 && playing != 1) || mask > 63 || !(mask & 1u)
                 || !(mask & (1u << (id - 1))) || (playing && std::popcount(mask) < minPlayers)
                 || (localId != 0 && localId != id))
@@ -432,11 +514,20 @@ struct LanLobby::Impl
                 { fail("Invalid player identity from the LAN host. Try again."); return; }
             }
             if (packet >> extra || !validGameSettings(receivedSettings)
+                || revision != (pendingBoard ? pendingBoardRevision : boardRevision)
+                || (playing && revision == 0)
+                || (started && playing && revision != boardRevision)
                 || (started && playing && receivedIdentities != identities)
                 || (started && playing && receivedSettings != settings))
             { fail("Invalid settings from the LAN host. Try again."); return; }
             // Commit settings and start flag together, after the entire snapshot validates.
             settings = receivedSettings;
+            if (pendingBoard)
+            {
+                selectedBoard = std::move(pendingBoard);
+                pendingBoard.reset();
+                boardRevision = revision;
+            }
             identities = receivedIdentities;
             localId = id; playerMask = mask; started = playing != 0;
             state = State::Joined;
@@ -445,12 +536,12 @@ struct LanLobby::Impl
         if (state == State::Connecting && Clock::now() >= deadline) { search(); return; }
         if (state == State::Joined && identityDirty)
         {
-            if (!started) server.output += "CSF3 IDENTITY" + identityText(localIdentity) + "\n";
+            if (!started) server.output += "CSF4 IDENTITY" + identityText(localIdentity) + "\n";
             identityDirty = false;
         }
         if (state == State::Joined && Clock::now() >= nextHeartbeat)
         {
-            server.output += "CSF3 KEEP\n"; nextHeartbeat = Clock::now() + 1s;
+            server.output += "CSF4 KEEP\n"; nextHeartbeat = Clock::now() + 1s;
         }
     }
 };
@@ -475,7 +566,8 @@ void LanLobby::update()
 bool LanLobby::canStart() const
 {
     const int count = std::popcount(impl->playerMask);
-    return impl->state == State::Hosting && !impl->started && count >= minPlayers && count <= maxPlayers;
+    return impl->state == State::Hosting && !impl->started && impl->selectedBoard
+        && count >= minPlayers && count <= maxPlayers;
 }
 bool LanLobby::startMatch()
 {
@@ -493,6 +585,34 @@ bool LanLobby::setSettings(const GameSettings& settings)
     return true;
 }
 const GameSettings& LanLobby::settings() const { return impl->settings; }
+bool LanLobby::setBoard(const board::BoardDefinition& definition)
+{
+    if (impl->state != State::Hosting || impl->started) return false;
+    try
+    {
+        validateBoard(definition);
+        const auto json = board::BoardSerializer::toJson(definition);
+        if (json.size() > maxBoardBytes) throw std::runtime_error("LAN boards must fit within 2 MiB of JSON.");
+        // Round-trip before committing so host and clients use the same serializable data.
+        auto normalized = board::BoardSerializer::fromJson(json);
+        if (impl->selectedBoard != normalized)
+        {
+            impl->boardPayload = encodeBoard(json);
+            impl->selectedBoard = std::move(normalized);
+            ++impl->boardRevision;
+            impl->broadcastState();
+        }
+        impl->boardError.clear();
+        return true;
+    }
+    catch (const std::exception& exception)
+    {
+        impl->boardError = exception.what();
+        return false;
+    }
+}
+const std::optional<board::BoardDefinition>& LanLobby::selectedBoard() const { return impl->selectedBoard; }
+const std::string& LanLobby::boardError() const { return impl->boardError; }
 bool LanLobby::setIdentity(const std::string& name, PlayerColor color)
 {
     if (impl->started || !validName(name)) return false;

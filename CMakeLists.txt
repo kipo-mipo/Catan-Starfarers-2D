@@ -28,6 +28,9 @@ add_executable(MyGame
     src/Slider.cpp
     src/SettingsPanel.cpp
     src/LobbyIdentityPanel.cpp
+    src/MatchBoard.cpp
+    src/BoardRenderer.cpp
+    src/BoardSelectionPanel.cpp
 )
 
 add_library(GameLogic src/GameRules.cpp src/Player.cpp)
@@ -41,7 +44,9 @@ target_link_libraries(MyGame PRIVATE
     SDL3::SDL3
     LanLobby
     GameLogic
+    BoardCore
 )
+set_property(TARGET MyGame PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Helpful compiler warnings.
 if(MSVC)
@@ -71,6 +76,7 @@ add_library(BoardCore
 )
 target_include_directories(BoardCore PUBLIC include)
 target_include_directories(BoardCore SYSTEM PRIVATE external/json)
+target_link_libraries(LanLobby PUBLIC BoardCore)
 
 option(BUILD_BOARD_EDITOR "Build the standalone desktop hex board editor" ON)
 if(BUILD_BOARD_EDITOR)
@@ -109,6 +115,15 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(GameBoardIntegrationTests tests/GameBoardIntegrationTests.cpp
+        src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/Button.cpp
+        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp)
+    target_link_libraries(GameBoardIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
+    add_test(NAME GameBoardIntegrationTests COMMAND GameBoardIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
+    set_tests_properties(GameBoardIntegrationTests PROPERTIES TIMEOUT 40)
+    add_executable(MatchBoardTests tests/MatchBoardTests.cpp src/MatchBoard.cpp src/BoardRenderer.cpp)
+    target_link_libraries(MatchBoardTests PRIVATE BoardCore SDL3::SDL3)
+    add_test(NAME MatchBoardTests COMMAND MatchBoardTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
     add_executable(BoardTests tests/BoardTests.cpp)
     target_link_libraries(BoardTests PRIVATE BoardCore)
     target_include_directories(BoardTests PRIVATE tools/BoardEditor)
@@ -119,7 +134,7 @@ if(BUILD_TESTING)
     add_test(NAME ButtonTests COMMAND ButtonTests)
     add_executable(LanLobbyTests tests/LanLobbyTests.cpp)
     target_link_libraries(LanLobbyTests PRIVATE LanLobby)
-    add_test(NAME LanLobbyTests COMMAND LanLobbyTests)
+    add_test(NAME LanLobbyTests COMMAND LanLobbyTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
     set_tests_properties(LanLobbyTests PROPERTIES TIMEOUT 60)
     add_executable(SettingsTests tests/SettingsTests.cpp src/Slider.cpp src/SettingsPanel.cpp)
     target_include_directories(SettingsTests PRIVATE include)

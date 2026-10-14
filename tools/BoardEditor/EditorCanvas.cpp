@@ -184,6 +184,11 @@ void EditorApp::drawCanvas()
         const auto* symbol = sectorSymbol(sector.type);
         const auto extent = ImGui::CalcTextSize(symbol);
         draw->AddText({center.x - extent.x / 2, center.y - extent.y / 2}, color, symbol);
+        if (sector.type == board::SectorType::StartingPlanet && camera_.scale >= 24)
+        {
+            const auto* label = sector.tag ? board::startingTagName(*sector.tag) : "untagged";
+            draw->AddText({center.x + 16, center.y - ImGui::GetFontSize() / 2}, color, label);
+        }
     }
     if (connectionStart_)
     {
@@ -235,7 +240,9 @@ void EditorApp::clickCanvas(const std::optional<board::HexCoord>& hex, const std
         const auto* node = location ? std::get_if<board::VertexCoord>(&*location) : nullptr;
         if (!node) { status_ = "Click a node with three surrounding hexagons to place a sector."; return; }
         auto candidate = board_;
-        candidate.sectors.push_back({*node, *type});
+        const auto tag = *type == board::SectorType::StartingPlanet
+            ? std::optional{placementTag_} : std::nullopt;
+        candidate.sectors.push_back({*node, *type, tag});
         if (!commitBoardEdit(std::move(candidate))) return;
         selection_ = *node;
         status_ = std::string(board::sectorName(*type)) + " placed.";

@@ -5,8 +5,8 @@
 namespace
 {
 constexpr float panelX = 620;
-constexpr float rowY = 190;
-constexpr float rowHeight = 52;
+constexpr float rowY = 284;
+constexpr float rowHeight = 42;
 }
 
 SettingsPanel::SettingsPanel()
@@ -55,12 +55,12 @@ void SettingsPanel::render(SDL_Renderer* renderer) const
 {
     SDL_Color previous;
     SDL_GetRenderDrawColor(renderer, &previous.r, &previous.g, &previous.b, &previous.a);
-    const SDL_FRect background{panelX, 120, 600, 568};
+    const SDL_FRect background{panelX, 244, 600, 444};
     SDL_SetRenderDrawColor(renderer, 38, 42, 56, 255);
     SDL_RenderFillRect(renderer, &background);
     SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-    SDL_RenderDebugText(renderer, panelX + 20, 140, "MATCH SETTINGS  |  HOST ONLY");
-    SDL_RenderDebugText(renderer, panelX + 20, 162, "Drag or click a slider. All values use steps of 1.");
+    SDL_RenderDebugText(renderer, panelX + 20, 254, "MATCH SETTINGS  |  HOST ONLY");
+    SDL_RenderDebugText(renderer, panelX + 20, 272, "Drag or click a slider. All values use steps of 1.");
     for (std::size_t i = 0; i < sliders.size(); ++i)
     {
         const auto& spec = gameSettingSpecs[i];

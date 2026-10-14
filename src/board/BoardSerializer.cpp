@@ -74,10 +74,17 @@ const char* writeSectorType(SectorType type)
     }
     throw std::runtime_error("Unsupported sector type.");
 }
-void requireValid(const BoardDefinition& definition)
+StartingTag readStartingTag(const Json& value)
+{
+    const auto name = value.get<std::string>();
+    for (const auto tag : StartingTags)
+        if (name == startingTagName(tag)) return tag;
+    throw std::runtime_error("Unknown starting tag: " + name + ". Expected alpha, beta, gamma, delta, epsilon, or zeta.");
+}
+void requireValid(const BoardDefinition& definition, ValidationMode mode = ValidationMode::Complete)
 {
     std::string errors;
-    for (const auto& issue : BoardValidator::validate(definition))
+    for (const auto& issue : BoardValidator::validate(definition, mode))
         if (issue.severity == Severity::Error) errors += issue.message + "\n";
     if (!errors.empty()) throw std::runtime_error(errors);
 }
@@ -100,8 +107,8 @@ BoardDefinition BoardSerializer::fromJson(std::string_view text)
             return true;
         });
         const int version = integer(root.at("version"));
-        if (version != 1 && version != BoardDefinition::FormatVersion)
-            throw std::runtime_error("Unsupported board format version (expected 1 or 2).");
+        if (version < 1 || version > BoardDefinition::FormatVersion)
+            throw std::runtime_error("Unsupported board format version (expected 1, 2, or 3).");
         BoardDefinition result;
         result.name = root.at("name").get<std::string>();
         requireArray(root.at("hexes"));
@@ -129,9 +136,17 @@ BoardDefinition BoardSerializer::fromJson(std::string_view text)
         {
             requireArray(root.at("sectors"));
             for (const auto& item : root.at("sectors"))
-                result.sectors.push_back({readVertex(item.at("node")), readSectorType(item.at("type"))});
+            {
+                SectorDefinition sector{readVertex(item.at("node")), readSectorType(item.at("type"))};
+                if (item.contains("tag")) sector.tag = readStartingTag(item.at("tag"));
+                else if (version >= 3 && sector.type == SectorType::StartingPlanet)
+                    throw std::runtime_error("Starting planet sector is missing its tag.");
+                result.sectors.push_back(sector);
+            }
         }
-        requireValid(result);
+        // Old maps may need additional starts/tags. Let the editor open them
+        // for repair; saves and v3 input must satisfy the complete-map rules.
+        requireValid(result, version < 3 ? ValidationMode::Editing : ValidationMode::Complete);
         return result;
     }
     catch (const Json::exception& exception)
@@ -158,7 +173,11 @@ std::string BoardSerializer::toJson(const BoardDefinition& definition)
     for (const auto& connection : definition.connections)
         root["connections"].push_back({{"type", "Wormhole"}, {"from", writeWormholeEndpoint(connection.from)}, {"to", writeWormholeEndpoint(connection.to)}});
     for (const auto& sector : definition.sectors)
-        root["sectors"].push_back({{"node", writeVertex(sector.node)}, {"type", writeSectorType(sector.type)}});
+    {
+        Json item{{"node", writeVertex(sector.node)}, {"type", writeSectorType(sector.type)}};
+        if (sector.tag) item["tag"] = startingTagName(*sector.tag);
+        root["sectors"].push_back(item);
+    }
     auto text = root.dump(2) + "\n";
     if (text.size() > MaxFileBytes) throw std::runtime_error("Serialized board exceeds 16 MiB.");
     return text;

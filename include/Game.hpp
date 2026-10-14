@@ -7,6 +7,9 @@
 #include "GameRules.hpp"
 #include "SettingsPanel.hpp"
 #include "LobbyIdentityPanel.hpp"
+#include "MatchBoard.hpp"
+#include "BoardRenderer.hpp"
+#include "BoardSelectionPanel.hpp"
 
 #include <optional>
 #include <vector>
@@ -14,22 +17,32 @@
 class Game
 {
 public:
+    explicit Game(std::uint16_t discoveryPort = LanLobby::defaultDiscoveryPort) : lobby(discoveryPort) {}
     bool init();
     void run();
     void shutdown();
 
 private:
+    // The integration fixture exercises transitions on an isolated LAN port.
+    friend struct GameBoardIntegrationTest;
     void handleEvents();
     void update(float deltaTime);
     void render();
+    void renderMatch();
 
     bool running = false;
 
     LanLobby lobby;
     SettingsPanel settingsPanel;
     LobbyIdentityPanel identityPanel;
+    BoardSelectionPanel boardSelectionPanel;
     std::optional<GameRules> gameRules;
     std::vector<Player> matchPlayers;
+    MatchBoard matchBoard;
+    BoardRenderer boardRenderer;
+    // Fixed logical coordinates also keep the camera stable during resizing.
+    static constexpr SDL_FRect boardViewport{500, 110, 760, 590};
+    Button fitButton{{80, 430, 400, 56}, "Fit Board"};
     Button autoButton{{80.0f, 430.0f, 400.0f, 64.0f}, "Auto Host / Join"};
     Button startButton{{80.0f, 430.0f, 400.0f, 64.0f}, "Start Match"};
     Button leaveButton{{80.0f, 510.0f, 400.0f, 64.0f}, "Leave Lobby"};

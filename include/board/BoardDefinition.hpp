@@ -3,6 +3,7 @@
 #include "board/HexCoord.hpp"
 
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -38,6 +39,24 @@ struct SpecialConnection
 };
 
 enum class SectorType { StartingPlanet, OneStar, TwoStar };
+enum class StartingTag { Alpha, Beta, Gamma, Delta, Epsilon, Zeta };
+inline constexpr std::array<StartingTag, 6> StartingTags{
+    StartingTag::Alpha, StartingTag::Beta, StartingTag::Gamma,
+    StartingTag::Delta, StartingTag::Epsilon, StartingTag::Zeta};
+
+inline const char* startingTagName(StartingTag tag)
+{
+    switch (tag)
+    {
+    case StartingTag::Alpha: return "alpha";
+    case StartingTag::Beta: return "beta";
+    case StartingTag::Gamma: return "gamma";
+    case StartingTag::Delta: return "delta";
+    case StartingTag::Epsilon: return "epsilon";
+    case StartingTag::Zeta: return "zeta";
+    }
+    return "Unknown tag";
+}
 
 inline const char* sectorName(SectorType type)
 {
@@ -54,13 +73,15 @@ struct SectorDefinition
 {
     VertexCoord node;
     SectorType type = SectorType::StartingPlanet;
+    // Empty only for non-starting sectors or older maps awaiting a tag.
+    std::optional<StartingTag> tag;
     bool operator==(const SectorDefinition&) const = default;
 };
 
 // Setup data, not runtime gameplay state. Adjacency is deliberately not saved.
 struct BoardDefinition
 {
-    static constexpr int FormatVersion = 2;
+    static constexpr int FormatVersion = 3;
     std::string name = "Untitled board";
     std::vector<HexDefinition> hexes;
     std::map<VertexCoord, CustomProperties> vertexProperties;
