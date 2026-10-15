@@ -23,7 +23,7 @@ public:
         const GameSettings& settings
     );
 
-    static int calculateVictoryPoints(Player& player);
+    static int calculateVictoryPoints(const Player& player);
 
 private:
     GameSettings matchSettings;

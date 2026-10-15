@@ -375,9 +375,10 @@ int main(int argc, char* argv[])
         check(!editor::hexAt({1e30, 0}), "Out-of-range picking input rejected");
         check(std::abs(editor::distanceToSegment({1, 1}, {0, 0}, {2, 0}) - 1) < 1e-9, "Edge picking distance");
         if (argc > 1)
-            for (const auto* name : {"classic.json", "radial.json", "sectors.json"})
+            for (const auto& entry : std::filesystem::directory_iterator(argv[1]))
             {
-                const auto sample = BoardSerializer::load(std::filesystem::path(argv[1]) / name);
+                if (entry.path().extension() != ".json") continue;
+                const auto sample = BoardSerializer::load(entry.path());
                 check(!sample.hexes.empty() && !hasError(sample), "Sample map loads and validates");
             }
         testSectors();

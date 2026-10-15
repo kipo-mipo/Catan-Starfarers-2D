@@ -1,0 +1,793 @@
+{
+  "schemaVersion": 3,
+  "catalogId": "catan-starfarers-2019-base-game-reference",
+  "sources": [
+    {
+      "document": "Catan: Starfarers Almanac (2019)",
+      "url": "https://www.catan.com/sites/default/files/2021-06/catan_starfarers_almanac_eng_190823s_0.pdf",
+      "pages": {
+        "sectorFronts": 4,
+        "numberDiscInventory": 4,
+        "reserveDiscs": 5,
+        "planetarySystemRules": 14,
+        "sectorAndSetupRules": "15-16",
+        "startingBoardDiagram": 16
+      }
+    },
+    {
+      "document": "Catan: Starfarers Game Rules (2019)",
+      "url": "https://www.catan.com/sites/default/files/2021-06/catan_starfarers_rulebook_eng_190823s_0_0.pdf",
+      "pages": {
+        "resourceColorKey": 2,
+        "startingBoardIllustration": "2-3"
+      }
+    },
+    {
+      "document": "User-supplied annotated screenshots (October 2026)",
+      "notes": "Eight sector fronts with manually marked s=square, t=triangle, h=hexagon, and 36 number-disc fronts/backs. User confirmed one-star upper row, two-star lower row, outpost/empty row membership, and starting Alpha–Delta order/clockwise layout."
+    }
+  ],
+  "editorIntegration": {
+    "purpose": "Reusable content catalog, separate from BoardDefinition map layouts and runtime board state.",
+    "placementIdentity": "A placed sector references a catalog ID and stable central VertexCoord; never persist generated NodeId.",
+    "planetSlotConvention": {
+      "slot0": "The lone apex hex that is horizontally centered relative to the two other occupied hexes in the three-hex sector footprint; it can be above or below those two hexes.",
+      "slot1": "The first hex clockwise around the sector center after slot 0, in screen coordinates.",
+      "slot2": "The next hex clockwise after slot 1.",
+      "apexUpExample": [
+        "top (0)",
+        "bottom-right (1)",
+        "bottom-left (2)"
+      ],
+      "apexDownExample": [
+        "bottom (0)",
+        "upper-left (1)",
+        "upper-right (2)"
+      ],
+      "stableLocationKeys": "For a placed sector, derive the physical HexCoords for slot 0/1/2 using the three adjacent hexes at the sector VertexCoord. Do not use display positions as serialized identifiers."
+    },
+    "planetIdentityVsSlot": "The slot index identifies the map footprint location, not an intrinsic planet identity. A catalog planet is identified by its source array position within the sector template.",
+    "contentRotation": "For a placed sector, optional clockwiseOffset in {0,1,2} maps catalog planet index (slot + clockwiseOffset) % 3 into the physical slot. Only cyclic permutations are rotations; reversing the sequence is a reflection. Starting sectors use a fixed offset when preserving original layout.",
+    "randomization": "Exploration-sector placement may select a clockwiseOffset, but randomize only on the authoritative host and synchronize or persist the resolved offset/content. Swapping two catalog planets reverses their clockwise order and is a mirror, not a rotation; make that a separate explicit mode if desired.",
+    "catalogNormalization": "Exploration sectors: slot 0 is the right-hand/apex planet in the component illustrations, then slots 1 and 2 proceed clockwise. On placed maps, slot 0 is always the single horizontally centered apex hex (up or down); clockwiseOffset cyclically rotates the template without mirroring. Starting systems retain their confirmed fixed sector identity/order.",
+    "unresolved": []
+  },
+  "resourceColors": {
+    "ore": "red",
+    "fuel": "orange",
+    "carbon": "blue",
+    "food": "green",
+    "goods": "multicolor"
+  },
+  "sectorInventory": {
+    "movableTotal": 16,
+    "planetarySystems": 8,
+    "alienOutposts": 4,
+    "emptySectors": 4,
+    "starBackTotals": {
+      "oneStar": 9,
+      "twoStars": 7
+    },
+    "standardVariableSetup": {
+      "removeFromPool": "one empty sector with a one-star back",
+      "nearOneStarPlaced": 8,
+      "farTwoStarsPlaced": 7
+    },
+    "rowComposition": {
+      "oneStar": {
+        "planetarySystems": 5,
+        "alienOutposts": [
+          "Merchants",
+          "Green Folk"
+        ],
+        "emptySectors": 2
+      },
+      "twoStars": {
+        "planetarySystems": 3,
+        "alienOutposts": [
+          "Diplomats",
+          "Scientists"
+        ],
+        "emptySectors": 2
+      }
+    }
+  },
+  "planetarySystems": [
+    {
+      "id": "exploration-planetary-01",
+      "type": "planetarySystem",
+      "starBack": "oneStar",
+      "source": {
+        "almanacPage": 4,
+        "componentInventoryOrder": 1,
+        "readingOrder": "left-to-right across first row of five, then second row of three",
+        "componentInventoryRow": "upper",
+        "starBackSource": "user confirmation: upper row one-star, lower row two-star"
+      },
+      "planetsClockwise": [
+        {
+          "resource": "food",
+          "numberDiscSymbol": "triangle",
+          "slot": 0
+        },
+        {
+          "resource": "fuel",
+          "numberDiscSymbol": "hexagon",
+          "slot": 1
+        },
+        {
+          "resource": "carbon",
+          "numberDiscSymbol": "square",
+          "slot": 2
+        }
+      ],
+      "colonySites": 3,
+      "resourceOrderStatus": "checked_against_user_annotated_planetary_system_screenshot"
+    },
+    {
+      "id": "exploration-planetary-02",
+      "type": "planetarySystem",
+      "starBack": "oneStar",
+      "source": {
+        "almanacPage": 4,
+        "componentInventoryOrder": 2,
+        "readingOrder": "left-to-right across first row of five, then second row of three",
+        "componentInventoryRow": "upper",
+        "starBackSource": "user confirmation: upper row one-star, lower row two-star"
+      },
+      "planetsClockwise": [
+        {
+          "resource": "ore",
+          "numberDiscSymbol": "hexagon",
+          "slot": 0
+        },
+        {
+          "resource": "goods",
+          "numberDiscSymbol": "square",
+          "slot": 1
+        },
+        {
+          "resource": "carbon",
+          "numberDiscSymbol": "triangle",
+          "slot": 2
+        }
+      ],
+      "colonySites": 3,
+      "resourceOrderStatus": "checked_against_user_annotated_planetary_system_screenshot"
+    },
+    {
+      "id": "exploration-planetary-03",
+      "type": "planetarySystem",
+      "starBack": "oneStar",
+      "source": {
+        "almanacPage": 4,
+        "componentInventoryOrder": 3,
+        "readingOrder": "left-to-right across first row of five, then second row of three",
+        "componentInventoryRow": "upper",
+        "starBackSource": "user confirmation: upper row one-star, lower row two-star"
+      },
+      "planetsClockwise": [
+        {
+          "resource": "ore",
+          "numberDiscSymbol": "triangle",
+          "slot": 0
+        },
+        {
+          "resource": "goods",
+          "numberDiscSymbol": "hexagon",
+          "slot": 1
+        },
+        {
+          "resource": "fuel",
+          "numberDiscSymbol": "square",
+          "slot": 2
+        }
+      ],
+      "colonySites": 3,
+      "resourceOrderStatus": "checked_against_user_annotated_planetary_system_screenshot"
+    },
+    {
+      "id": "exploration-planetary-04",
+      "type": "planetarySystem",
+      "starBack": "oneStar",
+      "source": {
+        "almanacPage": 4,
+        "componentInventoryOrder": 4,
+        "readingOrder": "left-to-right across first row of five, then second row of three",
+        "componentInventoryRow": "upper",
+        "starBackSource": "user confirmation: upper row one-star, lower row two-star"
+      },
+      "planetsClockwise": [
+        {
+          "resource": "food",
+          "numberDiscSymbol": "hexagon",
+          "slot": 0
+        },
+        {
+          "resource": "ore",
+          "numberDiscSymbol": "square",
+          "slot": 1
+        },
+        {
+          "resource": "fuel",
+          "numberDiscSymbol": "triangle",
+          "slot": 2
+        }
+      ],
+      "colonySites": 3,
+      "resourceOrderStatus": "checked_against_user_annotated_planetary_system_screenshot"
+    },
+    {
+      "id": "exploration-planetary-05",
+      "type": "planetarySystem",
+      "starBack": "oneStar",
+      "source": {
+        "almanacPage": 4,
+        "componentInventoryOrder": 5,
+        "readingOrder": "left-to-right across first row of five, then second row of three",
+        "componentInventoryRow": "upper",
+        "starBackSource": "user confirmation: upper row one-star, lower row two-star"
+      },
+      "planetsClockwise": [
+        {
+          "resource": "carbon",
+          "numberDiscSymbol": "hexagon",
+          "slot": 0
+        },
+        {
+          "resource": "goods",
+          "numberDiscSymbol": "triangle",
+          "slot": 1
+        },
+        {
+          "resource": "food",
+          "numberDiscSymbol": "square",
+          "slot": 2
+        }
+      ],
+      "colonySites": 3,
+      "resourceOrderStatus": "checked_against_user_annotated_planetary_system_screenshot"
+    },
+    {
+      "id": "exploration-planetary-06",
+      "type": "planetarySystem",
+      "starBack": "twoStars",
+      "source": {
+        "almanacPage": 4,
+        "componentInventoryOrder": 6,
+        "readingOrder": "left-to-right across first row of five, then second row of three",
+        "componentInventoryRow": "lower",
+        "starBackSource": "user confirmation: upper row one-star, lower row two-star"
+      },
+      "planetsClockwise": [
+        {
+          "resource": "fuel",
+          "numberDiscSymbol": "triangle",
+          "slot": 0
+        },
+        {
+          "resource": "goods",
+          "numberDiscSymbol": "hexagon",
+          "slot": 1
+        },
+        {
+          "resource": "carbon",
+          "numberDiscSymbol": "square",
+          "slot": 2
+        }
+      ],
+      "colonySites": 3,
+      "resourceOrderStatus": "checked_against_user_annotated_planetary_system_screenshot"
+    },
+    {
+      "id": "exploration-planetary-07",
+      "type": "planetarySystem",
+      "starBack": "twoStars",
+      "source": {
+        "almanacPage": 4,
+        "componentInventoryOrder": 7,
+        "readingOrder": "left-to-right across first row of five, then second row of three",
+        "componentInventoryRow": "lower",
+        "starBackSource": "user confirmation: upper row one-star, lower row two-star"
+      },
+      "planetsClockwise": [
+        {
+          "resource": "food",
+          "numberDiscSymbol": "square",
+          "slot": 0
+        },
+        {
+          "resource": "ore",
+          "numberDiscSymbol": "hexagon",
+          "slot": 1
+        },
+        {
+          "resource": "goods",
+          "numberDiscSymbol": "triangle",
+          "slot": 2
+        }
+      ],
+      "colonySites": 3,
+      "resourceOrderStatus": "checked_against_user_annotated_planetary_system_screenshot"
+    },
+    {
+      "id": "exploration-planetary-08",
+      "type": "planetarySystem",
+      "starBack": "twoStars",
+      "source": {
+        "almanacPage": 4,
+        "componentInventoryOrder": 8,
+        "readingOrder": "left-to-right across first row of five, then second row of three",
+        "componentInventoryRow": "lower",
+        "starBackSource": "user confirmation: upper row one-star, lower row two-star"
+      },
+      "planetsClockwise": [
+        {
+          "resource": "carbon",
+          "numberDiscSymbol": "triangle",
+          "slot": 0
+        },
+        {
+          "resource": "goods",
+          "numberDiscSymbol": "square",
+          "slot": 1
+        },
+        {
+          "resource": "ore",
+          "numberDiscSymbol": "hexagon",
+          "slot": 2
+        }
+      ],
+      "colonySites": 3,
+      "resourceOrderStatus": "checked_against_user_annotated_planetary_system_screenshot"
+    }
+  ],
+  "alienOutposts": [
+    {
+      "id": "exploration-outpost-green-folk",
+      "type": "alienOutpost",
+      "civilization": "Green Folk",
+      "starBack": "oneStar",
+      "dockingPointCount": 1,
+      "tradeStationDocks": 5,
+      "source": {
+        "almanacPages": [
+          4,
+          13
+        ]
+      }
+    },
+    {
+      "id": "exploration-outpost-diplomats",
+      "type": "alienOutpost",
+      "civilization": "Diplomats",
+      "starBack": "twoStars",
+      "dockingPointCount": 1,
+      "tradeStationDocks": 5,
+      "source": {
+        "almanacPages": [
+          4,
+          13
+        ]
+      }
+    },
+    {
+      "id": "exploration-outpost-merchants",
+      "type": "alienOutpost",
+      "civilization": "Merchants",
+      "starBack": "oneStar",
+      "dockingPointCount": 1,
+      "tradeStationDocks": 5,
+      "source": {
+        "almanacPages": [
+          4,
+          13
+        ]
+      }
+    },
+    {
+      "id": "exploration-outpost-scientists",
+      "type": "alienOutpost",
+      "civilization": "Scientists",
+      "starBack": "twoStars",
+      "dockingPointCount": 1,
+      "tradeStationDocks": 5,
+      "source": {
+        "almanacPages": [
+          4,
+          13
+        ]
+      }
+    }
+  ],
+  "emptySectors": [
+    {
+      "id": "exploration-empty-01",
+      "type": "empty",
+      "starBack": "oneStar",
+      "centerIntersection": true,
+      "source": {
+        "almanacPages": [
+          4,
+          15
+        ]
+      }
+    },
+    {
+      "id": "exploration-empty-02",
+      "type": "empty",
+      "starBack": "oneStar",
+      "centerIntersection": true,
+      "source": {
+        "almanacPages": [
+          4,
+          15
+        ]
+      }
+    },
+    {
+      "id": "exploration-empty-03",
+      "type": "empty",
+      "starBack": "twoStars",
+      "centerIntersection": true,
+      "source": {
+        "almanacPages": [
+          4,
+          15
+        ]
+      }
+    },
+    {
+      "id": "exploration-empty-04",
+      "type": "empty",
+      "starBack": "twoStars",
+      "centerIntersection": true,
+      "source": {
+        "almanacPages": [
+          4,
+          15
+        ]
+      }
+    }
+  ],
+  "startingSystems": [
+    {
+      "id": "starting-alpha",
+      "type": "startingPlanetarySystem",
+      "startingTag": "alpha",
+      "fixedPrintedSystem": true,
+      "almanacDiagramPositionFromTop": 1,
+      "planetsClockwise": [
+        {
+          "resource": "food",
+          "slot": 0
+        },
+        {
+          "resource": "fuel",
+          "slot": 1
+        },
+        {
+          "resource": "carbon",
+          "slot": 2
+        }
+      ],
+      "numberDiscPool": "alpha",
+      "identificationStatus": "confirmed_by_user: alpha_through_delta_top_to_bottom_and_clockwise_planet_order",
+      "planetNumberDiscAssignment": "use_sector_numberDiscPool"
+    },
+    {
+      "id": "starting-beta",
+      "type": "startingPlanetarySystem",
+      "startingTag": "beta",
+      "fixedPrintedSystem": true,
+      "almanacDiagramPositionFromTop": 2,
+      "planetsClockwise": [
+        {
+          "resource": "goods",
+          "slot": 0
+        },
+        {
+          "resource": "ore",
+          "slot": 1
+        },
+        {
+          "resource": "fuel",
+          "slot": 2
+        }
+      ],
+      "numberDiscPool": "beta",
+      "identificationStatus": "confirmed_by_user: alpha_through_delta_top_to_bottom_and_clockwise_planet_order",
+      "planetNumberDiscAssignment": "use_sector_numberDiscPool"
+    },
+    {
+      "id": "starting-gamma",
+      "type": "startingPlanetarySystem",
+      "startingTag": "gamma",
+      "fixedPrintedSystem": true,
+      "almanacDiagramPositionFromTop": 3,
+      "planetsClockwise": [
+        {
+          "resource": "ore",
+          "slot": 0
+        },
+        {
+          "resource": "carbon",
+          "slot": 1
+        },
+        {
+          "resource": "food",
+          "slot": 2
+        }
+      ],
+      "numberDiscPool": "gamma",
+      "identificationStatus": "confirmed_by_user: alpha_through_delta_top_to_bottom_and_clockwise_planet_order",
+      "planetNumberDiscAssignment": "use_sector_numberDiscPool"
+    },
+    {
+      "id": "starting-delta",
+      "type": "startingPlanetarySystem",
+      "startingTag": "delta",
+      "fixedPrintedSystem": true,
+      "almanacDiagramPositionFromTop": 4,
+      "planetsClockwise": [
+        {
+          "resource": "ore",
+          "slot": 0
+        },
+        {
+          "resource": "fuel",
+          "slot": 1
+        },
+        {
+          "resource": "goods",
+          "slot": 2
+        }
+      ],
+      "numberDiscPool": "delta",
+      "identificationStatus": "confirmed_by_user: alpha_through_delta_top_to_bottom_and_clockwise_planet_order",
+      "planetNumberDiscAssignment": "use_sector_numberDiscPool"
+    }
+  ],
+  "numberDiscs": {
+    "assignmentRule": "Separate discs are matched to printed symbols on planets. Discs with the same back symbol are shuffled within their pool; their face values are not permanently properties of the illustrated sector.",
+    "greekStartingPools": {
+      "alpha": [
+        {
+          "kind": "production",
+          "rolls": [
+            4
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            8
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            11
+          ]
+        }
+      ],
+      "beta": [
+        {
+          "kind": "production",
+          "rolls": [
+            8
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            10
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            3,
+            12
+          ]
+        }
+      ],
+      "gamma": [
+        {
+          "kind": "production",
+          "rolls": [
+            3
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            6
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            5
+          ]
+        }
+      ],
+      "delta": [
+        {
+          "kind": "production",
+          "rolls": [
+            2,
+            11
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            6
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            9
+          ]
+        }
+      ]
+    },
+    "explorationSymbolPools": {
+      "triangle": [
+        {
+          "kind": "production",
+          "rolls": [
+            3
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            4
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            4
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            11
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            12
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            3
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            4
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            11
+          ]
+        }
+      ],
+      "square": [
+        {
+          "kind": "production",
+          "rolls": [
+            2
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            5
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            5
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            6
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            9
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            5
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            8
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            9
+          ]
+        }
+      ],
+      "hexagon": [
+        {
+          "kind": "production",
+          "rolls": [
+            10
+          ]
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            10
+          ]
+        },
+        {
+          "kind": "pirateBase",
+          "requirement": 4
+        },
+        {
+          "kind": "pirateBase",
+          "requirement": 5
+        },
+        {
+          "kind": "icePlanet",
+          "requirement": 3
+        },
+        {
+          "kind": "pirateBase",
+          "requirement": 6
+        },
+        {
+          "kind": "production",
+          "rolls": [
+            10
+          ]
+        },
+        {
+          "kind": "icePlanet",
+          "requirement": 4
+        }
+      ]
+    },
+    "reserveAfterClearingSpecialPlanet": [
+      3,
+      9,
+      10,
+      11,
+      11
+    ],
+    "specialDiscInterpretation": {
+      "pirateBase": "Requires cannon strength indicated on the disc, then replace with a random reserve disc.",
+      "icePlanet": "Special ice-planet/freight-pod marker; after terraforming, replace with a random reserve disc."
+    },
+    "transcriptionStatus": "The 36 pictured number discs and Greek/triangle/square/hexagon groups are visible in the user-supplied number-disc screenshot; preserve each instance including duplicate numbers and special marker requirements."
+  },
+  "catalogScope": "2019 base game only; 5-6-player expansion catalog will be added separately."
+}

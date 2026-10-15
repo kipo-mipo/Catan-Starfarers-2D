@@ -18,8 +18,8 @@ public:
     PlayerColor getPlayerColor();
     void setPlayerColor(PlayerColor color);
 
-    int getColonyCount();
-    int getSpaceportCount();
+    int getColonyCount() const;
+    int getSpaceportCount() const;
     int getBonusVictoryPoints() const;
 
     int getShipUpgrades(ShipUpgrade upgradeType);

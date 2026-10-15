@@ -26,12 +26,12 @@ int Player::getBonusVictoryPoints() const
     return bonusVictoryPoints;
 }
 
-int Player::getColonyCount()
+int Player::getColonyCount() const
 {
     return colonyCount;
 }
 
-int Player::getSpaceportCount()
+int Player::getSpaceportCount() const
 {
     return spaceportCount;
 }

@@ -53,6 +53,47 @@ void ring(SDL_Renderer* renderer, SDL_FPoint center, float radius)
     }
     SDL_RenderLines(renderer, points.data(), static_cast<int>(points.size()));
 }
+
+void circle(SDL_Renderer* renderer, SDL_FPoint center, float radius, SDL_Color fill)
+{
+    std::array<SDL_Vertex, 26> vertices;
+    std::array<int, 72> indices;
+    const SDL_FColor c{fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, 1};
+    vertices[0] = {center, c, {0, 0}};
+    for (int i = 0; i <= 24; ++i)
+    {
+        const double angle = i * 6.283185307179586 / 24;
+        vertices[i + 1] = {{center.x + radius * static_cast<float>(std::cos(angle)),
+                           center.y + radius * static_cast<float>(std::sin(angle))}, c, {0, 0}};
+        if (i < 24) { indices[3 * i] = 0; indices[3 * i + 1] = i + 1; indices[3 * i + 2] = i + 2; }
+    }
+    SDL_RenderGeometry(renderer, nullptr, vertices.data(), static_cast<int>(vertices.size()), indices.data(), static_cast<int>(indices.size()));
+    color(renderer, {235, 235, 245, 255});
+    ring(renderer, center, radius);
+}
+
+SDL_Color resourceColor(PlanetResource resource)
+{
+    switch (resource)
+    {
+    case PlanetResource::Ore: return {205, 65, 68, 255};
+    case PlanetResource::Fuel: return {235, 145, 45, 255};
+    case PlanetResource::Carbon: return {65, 130, 225, 255};
+    case PlanetResource::Food: return {65, 180, 100, 255};
+    case PlanetResource::Goods: return {191, 95, 215, 255}; // Temporary contrasting violet.
+    }
+    return {255, 255, 255, 255};
+}
+
+void label(SDL_Renderer* renderer, SDL_FPoint center, const std::string& text, SDL_Color ink)
+{
+    const float width = static_cast<float>(text.size()) * 8;
+    const SDL_FRect backing{center.x - width / 2 - 2, center.y - 6, width + 4, 12};
+    color(renderer, {18, 25, 35, 255});
+    SDL_RenderFillRect(renderer, &backing);
+    color(renderer, ink);
+    SDL_RenderDebugText(renderer, center.x - width / 2, center.y - 4, text.c_str());
+}
 }
 
 BoardPoint BoardRenderer::world(board::VertexCoord vertex)
@@ -138,7 +179,8 @@ void BoardRenderer::handleEvent(const SDL_Event& event, SDL_FRect viewport)
 }
 
 void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition& definition,
-                           const board::BoardTopology& topology, SDL_FRect viewport) const
+                           const board::BoardTopology& topology, SDL_FRect viewport,
+                           const ResolvedMatchSetup* setup, BoardPresentation presentation) const
 {
     if (!usable(viewport)) return;
     SDL_Color previousColor;
@@ -196,9 +238,41 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
         ring(renderer, to, 7);
     }
 
+    std::map<board::VertexCoord, const ResolvedSector*> resolved;
+    if (setup)
+        for (const auto& sector : setup->sectors) resolved.emplace(sector.node, &sector);
     for (const auto& sector : definition.sectors)
     {
         const auto center = point(toScreen(world(sector.node), viewport));
+        const auto found = resolved.find(sector.node);
+        if (found != resolved.end() && (sector.tag || presentation.revealAllDiscoveryForTesting))
+        {
+            const auto& content = *found->second;
+            for (const auto& planet : content.planets)
+            {
+                // Use the same integer geometry as corners(), with no transient NodeId.
+                const auto hexCenter = world({2 * planet.hex.q + planet.hex.r, 3 * planet.hex.r});
+                const auto position = point(toScreen(hexCenter, viewport));
+                const float radius = static_cast<float>(scale_ * 0.55);
+                circle(renderer, position, radius, resourceColor(planet.resource));
+                if (scale_ >= 15) label(renderer, position, discLabel(planet.disc), {255, 255, 255, 255});
+            }
+            if (scale_ >= 15)
+            {
+                if (content.type == SectorContentType::AlienOutpost)
+                    label(renderer, center, content.civilization, {110, 235, 230, 255});
+                else if (content.type == SectorContentType::Empty)
+                    label(renderer, center, "EMPTY", {160, 170, 183, 255});
+                else if (content.startingTag)
+                    label(renderer, center, board::startingTagName(*content.startingTag), {97, 221, 163, 255});
+            }
+            if (content.type == SectorContentType::AlienOutpost)
+            {
+                color(renderer, {110, 235, 230, 255});
+                ring(renderer, center, static_cast<float>(scale_ * 0.65));
+            }
+            continue;
+        }
         const SDL_FRect backing{center.x - 10, center.y - 7, 20, 14};
         color(renderer, {20, 29, 40, 255});
         SDL_RenderFillRect(renderer, &backing);

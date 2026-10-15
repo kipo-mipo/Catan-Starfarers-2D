@@ -28,7 +28,7 @@ void GameRules::setupPlayer(Player& player, const GameSettings& settings)
 
 int GameRules::calculateVictoryPoints
 (
-    Player& player
+    const Player& player
 )
 {
     constexpr int colonyPoints = 1;
@@ -45,5 +45,5 @@ int GameRules::calculateVictoryPoints
 
 bool GameRules::hasWon(const Player& player) const
 {
-    return player.getBonusVictoryPoints() >= matchSettings.victoryPointsToWin;
+    return calculateVictoryPoints(player) >= matchSettings.victoryPointsToWin;
 }

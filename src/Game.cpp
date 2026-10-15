@@ -184,7 +184,7 @@ void Game::render()
     SDL_RenderDebugText(renderer, 220, 28, "CATAN STARFARERS 2D");
     SDL_RenderDebugText(renderer, 220, 50, "LAN LOBBY  |  2-6 PLAYERS");
     SDL_SetRenderScale(renderer, 1.0f, 1.0f);
-    SDL_RenderDebugText(renderer, 80, 140, lobby.status().c_str());
+    wrappedText(renderer, lobby.setupError().empty() ? lobby.status() : "Setup failed. See details below and console.", 80, 130, 64, 2);
     if (!lobby.matchStarted()) identityPanel.render(renderer);
     const auto players = lobby.roster();
     if (!players.empty())
@@ -225,6 +225,11 @@ void Game::render()
         leaveButton.render(renderer);
     }
     quitButton.render(renderer);
+    if (!lobby.setupError().empty())
+    {
+        SDL_SetRenderDrawColor(renderer, 255, 170, 155, 255);
+        wrappedText(renderer, lobby.setupError(), 80, 665, 140, 3);
+    }
     SDL_RenderPresent(renderer);
 }
 
@@ -237,13 +242,18 @@ void Game::renderMatch()
         + std::to_string(gameRules->settings().victoryPointsToWin);
     SDL_RenderDebugText(renderer, 80, 125, target.c_str());
     SDL_SetRenderDrawColor(renderer, 97, 221, 163, 255);
-    SDL_RenderDebugText(renderer, 80, 165, "SP  Starting planetary sector");
+    SDL_RenderDebugText(renderer, 80, 165, "Ore:red Fuel:orange Carbon:blue");
     SDL_SetRenderDrawColor(renderer, 250, 198, 83, 255);
-    SDL_RenderDebugText(renderer, 80, 185, "*   One-star sector");
+    SDL_RenderDebugText(renderer, 80, 185, "Food:green Goods:violet (temporary)");
     SDL_SetRenderDrawColor(renderer, 121, 177, 255, 255);
-    SDL_RenderDebugText(renderer, 80, 205, "**  Two-star sector");
+    SDL_RenderDebugText(renderer, 80, 205, "P:pirate cannon / I:ice requirement");
     SDL_SetRenderDrawColor(renderer, 181, 119, 228, 255);
     SDL_RenderDebugText(renderer, 80, 225, "o-o Wormhole connection");
+    if (lobby.matchSetup())
+    {
+        const auto seed = "Seed: " + std::to_string(lobby.matchSetup()->seed) + " | All sectors revealed";
+        SDL_RenderDebugText(renderer, 80, 245, seed.c_str());
+    }
     const auto players = lobby.roster();
     for (std::size_t i = 0; i < players.size(); ++i)
     {
@@ -262,7 +272,8 @@ void Game::renderMatch()
     {
         wrappedText(renderer, "Board: " + data->definition.name, 520, 40, 90, 2);
         SDL_RenderDebugText(renderer, 520, 85, "Middle drag: pan | Wheel: zoom | Fit Board: reset view");
-        boardRenderer.render(renderer, data->definition, data->topology, boardViewport);
+        boardRenderer.render(renderer, data->definition, data->topology, boardViewport,
+                             lobby.matchSetup() ? &*lobby.matchSetup() : nullptr);
         fitButton.render(renderer);
     }
     else

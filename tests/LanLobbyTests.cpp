@@ -39,7 +39,8 @@ int main(int argc, char** argv)
     selected.hexes.front().name = std::string(180000, 'x');
     // A separate discovery port prevents tests from joining a running game.
     constexpr std::uint16_t port = 45874;
-    LanLobby host(port);
+    const auto catalogPath = std::filesystem::path(argv[1]).parent_path() / "sectors/starfarers_sector_catalog.json";
+    LanLobby host(port, catalogPath);
     check(host.setIdentity("Kiera \"Star\" \\ Captain", {10, 180, 255}), "Allow names with spaces, quotes and backslashes");
     check(!host.setIdentity("", {0, 0, 0}) && !host.setIdentity("   ", {0, 0, 0})
         && !host.setIdentity(std::string(25, 'x'), {0, 0, 0})
@@ -134,16 +135,22 @@ int main(int argc, char** argv)
     }); }, "Settings edits were not synchronized before start");
     chosen.startingFood = 10;
     check(host.setSettings(chosen), "Host should edit immediately before start");
-    selected = board::BoardSerializer::load(std::filesystem::path(argv[1]) / "tagged-starts.json");
+    selected = board::BoardSerializer::load(std::filesystem::path(argv[1]) / "classic.json");
     for (int edit = 0; edit < 20; ++edit)
     {
         selected.name = "Latest layout " + std::to_string(edit);
         check(host.setBoard(selected), "Rapid host board edits should coalesce");
     }
-    check(host.startMatch(), "Six players should start");
+    check(host.startMatch(123456), "Six players should start");
     pump(active, [&] { return std::all_of(active.begin(), active.end(), [](auto* l) { return l->matchStarted(); }); },
          "Start was not synchronized");
-    check(!host.startMatch(), "Already started match cannot start again");
+    const auto firstSetup = host.matchSetup();
+    check(firstSetup && firstSetup->seed == 123456, "Fixed seed reaches host setup");
+    check(!host.startMatch(999) && host.matchSetup() == firstSetup, "Already started match cannot reroll");
+    const auto expectedSetup = generateMatchSetup(selected, SectorCatalogLoader::load(catalogPath), 123456);
+    check(*firstSetup == expectedSetup, "Host generated the requested deterministic setup");
+    for (const auto* lobby : active)
+        check(lobby->matchSetup() == firstSetup, "Every client receives actual resolved positions, offsets, resources and physical discs");
     for (const auto* lobby : active)
         check(lobby->settings() == chosen, "Start must use the latest host settings everywhere");
     check(!host.setSettings(GameSettings{}), "Settings must freeze once a match starts");
@@ -159,6 +166,14 @@ int main(int argc, char** argv)
     clients.back()->leave();
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
         && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");
+    for (const auto* lobby : active) check(!lobby->matchSetup(), "Return to lobby clears old setup");
+    check(host.startMatch(123456), "Host can restart with the same seed");
+    pump(active, [&] { return clients.front()->matchStarted(); }, "Restart did not synchronize");
+    check(host.matchSetup() == firstSetup && clients.front()->matchSetup() == firstSetup, "Fixed-seed restart reproduces setup");
+    clients.front()->leave();
+    pump(active, [&] { return !host.matchStarted(); }, "End replay match");
+    clients.front()->begin();
+    pump(active, [&] { return clients.front()->state() == LanLobby::State::Joined; }, "Rejoin after replay");
     clients.back()->begin();
     pump(active, [&] { return clients.back()->state() == LanLobby::State::Joined && host.players().size() == 6; },
          "Vacated slot was not reusable");
@@ -221,6 +236,7 @@ int main(int argc, char** argv)
     check(!host.canStart() && !host.startMatch(), "Two players cannot start without a valid board");
     check(host.setBoard(selected), "Select a layout for the restarted host");
     check(host.startMatch(), "Exactly two players should be able to start");
+    check(host.matchSetup() && host.matchSetup() != firstSetup, "Normal restart generates a fresh setup");
     pump(active, [&] { return a.matchStarted(); }, "Two-player start was not synchronized");
     b.begin(); active.push_back(&b);
     pump(active, [&] { return b.state() == LanLobby::State::Hosting; }, "A started match must not accept late joins");

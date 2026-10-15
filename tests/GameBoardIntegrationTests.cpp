@@ -2,6 +2,8 @@
 #include "board/BoardSerializer.hpp"
 
 #include <chrono>
+#include <algorithm>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -30,7 +32,15 @@ struct GameBoardIntegrationTest
         const auto invalidFile = temporary / "assets/boards/zz-invalid.json";
         std::filesystem::create_directories(mapFile.parent_path());
         std::filesystem::copy_file(maps / "classic.json", mapFile);
-        std::filesystem::copy_file(maps / "tagged-starts.json", alternativeFile);
+        auto alternative = board::BoardSerializer::load(maps / "classic.json");
+        alternative.name = "Temporary alternate layout";
+        alternative.sectors.erase(std::find_if(alternative.sectors.begin(), alternative.sectors.end(), [](const auto& s) {
+            return s.type == board::SectorType::OneStar;
+        }));
+        board::BoardSerializer::save(alternative, alternativeFile);
+        const auto catalogFile = temporary / "assets/sectors/starfarers_sector_catalog.json";
+        std::filesystem::create_directories(catalogFile.parent_path());
+        std::filesystem::copy_file(maps.parent_path() / "sectors/starfarers_sector_catalog.json", catalogFile);
         std::ofstream(invalidFile) << "{ invalid json";
         std::filesystem::current_path(temporary);
 
@@ -38,15 +48,16 @@ struct GameBoardIntegrationTest
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
         constexpr std::uint16_t port = 45875;
         Game game(port);
-        LanLobby peer(port);
-        check(game.init(), "Initialize the actual Game with a headless SDL window");
+        Game otherGame(port, maps.parent_path() / "sectors/starfarers_sector_catalog.json");
+        auto& peer = otherGame.lobby;
+        check(game.init() && otherGame.init(), "Initialize two actual Games with headless SDL windows");
         const auto pump = [&](auto done)
         {
             const auto deadline = std::chrono::steady_clock::now() + 8s;
             do
             {
                 game.update(0.005f);
-                peer.update();
+                otherGame.update(0.005f);
                 if (done()) return;
                 std::this_thread::sleep_for(5ms);
             } while (std::chrono::steady_clock::now() < deadline);
@@ -90,13 +101,31 @@ struct GameBoardIntegrationTest
         std::filesystem::remove(mapFile);
         std::filesystem::remove(alternativeFile);
         std::filesystem::remove(invalidFile);
-        check(game.lobby.startMatch(), "Start host match");
+        check(game.lobby.startMatch(42), "Start host match");
         pump([&] { return peer.matchStarted() && game.matchBoard.data().has_value(); });
+        check(game.lobby.matchSetup() == peer.matchSetup() && peer.matchSetup()->seed == 42, "Match setup and seed agree");
+        check(otherGame.matchBoard.data() && otherGame.matchBoard.data()->definition == hostDefinition,
+              "Second Game initializes the same board");
         check(game.gameRules.has_value() && game.matchPlayers.size() == 2, "Preserve runtime initialization");
         check(game.matchBoard.data()->definition == hostDefinition, "Match uses host-selected data after files disappear");
         game.render();
+        otherGame.render();
+        const SDL_Rect boardPixels{500, 110, 760, 590};
+        SDL_Surface* hostFrame = SDL_RenderReadPixels(game.renderer, &boardPixels);
+        SDL_Surface* clientFrame = SDL_RenderReadPixels(otherGame.renderer, &boardPixels);
+        check(hostFrame && clientFrame && hostFrame->format == clientFrame->format
+            && hostFrame->w == clientFrame->w && hostFrame->h == clientFrame->h, "Read matching board frames");
+        for (int row = 0; row < hostFrame->h; ++row)
+            check(std::memcmp(static_cast<char*>(hostFrame->pixels) + row * hostFrame->pitch,
+                              static_cast<char*>(clientFrame->pixels) + row * clientFrame->pitch,
+                              hostFrame->w * SDL_BYTESPERPIXEL(hostFrame->format)) == 0,
+                  "Both Game windows render pixel-identical authoritative board contents");
+        SDL_DestroySurface(hostFrame); SDL_DestroySurface(clientFrame);
         if (preview)
         {
+            SDL_Surface* client = SDL_RenderReadPixels(otherGame.renderer, nullptr);
+            check(client && SDL_SavePNG(client, (std::string(preview) + "-client.png").c_str()), "Save client match preview");
+            SDL_DestroySurface(client);
             SDL_Surface* frame = SDL_RenderReadPixels(game.renderer, nullptr);
             check(frame && SDL_SavePNG(frame, preview), "Save actual match UI preview");
             SDL_DestroySurface(frame);
@@ -131,6 +160,8 @@ struct GameBoardIntegrationTest
         peer.leave();
         pump([&] { return game.lobby.roster().size() == 1; });
 
+        std::filesystem::remove(catalogFile); // Client initialization must not need a local catalog.
+
         // Reverse roles to exercise the same initialization on a connected client.
         game.lobby.leave();
         game.update(0.005f);
@@ -143,11 +174,12 @@ struct GameBoardIntegrationTest
         click(830, 210);
         click(1000, 210);
         check(game.lobby.selectedBoard() == hostDefinition, "Client selector controls cannot change the host board");
-        check(peer.startMatch(), "Start peer-hosted match");
+        check(peer.startMatch(42), "Start peer-hosted match");
         pump([&] { return game.matchBoard.data().has_value(); });
         check(game.lobby.state() == LanLobby::State::Joined && game.matchPlayers.size() == 2,
               "Client must initialize its own runtime players and board");
         check(game.matchBoard.data()->definition == hostDefinition, "Client match uses received layout without any local files");
+        check(game.lobby.matchSetup() == peer.matchSetup(), "Client receives setup without any catalog file");
         game.render();
 
         // Use the actual Leave Lobby button event path for the final departure.
@@ -157,10 +189,14 @@ struct GameBoardIntegrationTest
               "Leave button returns to idle lobby and unloads the board");
         game.render();
         peer.leave();
+        // SDL_Quit is process-wide: destroy the second window first, then shut SDL down once.
+        SDL_DestroyRenderer(otherGame.renderer); otherGame.renderer = nullptr;
+        SDL_DestroyWindow(otherGame.window); otherGame.window = nullptr;
         game.shutdown();
         std::filesystem::current_path(originalDirectory);
         std::filesystem::remove(mapFile);
         std::filesystem::remove(mapFile.parent_path());
+        std::filesystem::remove(catalogFile.parent_path());
         std::filesystem::remove(temporary / "assets");
         std::filesystem::remove(temporary);
     }

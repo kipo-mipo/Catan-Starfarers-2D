@@ -3,6 +3,7 @@
 #include "GameSettings.hpp"
 #include "GameTypes.hpp"
 #include "board/BoardDefinition.hpp"
+#include "MatchSetup.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -27,7 +28,8 @@ public:
     static constexpr std::uint16_t defaultDiscoveryPort = 45873;
     enum class State { Idle, Searching, Connecting, Hosting, Joined, Error };
 
-    explicit LanLobby(std::uint16_t discoveryPort = defaultDiscoveryPort);
+    explicit LanLobby(std::uint16_t discoveryPort = defaultDiscoveryPort,
+                      std::filesystem::path catalogPath = "assets/sectors/starfarers_sector_catalog.json");
     ~LanLobby();
     LanLobby(const LanLobby&) = delete;
     LanLobby& operator=(const LanLobby&) = delete;
@@ -35,7 +37,9 @@ public:
     void begin();
     void leave();
     void update(); // Nonblocking; call once per frame.
-    bool startMatch();
+    bool startMatch(std::optional<std::uint32_t> fixedSeed = std::nullopt);
+    const std::optional<ResolvedMatchSetup>& matchSetup() const;
+    const std::string& setupError() const;
     // Only the host may change settings, and only before starting a match.
     bool setSettings(const GameSettings& settings);
     const GameSettings& settings() const;

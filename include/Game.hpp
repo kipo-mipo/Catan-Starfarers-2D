@@ -17,7 +17,9 @@
 class Game
 {
 public:
-    explicit Game(std::uint16_t discoveryPort = LanLobby::defaultDiscoveryPort) : lobby(discoveryPort) {}
+    explicit Game(std::uint16_t discoveryPort = LanLobby::defaultDiscoveryPort,
+                  std::filesystem::path catalogPath = "assets/sectors/starfarers_sector_catalog.json")
+        : lobby(discoveryPort, std::move(catalogPath)) {}
     bool init();
     void run();
     void shutdown();

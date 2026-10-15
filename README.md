@@ -48,8 +48,9 @@ players to the lobby with the host's selection retained; leaving or losing the
 host clears the old selection. File edits take effect only when reselected or
 reloaded, never midway through a match.
 
-`LanLobby` owns the accepted definition without SDL or filesystem dependencies.
-`BoardSelectionPanel` handles local browsing and errors. The `CSF4` protocol
+`LanLobby` owns the accepted definition without SDL dependencies. Only its host
+match-start path reads the sector catalog; board browsing stays in the UI.
+`BoardSelectionPanel` handles local browsing and errors. The `CSF5` protocol
 sends a bounded, hex-encoded JSON board packet only when the selection changes
 or a player joins, followed by a lobby snapshot identifying its revision.
 Clients validate the board and commit it with that snapshot before starting.
@@ -70,8 +71,9 @@ serializer already supports.
 
 - Middle-mouse drag within the board to pan; use the wheel there to zoom.
 - **Fit Board** restores the initial framing.
-- Green `SP`, gold `*`, and blue `**` markers identify sector types. Each sector
-  shades all three hexes adjacent to its saved vertex, using topology lookups.
+- Resolved planets, number discs, outpost names, and EMPTY markers fill the
+  sectors. Green, gold, and blue footprint shading distinguishes starting,
+  one-star, and two-star slots using their three adjacent topology hexes.
 - Purple lines with endpoint rings display wormholes on maps that contain them
   (the current classic map has none).
 - Resizing letterboxes the existing 1280 x 720 logical canvas. It preserves the
@@ -184,7 +186,7 @@ are outside the recommendation but still valid within the hard caps.
 Clients receive the settings with membership and the start flag in one validated
 snapshot. Leaving the lobby or losing the host resets settings to defaults.
 A departure during a match returns the remaining players to the lobby, retaining
-the host's choices for the next start. The wire version is now `CSF4`; all players
+the host's choices for the next start. The wire version is now `CSF5`; all players
 must use the updated executable.
 
 `Slider` follows the same renderer-coordinate event/render pattern as `Button`:
@@ -208,3 +210,161 @@ with `ctest --test-dir build -C Debug --output-on-failure`.
 The LAN tests use real local sockets on a separate discovery port, **45874**;
 run only one copy of that test at a time.
 
+
+
+## Seeded planetary setup
+
+Match start now fills the selected board's existing sector slots from
+`assets/sectors/starfarers_sector_catalog.json` (schema version 3). Only the host
+needs that file. Errors such as missing catalog files, unsupported starting tags,
+or insufficient sectors/discs leave everyone in the lobby; the host sees the
+reason below the controls and in the console. Fix the problem and retry Start Match.
+The supplied catalog was missing its version field; `schemaVersion: 3` was added
+without changing its verified component contents.
+
+The classic map receives four fixed starting systems, eight exploration planetary
+systems, four outposts, and three empty sectors. It uses 12 starting discs and all
+24 exploration discs. One randomly chosen one-star empty sector is excluded before
+shuffling. Smaller maps draw without replacement from those same eligible pools.
+Maps needing more than eight one-star or seven two-star sectors fail explicitly;
+Epsilon/Zeta starting systems are not supplied. The five reserve discs are loaded
+but never assigned during setup.
+
+### Reproducing a match
+
+The active 32-bit seed appears above the player list and is logged on host and
+clients. Normal starts choose a new seed using `std::random_device`. For a fixed
+seed, launch the host from a PowerShell terminal at the project root:
+
+```powershell
+$env:STARFARERS_SEED = "42"
+.\build\Debug\MyGame.exe
+```
+
+Launch the other instance normally (including the existing F5/F7 workflow), join
+the host, select the same map, and start. The host reads this variable at match
+start; clients ignore it. An empty, negative, or out-of-range value is an error.
+To use fresh seeds on subsequent launches from that terminal:
+
+```powershell
+Remove-Item Env:STARFARERS_SEED
+```
+
+An environment change in a terminal does not alter the environment of an already
+running VS Code process. For debugging through F5, the same variable can optionally
+be supplied through the launch configuration's `environment` setting. No keyboard
+shortcuts or VS Code configuration were changed by this milestone. Tests can pass
+an explicit seed to `LanLobby::startMatch(seed)` instead of reading the environment.
+
+Reproduction requires the same map, catalog, and supported build environment.
+The generator seeds one `std::mt19937` once, orders board slots by stable vertex
+coordinates and catalog entries by ID before drawing, excludes the one-star empty,
+shuffles each star pool, and shuffles each disc pool independently. Exploration
+planetary systems get one of three cyclic orientations. Starting resource layouts
+and orientations stay fixed; only their three number discs are shuffled.
+Standard-library shuffle/distribution implementations may differ across platforms,
+which is why clients receive complete assignments rather than rerunning the seed.
+
+### Responsibilities and planet positions
+
+- `SectorCatalog.hpp` / `SectorCatalog.cpp`: typed templates, resources, symbols,
+  physical disc identities, and a bounded JSON loader separate from BoardSerializer.
+- `MatchSetup.hpp` / `MatchSetup.cpp`: pure setup generation with explicit board,
+  catalog, and seed inputs, plus apex-first geometry derived from BoardTopology.
+- `MatchSetupSerializer.cpp`: bounded wire JSON and validation against the board.
+- `LanLobby`: chooses a host seed, generates once per successful start, and exposes
+  the immutable setup through a const accessor for the match's lifetime.
+- `BoardRenderer`: draws the resolved data; no catalog loading or RNG calls.
+
+`BoardDefinition` remains the persistent editor-authored layout. Resolved content
+is separate and is never written into map JSON. Each resolved sector stores its
+stable center `VertexCoord`, catalog ID, type/rating, starting tag or civilization,
+and clockwise offset. Its planet vector is indexed by physical board slot. Each
+planet also retains its `HexCoord`, original catalog planet index, resource,
+symbol, and complete assigned disc.
+
+Slot 0 is the horizontally centered apex hex, whether the footprint points up or
+down. For apex-up sectors the order is top, bottom-right, bottom-left; for apex-down
+it is bottom, upper-left, upper-right. This comes from the board's integer hex
+centers `(2*q+r, 3*r)`, not `BoardNode::hexes` iteration order or temporary NodeIds.
+For a physical slot, `catalogPlanetIndex = (slot + clockwiseOffset) % 3`.
+Offsets 0, 1, and 2 only rotate; they never reverse the catalog's clockwise order.
+Starting offsets currently stay zero. A future explicit map offset belongs at the
+starting-sector placement step, without changing catalog identity or slot geometry.
+
+A disc's `(pool, sourceIndex)` identifies its physical instance. Production discs
+store a vector of triggering rolls; pirate-base discs store cannon strength; ice
+planet discs store their special requirement in a separate variant. Repeated face
+values are not deduplicated, and a `3/12` disc remains one disc.
+
+### Atomic LAN transfer
+
+The incompatible wire extension uses **CSF5** for discovery and TCP messages, so
+all instances must be rebuilt. The host queues any changed `BOARD` first, then a
+`MATCH <boardRevision> <matchRevision> <resolved JSON>` message, then `STATE` with
+both revisions. Resolved JSON is limited to 128 KiB, 64 sectors, three planets per
+planetary sector, bounded strings/numbers/arrays, and 24 levels of JSON nesting.
+The existing 2 MiB board limit and bounded send/receive queues remain in place.
+
+The client stages the board and setup privately and commits them only with the
+fully validated matching STATE. Validation includes map footprints, star ratings,
+starting identities, rotations, disc compatibility, unique sector/disc identities,
+and valid variant contents. Incomplete, stale, duplicate, or malformed updates
+cannot enter a match. Unchanged setups are not resent on heartbeats. Client code
+does not access a catalog file and never invokes the setup generator. A departure,
+Leave Lobby, or host loss clears the setup; the next start generates a new one.
+
+### Temporary presentation and checks
+
+`BoardPresentation::revealAllDiscoveryForTesting` defaults to true. It controls
+presentation separately from authoritative data; it does not implement discovery
+rules or a visibility engine. Colored circles mark the three physical planet hexes:
+ore red, fuel orange, carbon blue, food green, and goods temporary violet. Labels
+show all roll values, `P4` for cannon requirement 4, and `I3` for ice requirement 3.
+Outposts show civilization names, empty sectors show EMPTY, and starting systems
+retain their Greek names. Labels disappear at very small zoom levels. Pan, zoom,
+Fit Board, grid boundaries, wormholes, players, and match controls remain available.
+
+Build and run all checks:
+
+```powershell
+cmake --build build --config Debug --parallel 4
+ctest --test-dir build -C Debug --output-on-failure
+```
+
+`MatchSetupTests` covers catalog rejection, both footprint orientations, cyclic
+rotations, deterministic/reordered inputs, inventory/disc compatibility, custom-map
+failures, wire round trips, malformed JSON, and software-rendered planet pixels.
+`LanLobbyTests` exercises real socket synchronization and fixed/fresh-seed restarts.
+`LanMatchProtocolTests` uses a deliberately independent test host to exercise
+partial TCP messages, missing setup, invalid/stale revisions, malformed/oversized
+payloads, atomic commit, and immutable active matches. LAN fixtures use separate
+ports 45874, 45875, and 45876; do not run simultaneous copies of the same test.
+
+`GameBoardIntegrationTests` runs two actual Game objects with SDL dummy windows,
+compares the rendered board pixels between host and client, exercises both roles,
+and verifies clients work without local map/catalog files. The suite writes
+`build/seeded-board.png`, `build/seeded-match.png`, and
+`build/seeded-match.png-client.png` for visual inspection. These tests exercise
+local real sockets and software rendering; they do not replace a manual test of
+two separate computers, hardware rendering, or F5/F7 keyboard bindings.
+
+No colony placement, production, dice, turns, movement, discovery, combat,
+terraforming, reserve replacement, alien trading, or new victory rules are added.
+
+
+### Files changed for this milestone
+
+| Files | Purpose |
+| --- | --- |
+| New `include/SectorCatalog.hpp`, `src/SectorCatalog.cpp`, `src/SetupJson.hpp` | Typed catalog, physical discs, strict JSON helpers and loading. |
+| New `include/MatchSetup.hpp`, `src/MatchSetup.cpp`, `src/MatchSetupSerializer.cpp` | Resolved data, geometry, seeded generation, bounded serialization. |
+| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF5 transfer and lifecycle. |
+| `include/BoardRenderer.hpp`, `src/BoardRenderer.cpp`, `include/Game.hpp`, `src/Game.cpp` | Revealed sector graphics, legend, seed, setup errors, game integration. |
+| New `tests/MatchSetupTests.cpp`, `tests/LanMatchProtocolTests.cpp` | Setup/rendering checks and adversarial socket protocol checks. |
+| `tests/LanLobbyTests.cpp`, `tests/GameBoardIntegrationTests.cpp`, `tests/BoardTests.cpp` | Restart/synchronization coverage, two-window rendering, removal of dependencies on absent sample files. |
+| `include/GameRules.hpp`, `src/GameRules.cpp`, `include/Player.hpp`, `src/Player.cpp` | Const-correct read-only score calculation/getters, preserving the existing `hasWon` change that otherwise failed compilation. |
+| `CMakeLists.txt`, `README.md`, `assets/sectors/starfarers_sector_catalog.json` | Build/tests/docs and the missing schemaVersion field. |
+
+The existing untracked SDL source tree was not modified. Board layout JSON and
+VS Code shortcuts were not modified.
