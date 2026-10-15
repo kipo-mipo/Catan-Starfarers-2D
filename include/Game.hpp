@@ -10,6 +10,7 @@
 #include "MatchBoard.hpp"
 #include "BoardRenderer.hpp"
 #include "BoardSelectionPanel.hpp"
+#include "StartingColonyPanel.hpp"
 
 #include <optional>
 #include <vector>
@@ -42,6 +43,8 @@ private:
     std::vector<Player> matchPlayers;
     MatchBoard matchBoard;
     BoardRenderer boardRenderer;
+    StartingColonyPanel colonyPanel;
+    std::uint64_t initializedMatchId = 0;
     // Fixed logical coordinates also keep the camera stable during resizing.
     static constexpr SDL_FRect boardViewport{500, 110, 760, 590};
     Button fitButton{{80, 430, 400, 56}, "Fit Board"};

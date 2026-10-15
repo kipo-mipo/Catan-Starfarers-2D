@@ -127,6 +127,7 @@ void Game::handleEvents()
         {
             boardRenderer.handleEvent(event, boardViewport);
             if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, boardViewport);
+            colonyPanel.handleEvent(event, lobby, matchBoard.data()->topology, boardRenderer, boardViewport);
         }
         if (!lobby.matchStarted())
         {
@@ -152,8 +153,10 @@ void Game::update(float /* deltaTime */)
 {
     lobby.update();
     boardSelectionPanel.update(lobby);
-    if (lobby.matchStarted() && !gameRules)
+    if (lobby.matchStarted() && (!gameRules || initializedMatchId != lobby.matchId()))
     {
+        initializedMatchId = lobby.matchId();
+        colonyPanel.reset();
         // The same validated host snapshot initializes the host and every client.
         gameRules.emplace(lobby.settings());
         matchPlayers.clear();
@@ -167,10 +170,12 @@ void Game::update(float /* deltaTime */)
     }
     else if (!lobby.matchStarted() && gameRules)
     {
+        initializedMatchId = 0;
         gameRules.reset();
         matchPlayers.clear();
         matchBoard.reset();
         boardRenderer.reset();
+        colonyPanel.reset();
         fitButton.setBounds({80, 430, 400, 56});
     }
 
@@ -186,6 +191,7 @@ void Game::update(float /* deltaTime */)
         settingsButton.handleEvent(lost);
     }
     if (lobby.matchStarted()) identityPanel.cancelInteraction(window);
+    colonyPanel.update(lobby);
 }
 
 void Game::render()
@@ -271,42 +277,13 @@ void Game::renderMatch()
     SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
     SDL_RenderDebugText(renderer, 80, 40, "CATAN STARFARERS 2D | MATCH");
     wrappedText(renderer, lobby.status(), 80, 65, 48, 3);
-    const std::string target = "Victory points to win: "
-        + std::to_string(gameRules->settings().victoryPointsToWin);
-    SDL_RenderDebugText(renderer, 80, 125, target.c_str());
-    SDL_SetRenderDrawColor(renderer, 97, 221, 163, 255);
-    SDL_RenderDebugText(renderer, 80, 165, "Ore:red Fuel:orange Carbon:blue");
-    SDL_SetRenderDrawColor(renderer, 250, 198, 83, 255);
-    SDL_RenderDebugText(renderer, 80, 185, "Food:green Goods:violet (temporary)");
-    SDL_SetRenderDrawColor(renderer, 121, 177, 255, 255);
-    SDL_RenderDebugText(renderer, 80, 205, "P:pirate cannon / I:ice requirement");
-    SDL_SetRenderDrawColor(renderer, 181, 119, 228, 255);
-    SDL_RenderDebugText(renderer, 80, 225, "o-o Wormhole connection");
-    if (lobby.matchSetup())
-    {
-        const auto seed = "Seed: " + std::to_string(lobby.matchSetup()->seed) + " | All sectors revealed";
-        SDL_RenderDebugText(renderer, 80, 245, seed.c_str());
-    }
-    const auto players = lobby.roster();
-    for (std::size_t i = 0; i < players.size(); ++i)
-    {
-        const auto& player = players[i];
-        const std::string label = player.name + (player.id == 1 ? " (Host)" : "")
-            + (player.id == lobby.localPlayerId() ? " (You)" : "");
-        const float y = 265 + static_cast<float>(i) * 25;
-        const SDL_FRect row{76, y - 4, 404, 21};
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-        SDL_RenderFillRect(renderer, &row);
-        SDL_SetRenderDrawColor(renderer, player.color.r, player.color.g, player.color.b, 255);
-        SDL_RenderDebugText(renderer, 80, y, label.c_str());
-    }
-    SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
     if (const auto& data = matchBoard.data())
     {
         wrappedText(renderer, "Board: " + data->definition.name, 520, 40, 90, 2);
         SDL_RenderDebugText(renderer, 520, 85, "Middle drag: pan | Wheel: zoom | Fit Board: reset view");
         boardRenderer.render(renderer, data->definition, data->topology, boardViewport,
                              lobby.matchSetup() ? &*lobby.matchSetup() : nullptr);
+        colonyPanel.render(renderer, lobby, boardRenderer, boardViewport);
         fitButton.render(renderer);
     }
     else
@@ -328,6 +305,7 @@ void Game::shutdown()
     lobby.leave();
     matchBoard.reset();
     boardRenderer.reset();
+    colonyPanel.reset();
     gameRules.reset();
     matchPlayers.clear();
     identityPanel.cancelInteraction(window);

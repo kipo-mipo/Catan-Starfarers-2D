@@ -195,10 +195,30 @@ int main(int argc, char** argv)
         check(!lobby->setIdentity("Too late", {1, 2, 3}), "Identity edits must freeze at start");
     }
 
+    for (auto* lobby : active)
+        check(lobby->colonyDraft()->order() == host.colonyDraft()->order(), "All clients receive host draft order");
+    const auto sites = host.colonyDraft()->plan().sites;
+    for (int turn = 0; turn < host.colonyDraft()->plan().totalPlacements; ++turn)
+    {
+        auto* actor = *std::find_if(active.begin(), active.end(), [&](auto* l) { return l->localPlayerId() == host.colonyDraft()->activePlayer(); });
+        auto* inactive = *std::find_if(active.begin(), active.end(), [&](auto* l) { return l != actor; });
+        check(!inactive->requestColony(sites[turn]), "Local out-of-turn feedback");
+        check(!actor->requestColony({2147483647, 2147483647}), "Invalid coordinate feedback");
+        check(actor->requestColony(sites[turn]), "Active player requests a colony");
+        check(!actor->requestColony(sites[turn]), "Rapid repeat cannot duplicate a colony");
+        pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) {
+            return l->colonyDraft()->completedPlacements() == turn + 1;
+        }); }, "Colony did not synchronize");
+        for (auto* lobby : active)
+            check(lobby->colonyDraft()->boardState() == host.colonyDraft()->boardState()
+                && lobby->colonyDraft()->activePlayer() == host.colonyDraft()->activePlayer(), "Occupancy and active player agree");
+    }
+    check(host.colonyDraft()->complete(), "Six-player draft completes");
     clients.back()->leave();
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
         && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");
     for (const auto* lobby : active) check(!lobby->matchSetup(), "Return to lobby clears old setup");
+    for (const auto* lobby : active) check(!lobby->colonyDraft() && !lobby->placementPending(), "Departure clears draft and pending actions");
     auto fill = chosen; fill.startingPlacementMode = StartingPlacementMode::FillEvenly;
     check(host.setSettings(fill) && !host.canStart() && !host.startMatch(), "Twelve sites cannot divide among five players");
     check(host.setupError().find("divide equally") != std::string::npos, "Non-divisible diagnostic explains disabled start");
@@ -206,8 +226,25 @@ int main(int argc, char** argv)
     check(host.startMatch(123456), "Host can restart with the same seed");
     pump(active, [&] { return clients.front()->matchStarted(); }, "Restart did not synchronize");
     check(host.matchSetup() == firstSetup && clients.front()->matchSetup() == firstSetup, "Fixed-seed restart reproduces setup");
+    check(host.colonyDraft()->revision() == 0 && clients.front()->colonyDraft()->revision() == 0, "Restart clears old colonies");
+    // Leave a retained client unpumped across a rapid reset, board edit and start.
+    // Its next update must consume the reset boundary and initialize the newer match.
+    const auto previousMatch = host.matchId();
+    clients[3]->leave();
+    const auto resetDeadline = std::chrono::steady_clock::now() + 5s;
+    while (host.matchStarted() && std::chrono::steady_clock::now() < resetDeadline)
+    { host.update(); std::this_thread::sleep_for(2ms); }
+    check(!host.matchStarted(), "Host observes departure before rapid restart");
+    auto changedBoard = selected; changedBoard.name = "Rapid restart layout";
+    check(host.setBoard(changedBoard) && host.startMatch(123456), "Rapid restart with changed board");
+    pump(active, [&] { return clients.front()->matchStarted() && clients.front()->matchId() > previousMatch; }, "Rapid restart must commit a new match");
+    check(clients.front()->selectedBoard() == changedBoard && clients.front()->colonyDraft()->revision() == 0,
+        "Rapid restart synchronizes new board and fresh draft");
     clients.front()->leave();
     pump(active, [&] { return !host.matchStarted(); }, "End replay match");
+    check(host.setBoard(selected), "Restore layout after rapid restart test");
+    clients[3]->begin();
+    pump(active, [&] { return clients[3]->state() == LanLobby::State::Joined; }, "Rejoin after rapid restart");
     clients.front()->begin();
     pump(active, [&] { return clients.front()->state() == LanLobby::State::Joined; }, "Rejoin after replay");
     clients.back()->begin();

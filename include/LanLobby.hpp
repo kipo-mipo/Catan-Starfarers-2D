@@ -5,6 +5,7 @@
 #include "board/BoardDefinition.hpp"
 #include "MatchSetup.hpp"
 #include "StartingPlacement.hpp"
+#include "StartingColonyDraft.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -52,6 +53,11 @@ public:
     bool canStart() const;
     StartingPlacementResult startingPlacementPlan() const;
     bool matchStarted() const;
+    const std::optional<StartingColonyDraft>& colonyDraft() const;
+    std::uint64_t matchId() const;
+    bool requestColony(board::VertexCoord node);
+    bool placementPending() const;
+    const std::string& placementError() const;
     State state() const;
     int localPlayerId() const;
     std::vector<int> players() const;

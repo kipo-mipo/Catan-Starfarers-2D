@@ -50,6 +50,7 @@ struct GameBoardIntegrationTest
         Game game(port);
         Game otherGame(port, maps.parent_path() / "sectors/starfarers_sector_catalog.json");
         auto& peer = otherGame.lobby;
+        check(game.lobby.setIdentity("Host", {240, 80, 90}) && peer.setIdentity("Client", {70, 180, 255}), "Choose distinct owner colors");
         check(game.init() && otherGame.init(), "Initialize two actual Games with headless SDL windows");
         const auto pump = [&](auto done)
         {
@@ -167,6 +168,57 @@ struct GameBoardIntegrationTest
               "Second Game initializes the same board");
         check(game.gameRules.has_value() && game.matchPlayers.size() == 2, "Preserve runtime initialization");
         check(game.matchBoard.data()->definition == hostDefinition, "Match uses host-selected data after files disappear");
+        const auto playDraft = [&] {
+            check(game.lobby.colonyDraft()->order() == peer.colonyDraft()->order(), "Actual Games share draft order");
+            const auto sites = game.lobby.colonyDraft()->plan().sites;
+            const int total = game.lobby.colonyDraft()->plan().totalPlacements;
+            for (int turn = 0; turn < total; ++turn)
+            {
+                Game& actor = game.lobby.colonyDraft()->activePlayer() == game.lobby.localPlayerId() ? game : otherGame;
+                const auto clickActor = [&](BoardPoint logical) {
+                    float x = 0, y = 0;
+                    SDL_RenderCoordinatesToWindow(actor.renderer, static_cast<float>(logical.x), static_cast<float>(logical.y), &x, &y);
+                    SDL_Event e{}; e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                    e.button.windowID = SDL_GetWindowID(actor.window); e.button.button = SDL_BUTTON_LEFT;
+                    e.button.x = x; e.button.y = y;
+                    SDL_PushEvent(&e); e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e);
+                    actor.handleEvents();
+                };
+                const auto node = sites[turn];
+                const auto point = actor.boardRenderer.toScreen(BoardRenderer::world(node), Game::boardViewport);
+                clickActor(point);
+                check(actor.colonyPanel.picker().selected() == node, "Actual node click selects stable coordinate");
+                check(actor.lobby.colonyDraft()->completedPlacements() == turn, "Selecting does not place");
+                actor.render();
+                if (preview && turn == 0)
+                {
+                    SDL_Surface* frame = SDL_RenderReadPixels(actor.renderer, nullptr);
+                    check(frame && SDL_SavePNG(frame, (std::string(preview) + "-selection.png").c_str()), "Save selected-node UI");
+                    SDL_DestroySurface(frame);
+                }
+                clickActor({200, 390});
+                clickActor({200, 390}); // Rapid second confirmation cannot create another colony.
+                pump([&] { return game.lobby.colonyDraft()->completedPlacements() == turn + 1
+                    && peer.colonyDraft()->completedPlacements() == turn + 1; });
+                check(!actor.colonyPanel.picker().selected(), "Accepted placement clears selection");
+                check(game.lobby.colonyDraft()->boardState() == peer.colonyDraft()->boardState(), "Both Games agree on occupancy");
+                game.render(); otherGame.render();
+                for (Game* view : {&game, &otherGame})
+                {
+                    SDL_Surface* frame = SDL_RenderReadPixels(view->renderer, nullptr);
+                    const auto center = view->boardRenderer.toScreen(BoardRenderer::world(node), Game::boardViewport);
+                    Uint8 r = 0, g = 0, b = 0, a = 0;
+                    check(frame && SDL_ReadSurfacePixel(frame, static_cast<int>(center.x), static_cast<int>(center.y), &r, &g, &b, &a), "Read colony pixel");
+                    SDL_DestroySurface(frame);
+                    const auto roster = view->lobby.roster();
+                    const int owner = view->lobby.colonyDraft()->boardState().colonies().at(node).ownerPlayerId;
+                    const auto identity = std::find_if(roster.begin(), roster.end(), [owner](const auto& p) { return p.id == owner; });
+                    check(identity != roster.end() && PlayerColor{r, g, b} == identity->color, "Rendered colony RGB matches authoritative owner ID");
+                }
+            }
+            check(game.lobby.colonyDraft()->complete() && peer.colonyDraft()->complete(), "Both Games finish the draft");
+        };
+        playDraft();
         game.render();
         otherGame.render();
         const SDL_Rect boardPixels{500, 110, 760, 590};
@@ -201,9 +253,14 @@ struct GameBoardIntegrationTest
 
         peer.begin();
         pump([&] { return game.lobby.canStart() && peer.roster().size() == 2; });
+        auto custom = game.lobby.settings(); custom.startingPlacementMode = StartingPlacementMode::CustomRounds;
+        custom.customStartingPlacementRounds = 4;
+        check(game.lobby.setSettings(custom), "Configure four-round restart");
         check(game.lobby.startMatch(), "Restart retains the chosen layout");
         pump([&] { return peer.matchStarted() && game.matchBoard.data().has_value(); });
         check(game.matchBoard.data()->definition == hostDefinition, "Restart preserves authoritative layout");
+        check(game.lobby.colonyDraft()->revision() == 0, "Restart starts with empty occupancy");
+        playDraft();
         peer.leave();
         pump([&] { return !game.gameRules; });
         game.lobby.leave();
@@ -236,12 +293,15 @@ struct GameBoardIntegrationTest
         click(830, 210);
         click(1000, 210);
         check(game.lobby.selectedBoard() == hostDefinition, "Client selector controls cannot change the host board");
+        auto fill = peer.settings(); fill.startingPlacementMode = StartingPlacementMode::FillEvenly;
+        check(peer.setSettings(fill), "Configure Fill Evenly");
         check(peer.startMatch(42), "Start peer-hosted match");
         pump([&] { return game.matchBoard.data().has_value(); });
         check(game.lobby.state() == LanLobby::State::Joined && game.matchPlayers.size() == 2,
               "Client must initialize its own runtime players and board");
         check(game.matchBoard.data()->definition == hostDefinition, "Client match uses received layout without any local files");
         check(game.lobby.matchSetup() == peer.matchSetup(), "Client receives setup without any catalog file");
+        playDraft();
         game.render();
 
         // Use the actual Leave Lobby button event path for the final departure.

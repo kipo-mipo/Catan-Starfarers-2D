@@ -18,6 +18,7 @@
 #include <functional>
 #include <iostream>
 #include <thread>
+#include <sstream>
 
 namespace
 {
@@ -45,7 +46,7 @@ sockaddr_in address(std::uint16_t port)
     a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     return a;
 }
-// A deliberately tiny test host sends malformed CSF6 traffic over real sockets.
+// A deliberately tiny test host sends malformed CSF7 traffic over real sockets.
 // It does not invoke LanLobby's host-side generator or message construction.
 class TestHost
 {
@@ -67,9 +68,9 @@ public:
     {
         char buffer[4096]; sockaddr_in from{}; AddressSize size = sizeof(from);
         const int n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
-        if (n > 0 && std::string(buffer, n) == "CSF6 DISCOVER")
+        if (n > 0 && std::string(buffer, n) == "CSF7 DISCOVER")
         {
-            const auto offer = "CSF6 OFFER 1 " + std::to_string(port);
+            const auto offer = "CSF7 OFFER 1 " + std::to_string(port);
             sendto(udp, offer.data(), static_cast<int>(offer.size()), 0, reinterpret_cast<sockaddr*>(&from), size);
         }
         if (peer == invalidSocket)
@@ -116,7 +117,7 @@ void settle(LanLobby& client, TestHost& host)
 }
 std::string state(bool playing, int matchRevision, int mode = 0, int rounds = 3)
 {
-    std::string message = "CSF6 STATE 2 " + std::to_string(playing ? 1 : 0) + " 3 1 " + std::to_string(matchRevision);
+    std::string message = "CSF7 STATE 2 " + std::to_string(playing ? 1 : 0) + " 3 1 " + std::to_string(matchRevision);
     const GameSettings settings;
     for (const auto& spec : gameSettingSpecs) message += " " + std::to_string(settings.*spec.value);
     message += " " + std::to_string(mode) + " " + std::to_string(rounds);
@@ -127,7 +128,120 @@ std::string boardMessage(const board::BoardDefinition& board)
     std::string encoded;
     constexpr char digits[] = "0123456789abcdef";
     for (unsigned char c : board::BoardSerializer::toJson(board)) { encoded += digits[c >> 4]; encoded += digits[c & 15]; }
-    return "CSF6 BOARD 1 " + encoded + "\n";
+    return "CSF7 BOARD 1 " + encoded + "\n";
+}
+
+// A raw peer bypasses all client convenience checks to test host authority.
+class TestClient
+{
+public:
+    explicit TestClient(std::uint16_t port) : discoveryPort(port)
+    {
+        udp = socket(AF_INET, SOCK_DGRAM, 0); nonblocking(udp);
+    }
+    ~TestClient() { closeSocket(peer); closeSocket(udp); }
+    void update()
+    {
+        char buffer[65536];
+        if (peer == invalidSocket)
+        {
+            const auto destination = address(discoveryPort);
+            const std::string query = "CSF7 DISCOVER";
+            sendto(udp, query.data(), static_cast<int>(query.size()), 0, reinterpret_cast<const sockaddr*>(&destination), sizeof(destination));
+            sockaddr_in from{}; AddressSize size = sizeof(from);
+            const int n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
+            if (n <= 0) return;
+            std::istringstream offer(std::string(buffer, n)); std::string magic, kind; std::uint64_t session; int port;
+            check(static_cast<bool>(offer >> magic >> kind >> session >> port), "Read offer");
+            peer = socket(AF_INET, SOCK_STREAM, 0); auto target = address(static_cast<std::uint16_t>(port));
+            check(connect(peer, reinterpret_cast<sockaddr*>(&target), sizeof(target)) == 0, "Connect raw peer");
+            nonblocking(peer); output = "CSF7 JOIN \"Raw peer\" 40 80 120\n";
+        }
+        if (!output.empty())
+        {
+            const int n = send(peer, output.data(), static_cast<int>(output.size()), 0);
+            if (n > 0) output.erase(0, n);
+        }
+        const int n = recv(peer, buffer, sizeof(buffer), 0);
+        if (n > 0) input.append(buffer, n);
+    }
+    std::string input, output;
+private:
+    Socket udp = invalidSocket, peer = invalidSocket;
+    std::uint16_t discoveryPort;
+};
+
+void hostValidation(const board::BoardDefinition& board, const char* catalog)
+{
+    constexpr std::uint16_t port = 45877;
+    LanLobby host(port, catalog); host.begin();
+    auto client = std::make_unique<TestClient>(port);
+    const auto wait = [&](auto done) {
+        const auto end = std::chrono::steady_clock::now() + 8s;
+        do {
+            host.update(); client->update();
+            if (done()) return;
+            std::this_thread::sleep_for(2ms);
+        } while (std::chrono::steady_clock::now() < end);
+        throw std::runtime_error("Raw client test timed out: " + host.status());
+    };
+    wait([&] { return host.players().size() == 2; });
+    check(host.setBoard(board), "Select raw-test board");
+    std::uint64_t action = 0;
+    const auto send = [&](std::uint64_t match, std::uint64_t revision, std::uint64_t id, board::VertexCoord node) {
+        client->input.clear();
+        client->output += "CSF7 PLACE " + std::to_string(match) + " " + std::to_string(revision) + " "
+            + std::to_string(id) + " " + std::to_string(node.x) + " " + std::to_string(node.y) + "\n";
+    };
+    const auto rejected = [&] {
+        const auto before = host.colonyDraft() ? host.colonyDraft()->revision() : 0;
+        wait([&] { return client->input.find("CSF7 REJECT") != std::string::npos; });
+        check(host.players().size() == 2, "Invalid action preserves connection");
+        check((host.colonyDraft() ? host.colonyDraft()->revision() : 0) == before, "Rejection preserves occupancy and turn");
+    };
+    send(0, 0, ++action, {0, 0}); rejected(); // Before initialization.
+    std::uint32_t seed = 0;
+    while (shuffledDraftOrder({1, 2}, seed).front() != 2) ++seed;
+    check(host.startMatch(seed), "Start raw test");
+    const auto match = host.matchId();
+    const auto sites = host.colonyDraft()->plan().sites;
+    send(match, 0, ++action, {2147483647, -2147483647}); rejected();
+    send(match, 0, ++action, board.sectors.front().node); rejected();
+    const board::BoardTopology topology(board);
+    const auto ordinary = std::find_if(topology.nodes().begin(), topology.nodes().end(), [&](const auto& n) {
+        return !host.colonyDraft()->isSite(n.coord) && !host.colonyDraft()->isCenter(n.coord);
+    });
+    check(ordinary != topology.nodes().end(), "Find ordinary node");
+    send(match, 0, ++action, ordinary->coord); rejected();
+    send(match, 0, ++action, sites[0]);
+    wait([&] { return host.colonyDraft()->revision() == 1; });
+    check(host.colonyDraft()->boardState().colonies().at(sites[0]).ownerPlayerId == 2, "Socket determines owner");
+    send(match, 0, action, sites[1]); rejected(); // Replay action ID.
+    send(match, 0, ++action, sites[1]); rejected(); // Stale revision.
+    send(match, 1, ++action, sites[1]); rejected(); // Wrong player even with current revision.
+    check(host.requestColony(sites[1]) && host.requestColony(sites[2]), "Host uses same validation for its two snake turns");
+    send(match, 3, ++action, sites[0]); rejected(); // Occupied site on correct player's turn.
+    send(match, 3, ++action, sites[3]); wait([&] { return host.colonyDraft()->revision() == 4; });
+    send(match, 4, ++action, sites[4]); wait([&] { return host.colonyDraft()->revision() == 5; });
+    check(host.requestColony(sites[5]), "Final host colony");
+    send(match, 6, ++action, sites[6]); rejected(); // Complete phase.
+
+    client.reset();
+    const auto end = std::chrono::steady_clock::now() + 5s;
+    while (host.matchStarted() && std::chrono::steady_clock::now() < end)
+    { host.update(); std::this_thread::sleep_for(2ms); }
+    check(!host.colonyDraft(), "Disconnect clears completed draft");
+    client = std::make_unique<TestClient>(port);
+    wait([&] { return host.players().size() == 2; });
+    check(host.startMatch(seed), "Restart raw match");
+    check(host.matchId() > match && host.colonyDraft()->revision() == 0, "New match identity and empty board");
+    send(match, 0, ++action, sites[0]); rejected(); // Old match, even with valid action/turn/site.
+    send(host.matchId(), 0, ++action, sites[0]); wait([&] { return host.colonyDraft()->revision() == 1; });
+    client.reset();
+    const auto departure = std::chrono::steady_clock::now() + 5s;
+    while (host.matchStarted() && std::chrono::steady_clock::now() < departure)
+    { host.update(); std::this_thread::sleep_for(2ms); }
+    check(!host.colonyDraft(), "Departure during draft clears occupancy");
 }
 }
 
@@ -139,7 +253,13 @@ int main(int argc, char** argv)
         const auto board = board::BoardSerializer::load(argv[1]);
         const auto setup = generateMatchSetup(board, SectorCatalogLoader::load(argv[2]), 987654321);
         const auto payload = MatchSetupSerializer::toJson(setup, board);
-        const auto match = "CSF6 MATCH 1 1 " + payload + "\n";
+        const auto plan = calculateStartingPlacementPlan(board, GameSettings{}, 2);
+        StartingColonyDraft draft(board, plan, {2, 1});
+        std::ostringstream initial;
+        draft.write(initial);
+        const auto draftMessage = "CSF7 DRAFT 1 " + initial.str() + "\n";
+        const auto matchOnly = "CSF7 MATCH 1 1 " + payload + "\n";
+        const auto match = matchOnly + draftMessage;
         constexpr std::uint16_t port = 45876;
         // LanLobby initializes the platform socket runtime; this client has no catalog.
         LanLobby client(port, "catalog-deliberately-absent.json");
@@ -161,17 +281,21 @@ int main(int argc, char** argv)
         invalid(match + state(true, 1) + state(true, 1, 2, 2)); // Cannot change mode during play.
         invalid(match + state(true, 1) + state(true, 1, 0, 4)); // Saved custom count also freezes.
         invalid(state(true, 1)); // Start without any setup.
-        invalid("CSF6 MATCH 2 1 " + payload + "\n" + state(true, 1)); // Wrong board revision.
-        invalid("CSF6 MATCH 1 0 " + payload + "\n"); // Invalid setup revision.
-        invalid("CSF6 MATCH 1 -1 " + payload + "\n"); // Unsigned parsing must reject negative text.
+        invalid(matchOnly + state(true, 1)); // Initial draft must participate in atomic start.
+        invalid(matchOnly + "CSF7 DRAFT 1 0 2 1 1 3 0\n" + state(true, 1)); // Duplicate owner IDs.
+        invalid(matchOnly + "CSF7 DRAFT 1 0 2 1 2 4 0\n" + state(true, 1)); // Wrong rounds.
+        invalid(matchOnly + draftMessage + draftMessage); // Duplicate pending draft.
+        invalid("CSF7 MATCH 2 1 " + payload + "\n" + state(true, 1)); // Wrong board revision.
+        invalid("CSF7 MATCH 1 0 " + payload + "\n"); // Invalid setup revision.
+        invalid("CSF7 MATCH 1 -1 " + payload + "\n"); // Unsigned parsing must reject negative text.
         invalid(match + state(true, 2)); // State/setup revisions disagree.
         invalid(match + state(false, 0)); // Pending setup cannot silently join a lobby state.
         invalid(match + match); // Duplicate pending setup.
-        invalid("CSF6 MATCH 1 1 " + payload.substr(0, payload.size() / 2) + "\n");
-        invalid("CSF6 MATCH 1 1 " + std::string(MatchSetupSerializer::maxBytes + 1, 'x') + "\n");
+        invalid("CSF7 MATCH 1 1 " + payload.substr(0, payload.size() / 2) + "\n");
+        invalid("CSF7 MATCH 1 1 " + std::string(MatchSetupSerializer::maxBytes + 1, 'x') + "\n");
         // Valid JSON with incomplete sector content, bypassing host-side serialization checks.
         const std::string empty = "{\"version\":1,\"seed\":1,\"catalogId\":\"test\",\"sectors\":[]}";
-        invalid("CSF6 MATCH 1 1 " + empty + "\n" + state(true, 1));
+        invalid("CSF7 MATCH 1 1 " + empty + "\n" + state(true, 1));
 
         {
             TestHost host(port); client.begin();
@@ -187,6 +311,24 @@ int main(int argc, char** argv)
             host.output += state(true, 1);
             pump(client, host, [&] { return client.matchStarted(); });
             check(client.matchSetup() == setup, "Committed setup matches full authoritative data without a local catalog");
+            check(client.colonyDraft()->order() == std::vector<int>({2, 1}), "Client uses transmitted order");
+            check(client.requestColony(plan.sites[0]) && client.placementPending(), "Client tracks pending request");
+            check(!client.requestColony(plan.sites[1]), "Only one client request in flight");
+            host.output += "CSF7 REJECT 1 1 \"Test rejection\"\n";
+            pump(client, host, [&] { return !client.placementPending(); });
+            check(client.placementError() == "Test rejection" && client.colonyDraft()->revision() == 0,
+                "Controlled rejection gives feedback without speculative occupancy");
+            check(client.requestColony(plan.sites[0]), "Retry after rejection");
+            std::string error;
+            check(draft.place(2, plan.sites[0], error), "Prepare authoritative placement");
+            std::ostringstream placed; draft.write(placed);
+            host.output += "CSF7 DRAFT 1 " + placed.str() + "\n";
+            pump(client, host, [&] { return client.colonyDraft()->revision() == 1; });
+            check(!client.placementPending(), "Authoritative snapshot resolves accepted request");
+            host.output += draftMessage; settle(client, host);
+            check(client.colonyDraft()->revision() == 1, "Older snapshot cannot overwrite new occupancy");
+            host.output += "CSF7 DRAFT 1 " + placed.str() + "\n"; settle(client, host);
+            check(client.colonyDraft()->boardState() == draft.boardState(), "Duplicate snapshot is idempotent");
             host.output += state(true, 1); settle(client, host);
             check(client.matchSetup() == setup, "Heartbeat does not reroll or replace setup");
             host.output += state(false, 0);
@@ -201,12 +343,13 @@ int main(int argc, char** argv)
             TestHost host(port); client.begin();
             host.output = boardMessage(board) + match + state(true, 1);
             pump(client, host, [&] { return client.matchStarted(); });
-            host.output += "CSF6 MATCH 1 2 " + payload + "\n";
+            host.output += "CSF7 MATCH 1 2 " + payload + "\n";
             pump(client, host, [&] { return client.state() == LanLobby::State::Error; });
             check(!client.matchSetup(), "Live match setup cannot be replaced");
             client.leave();
         }
-        std::cout << "Atomic match transfer, malformed input, bounds and stale revision checks passed.\n";
+        hostValidation(board, argv[2]);
+        std::cout << "Atomic match transfer, malformed input, bounds, host validation and replay checks passed.\n";
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

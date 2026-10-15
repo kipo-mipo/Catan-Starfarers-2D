@@ -30,10 +30,12 @@ add_executable(MyGame
     src/LobbyIdentityPanel.cpp
     src/MatchBoard.cpp
     src/BoardRenderer.cpp
+    src/BoardNodePicker.cpp
+    src/StartingColonyPanel.cpp
     src/BoardSelectionPanel.cpp
 )
 
-add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp)
+add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp src/BoardState.cpp src/StartingColonyDraft.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
 target_include_directories(MyGame PRIVATE
@@ -129,6 +131,12 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(StartingColonyDraftTests tests/StartingColonyDraftTests.cpp)
+    target_link_libraries(StartingColonyDraftTests PRIVATE GameLogic)
+    add_test(NAME StartingColonyDraftTests COMMAND StartingColonyDraftTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json")
+    add_executable(BoardNodePickerTests tests/BoardNodePickerTests.cpp src/BoardNodePicker.cpp src/BoardRenderer.cpp)
+    target_link_libraries(BoardNodePickerTests PRIVATE BoardCore MatchSetup SDL3::SDL3)
+    add_test(NAME BoardNodePickerTests COMMAND BoardNodePickerTests)
     add_executable(StartingPlacementTests tests/StartingPlacementTests.cpp)
     target_link_libraries(StartingPlacementTests PRIVATE GameLogic)
     add_test(NAME StartingPlacementTests COMMAND StartingPlacementTests)
@@ -146,7 +154,7 @@ if(BUILD_TESTING)
     add_test(NAME MatchSetupTests COMMAND MatchSetupTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/seeded-board.png")
     add_executable(GameBoardIntegrationTests tests/GameBoardIntegrationTests.cpp
-        src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/Button.cpp
+        src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
         src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp)
     target_link_libraries(GameBoardIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
     add_test(NAME GameBoardIntegrationTests COMMAND GameBoardIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards" "${CMAKE_CURRENT_BINARY_DIR}/seeded-match.png")
