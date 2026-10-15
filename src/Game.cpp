@@ -98,11 +98,30 @@ void Game::handleEvents()
 
         // Keep hit testing aligned with rendering on high-DPI displays.
         if (!SDL_ConvertEventToRenderCoordinates(renderer, &event)) continue;
+        const auto state = lobby.state();
+        const bool canEditSettings = state == LanLobby::State::Hosting && !lobby.matchStarted();
+        if (!canEditSettings) settingsPanel.close();
+        if (settingsPanel.isOpen())
+        {
+            settingsPanel.setSettings(lobby.settings());
+            if (settingsPanel.handleEvent(event)) lobby.setSettings(settingsPanel.settings());
+            // Includes the event which closes the modal; never dispatch it below.
+            continue;
+        }
+        if (canEditSettings && settingsButton.handleEvent(event))
+        {
+            identityPanel.cancelInteraction(window);
+            boardSelectionPanel.cancelInteraction();
+            SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+            startButton.handleEvent(lost); leaveButton.handleEvent(lost); quitButton.handleEvent(lost);
+            settingsPanel.setSettings(lobby.settings());
+            settingsPanel.open();
+            continue;
+        }
         if (quitButton.handleEvent(event))
         {
             running = false;
         }
-        const auto state = lobby.state();
         boardSelectionPanel.handleEvent(event, lobby);
         if (lobby.matchStarted() && matchBoard.data())
         {
@@ -115,13 +134,6 @@ void Game::handleEvents()
                 lobby.setIdentity(identityPanel.name(), identityPanel.color());
         }
         else identityPanel.cancelInteraction(window);
-        const bool canEditSettings = state == LanLobby::State::Hosting && !lobby.matchStarted();
-        if (canEditSettings)
-        {
-            settingsPanel.setSettings(lobby.settings());
-            if (settingsPanel.handleEvent(event)) lobby.setSettings(settingsPanel.settings());
-        }
-        else settingsPanel.cancelInteraction();
         if (state == LanLobby::State::Idle || state == LanLobby::State::Error)
         {
             if (autoButton.handleEvent(event)) lobby.begin();
@@ -163,9 +175,16 @@ void Game::update(float /* deltaTime */)
     }
 
     if (lobby.state() == LanLobby::State::Hosting && !lobby.matchStarted())
+    {
         settingsPanel.setSettings(lobby.settings());
+        settingsPanel.setPreview(lobby.selectedBoard() ? std::optional{lobby.startingPlacementPlan()} : std::nullopt);
+    }
     else
-        settingsPanel.cancelInteraction();
+    {
+        settingsPanel.close();
+        SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+        settingsButton.handleEvent(lost);
+    }
     if (lobby.matchStarted()) identityPanel.cancelInteraction(window);
 }
 
@@ -215,9 +234,9 @@ void Game::render()
     {
         if (state == LanLobby::State::Hosting && !lobby.matchStarted())
         {
-            settingsPanel.render(renderer);
+            settingsButton.render(renderer);
             const bool ready = lobby.canStart();
-            startButton.setText(ready ? "Start Match" : (!lobby.selectedBoard() ? "Select a Valid Board" : "Waiting for 2 Players"));
+            startButton.setText(ready ? "Start Match" : "Start Unavailable - See Setup");
             startButton.setColors(ready ? ButtonColors{} : ButtonColors{
                 {48, 48, 58, 255}, {48, 48, 58, 255}, {150, 150, 160, 255}});
             startButton.render(renderer);
@@ -225,11 +244,25 @@ void Game::render()
         leaveButton.render(renderer);
     }
     quitButton.render(renderer);
+    if (state == LanLobby::State::Hosting || state == LanLobby::State::Joined)
+    {
+        const auto plan = lobby.startingPlacementPlan();
+        SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
+        const auto summary = std::string("Starting setup: ") + startingPlacementModeName(plan.mode)
+            + (plan.valid ? " | " + std::to_string(plan.roundsPerPlayer) + " rounds/player" : " | Invalid");
+        wrappedText(renderer, summary, 640, 330, 70, 2);
+        if (!plan.valid)
+        {
+            SDL_SetRenderDrawColor(renderer, 255, 170, 155, 255);
+            wrappedText(renderer, plan.error, 640, 430, 70, 5);
+        }
+    }
     if (!lobby.setupError().empty())
     {
         SDL_SetRenderDrawColor(renderer, 255, 170, 155, 255);
         wrappedText(renderer, lobby.setupError(), 80, 665, 140, 3);
     }
+    settingsPanel.render(renderer);
     SDL_RenderPresent(renderer);
 }
 

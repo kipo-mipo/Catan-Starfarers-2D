@@ -94,6 +94,24 @@ int main()
     SDL_RenderPresent(renderer);
     SDL_ReadSurfacePixel(surface, 41, 51, &r, &g, &b, &a);
     check(r == 40 && g == 50 && b == 60, "Hover background color");
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+    SDL_RenderClear(renderer);
+    const SDL_Rect clip{74, 64, 12, 10};
+    SDL_SetRenderClipRect(renderer, &clip);
+    button.render(renderer);
+    SDL_RenderPresent(renderer);
+    SDL_Rect restored{}; SDL_GetRenderClipRect(renderer, &restored);
+    check(SDL_RectsEqual(&clip, &restored), "Scaled button labels preserve caller clip");
+    int clippedTextPixels = 0;
+    for (int y = 0; y < surface->h; ++y)
+        for (int x = 0; x < surface->w; ++x)
+        {
+            SDL_ReadSurfacePixel(surface, x, y, &r, &g, &b, &a);
+            if (r || g || b)
+                check(x >= 74 && x < 86 && y >= 64 && y < 74, "Button and enlarged text obey the viewport");
+            if (r == 255 && g == 255 && b == 255) ++clippedTextPixels;
+        }
+    check(clippedTextPixels > 0, "Partially clipped text still draws inside the viewport");
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
     SDL_Quit();

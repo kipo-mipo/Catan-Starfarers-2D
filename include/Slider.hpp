@@ -25,6 +25,7 @@ public:
     void setValue(int value);
     int value() const;
     bool isHovered() const;
+    bool isDragging() const { return dragging; }
     void cancelInteraction();
     // Use renderer coordinates, as with Button. True means the value changed.
     bool handleEvent(const SDL_Event& event);

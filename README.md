@@ -50,7 +50,7 @@ reloaded, never midway through a match.
 
 `LanLobby` owns the accepted definition without SDL dependencies. Only its host
 match-start path reads the sector catalog; board browsing stays in the UI.
-`BoardSelectionPanel` handles local browsing and errors. The `CSF5` protocol
+`BoardSelectionPanel` handles local browsing and errors. The `CSF6` protocol
 sends a bounded, hex-encoded JSON board packet only when the selection changes
 or a player joins, followed by a lobby snapshot identifying its revision.
 Clients validate the board and commit it with that snapshot before starting.
@@ -170,8 +170,13 @@ a font renderer such as SDL_ttf.
 
 ## Host match settings
 
-Only the host sees the settings panel in the lobby. Click or drag a slider to
-change its value in steps of 1. Recommended ranges are guidance; amber values
+The host opens **Match Settings** from the lobby. Close or Escape returns to the
+lobby without resetting values. The modal groups Game Rules, Starting Equipment,
+and Starting Resources in a clipped viewport with a scroll indicator. Wheel over
+the menu to scroll; sliders retain their drag until release or focus loss, and
+the wheel is ignored during dragging. Hidden controls cannot receive clicks and
+modal events never reach board selection or Start Match underneath.
+Click or drag a slider to change its value in steps of 1. Recommended ranges are guidance; amber values
 are outside the recommendation but still valid within the hard caps.
 
 | Setting | Default | Recommended | Hard caps |
@@ -186,8 +191,51 @@ are outside the recommendation but still valid within the hard caps.
 Clients receive the settings with membership and the start flag in one validated
 snapshot. Leaving the lobby or losing the host resets settings to defaults.
 A departure during a match returns the remaining players to the lobby, retaining
-the host's choices for the next start. The wire version is now `CSF5`; all players
+the host's choices for the next start. The wire version is now `CSF6`; all players
 must use the updated executable.
+
+Starting colony placement defaults to **Classic**, with a saved Custom round
+count of 3. Choose one of three modes:
+
+| Mode | Rounds per player | Capacity rule |
+| --- | --- | --- |
+| Classic | 3 for 2-4 players; 2 for 5-6 | All placements must fit; never reduces rounds automatically |
+| Fill Evenly | Actual starting sites / connected players | Exact division required; every site used |
+| Custom Rounds | Host-selected positive count, edited with +/- | All placements must fit; remaining sites stay unused |
+
+Custom input is bounded at 10,000 for transport safety, with no three-round or
+physical-piece limit. Structural validation is separate from contextual capacity
+validation: changing boards or membership preserves settings even when they no
+longer fit. The lobby shows the mode, rounds, and any incompatibility beside the
+Start controls; both `canStart()` and `startMatch()` enforce validity.
+
+`calculateStartingPlacementPlan` in `StartingPlacement.hpp/.cpp` is pure game
+logic linked to BoardCore, independent of SDL and networking. It validates the
+board, then finds the three ordinary edge-neighbors of each starting sector
+center which share exactly two of that sector's planet hexes. It rejects invalid
+or duplicate sites and exposes sorted, unique `VertexCoord` coordinates. Sector
+centers and wormhole links never add capacity. The same function supplies the
+menu preview and authoritative start validation. Lobby previews are cached by
+board revision, settings, and player count; start independently revalidates.
+
+The live preview includes capacity, equal rounds, planned/unused sites, and the
+projected result of one future spaceport upgrade: rounds minus one colonies,
+one spaceport, and rounds plus one victory points. One-round setups and projected
+VP at or above the target show advisories without changing rules or blocking an
+otherwise valid plan. With no selected board the preview is unavailable.
+
+CSF6 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
+round count fields after the original nine numeric fields and before identities
+in STATE. Receivers reject malformed enums and out-of-range integers before
+committing a snapshot, and validate placement capacity for a started match using
+the transferred board. Incompatible lobby settings are accepted without dropping
+clients. Late joins receive the full settings; settings freeze during a match.
+The original numeric wire order remains stable; placement fields are separate
+from slider metadata. CSF5 peers are incompatible with CSF6 discovery/traffic.
+
+No pieces, ownership, node picking, upgrades, or placement turns are created.
+The next milestone can consume `roundsPerPlayer` and `sites` to validate placement
+intents and execute alternating forward/reverse rounds under host authority.
 
 `Slider` follows the same renderer-coordinate event/render pattern as `Button`:
 
@@ -209,6 +257,18 @@ Build with `cmake --build build --config Debug`. Run the button, identity, setti
 with `ctest --test-dir build -C Debug --output-on-failure`.
 The LAN tests use real local sockets on a separate discovery port, **45874**;
 run only one copy of that test at a time.
+
+`StartingPlacementTests` covers the requested mode/player/sector matrix, stable
+unique coordinates, malformed boards, wormholes, numeric bounds, unused sites,
+and VP advisories. `SettingsTests` covers every slider through scrolling, mode
+and +/- edits, hidden hit testing, drag cancellation, clip restoration, and
+scaled button labels. `ButtonTests` also checks partially clipped enlarged text.
+The LAN suites cover all placement fields, join-induced incompatibility, invalid
+capacity, malformed snapshots, frozen match settings, and leave/rejoin resets.
+`GameBoardIntegrationTests` exercises modal input routing, live previews, and
+resized logical coordinates in two actual headless Game windows; it saves
+`build/seeded-match.png-settings.png` and
+`build/seeded-match.png-settings-scrolled.png` for visual inspection.
 
 
 
@@ -299,7 +359,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The incompatible wire extension uses **CSF5** for discovery and TCP messages, so
+The incompatible wire extension uses **CSF6** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <resolved JSON>` message, then `STATE` with
 both revisions. Resolved JSON is limited to 128 KiB, 64 sectors, three planets per
@@ -359,7 +419,7 @@ terraforming, reserve replacement, alien trading, or new victory rules are added
 | --- | --- |
 | New `include/SectorCatalog.hpp`, `src/SectorCatalog.cpp`, `src/SetupJson.hpp` | Typed catalog, physical discs, strict JSON helpers and loading. |
 | New `include/MatchSetup.hpp`, `src/MatchSetup.cpp`, `src/MatchSetupSerializer.cpp` | Resolved data, geometry, seeded generation, bounded serialization. |
-| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF5 transfer and lifecycle. |
+| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF6 transfer and lifecycle. |
 | `include/BoardRenderer.hpp`, `src/BoardRenderer.cpp`, `include/Game.hpp`, `src/Game.cpp` | Revealed sector graphics, legend, seed, setup errors, game integration. |
 | New `tests/MatchSetupTests.cpp`, `tests/LanMatchProtocolTests.cpp` | Setup/rendering checks and adversarial socket protocol checks. |
 | `tests/LanLobbyTests.cpp`, `tests/GameBoardIntegrationTests.cpp`, `tests/BoardTests.cpp` | Restart/synchronization coverage, two-window rendering, removal of dependencies on absent sample files. |

@@ -13,11 +13,11 @@ public:
     void update(LanLobby& lobby);
     void handleEvent(const SDL_Event& event, LanLobby& lobby);
     void render(SDL_Renderer* renderer, const LanLobby& lobby) const;
+    void cancelInteraction();
 
 private:
     void refresh(LanLobby& lobby);
     void select(LanLobby& lobby);
-    void cancelInteraction();
 
     bool wasHost = false;
     std::vector<std::filesystem::path> files;

@@ -45,7 +45,7 @@ sockaddr_in address(std::uint16_t port)
     a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     return a;
 }
-// A deliberately tiny test host sends malformed CSF5 traffic over real sockets.
+// A deliberately tiny test host sends malformed CSF6 traffic over real sockets.
 // It does not invoke LanLobby's host-side generator or message construction.
 class TestHost
 {
@@ -67,9 +67,9 @@ public:
     {
         char buffer[4096]; sockaddr_in from{}; AddressSize size = sizeof(from);
         const int n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
-        if (n > 0 && std::string(buffer, n) == "CSF5 DISCOVER")
+        if (n > 0 && std::string(buffer, n) == "CSF6 DISCOVER")
         {
-            const auto offer = "CSF5 OFFER 1 " + std::to_string(port);
+            const auto offer = "CSF6 OFFER 1 " + std::to_string(port);
             sendto(udp, offer.data(), static_cast<int>(offer.size()), 0, reinterpret_cast<sockaddr*>(&from), size);
         }
         if (peer == invalidSocket)
@@ -114,11 +114,12 @@ void settle(LanLobby& client, TestHost& host)
     const auto end = std::chrono::steady_clock::now() + 50ms;
     pump(client, host, [&] { return std::chrono::steady_clock::now() >= end; });
 }
-std::string state(bool playing, int matchRevision)
+std::string state(bool playing, int matchRevision, int mode = 0, int rounds = 3)
 {
-    std::string message = "CSF5 STATE 2 " + std::to_string(playing ? 1 : 0) + " 3 1 " + std::to_string(matchRevision);
+    std::string message = "CSF6 STATE 2 " + std::to_string(playing ? 1 : 0) + " 3 1 " + std::to_string(matchRevision);
     const GameSettings settings;
     for (const auto& spec : gameSettingSpecs) message += " " + std::to_string(settings.*spec.value);
+    message += " " + std::to_string(mode) + " " + std::to_string(rounds);
     return message + " \"Host\" 255 255 255 \"Client\" 90 80 70\n";
 }
 std::string boardMessage(const board::BoardDefinition& board)
@@ -126,7 +127,7 @@ std::string boardMessage(const board::BoardDefinition& board)
     std::string encoded;
     constexpr char digits[] = "0123456789abcdef";
     for (unsigned char c : board::BoardSerializer::toJson(board)) { encoded += digits[c >> 4]; encoded += digits[c & 15]; }
-    return "CSF5 BOARD 1 " + encoded + "\n";
+    return "CSF6 BOARD 1 " + encoded + "\n";
 }
 }
 
@@ -138,7 +139,7 @@ int main(int argc, char** argv)
         const auto board = board::BoardSerializer::load(argv[1]);
         const auto setup = generateMatchSetup(board, SectorCatalogLoader::load(argv[2]), 987654321);
         const auto payload = MatchSetupSerializer::toJson(setup, board);
-        const auto match = "CSF5 MATCH 1 1 " + payload + "\n";
+        const auto match = "CSF6 MATCH 1 1 " + payload + "\n";
         constexpr std::uint16_t port = 45876;
         // LanLobby initializes the platform socket runtime; this client has no catalog.
         LanLobby client(port, "catalog-deliberately-absent.json");
@@ -151,18 +152,26 @@ int main(int argc, char** argv)
             check(!client.matchStarted() && !client.matchSetup(), "Invalid traffic must never expose a match");
             client.leave();
         };
+        invalid(state(false, 0, -1));
+        invalid(state(false, 0, 3));
+        invalid(state(false, 0, 2, 0));
+        invalid(state(false, 0, 2, -1));
+        invalid(state(false, 0, 2, 2147483647));
+        invalid(match + state(true, 1, 2, 10000)); // Structurally valid, insufficient capacity.
+        invalid(match + state(true, 1) + state(true, 1, 2, 2)); // Cannot change mode during play.
+        invalid(match + state(true, 1) + state(true, 1, 0, 4)); // Saved custom count also freezes.
         invalid(state(true, 1)); // Start without any setup.
-        invalid("CSF5 MATCH 2 1 " + payload + "\n" + state(true, 1)); // Wrong board revision.
-        invalid("CSF5 MATCH 1 0 " + payload + "\n"); // Invalid setup revision.
-        invalid("CSF5 MATCH 1 -1 " + payload + "\n"); // Unsigned parsing must reject negative text.
+        invalid("CSF6 MATCH 2 1 " + payload + "\n" + state(true, 1)); // Wrong board revision.
+        invalid("CSF6 MATCH 1 0 " + payload + "\n"); // Invalid setup revision.
+        invalid("CSF6 MATCH 1 -1 " + payload + "\n"); // Unsigned parsing must reject negative text.
         invalid(match + state(true, 2)); // State/setup revisions disagree.
         invalid(match + state(false, 0)); // Pending setup cannot silently join a lobby state.
         invalid(match + match); // Duplicate pending setup.
-        invalid("CSF5 MATCH 1 1 " + payload.substr(0, payload.size() / 2) + "\n");
-        invalid("CSF5 MATCH 1 1 " + std::string(MatchSetupSerializer::maxBytes + 1, 'x') + "\n");
+        invalid("CSF6 MATCH 1 1 " + payload.substr(0, payload.size() / 2) + "\n");
+        invalid("CSF6 MATCH 1 1 " + std::string(MatchSetupSerializer::maxBytes + 1, 'x') + "\n");
         // Valid JSON with incomplete sector content, bypassing host-side serialization checks.
         const std::string empty = "{\"version\":1,\"seed\":1,\"catalogId\":\"test\",\"sectors\":[]}";
-        invalid("CSF5 MATCH 1 1 " + empty + "\n" + state(true, 1));
+        invalid("CSF6 MATCH 1 1 " + empty + "\n" + state(true, 1));
 
         {
             TestHost host(port); client.begin();
@@ -192,7 +201,7 @@ int main(int argc, char** argv)
             TestHost host(port); client.begin();
             host.output = boardMessage(board) + match + state(true, 1);
             pump(client, host, [&] { return client.matchStarted(); });
-            host.output += "CSF5 MATCH 1 2 " + payload + "\n";
+            host.output += "CSF6 MATCH 1 2 " + payload + "\n";
             pump(client, host, [&] { return client.state() == LanLobby::State::Error; });
             check(!client.matchSetup(), "Live match setup cannot be replaced");
             client.leave();

@@ -72,6 +72,8 @@ int main(int argc, char** argv)
     chosen.startingCarbon = 8;
     chosen.startingFood = 7;
     chosen.startingGoods = 6;
+    chosen.startingPlacementMode = StartingPlacementMode::CustomRounds;
+    chosen.customStartingPlacementRounds = 4;
     check(host.setSettings(chosen), "Host should edit settings before players join");
     for (const auto& spec : gameSettingSpecs)
     {
@@ -95,9 +97,20 @@ int main(int argc, char** argv)
                 return lobby->players().size() == static_cast<std::size_t>(count);
             });
         }, "Auto-join or roster synchronization failed");
-        check(host.canStart(), "Host should be able to start with 2-6 players");
+        if (count == 4)
+        {
+            check(!host.canStart() && !host.startMatch() && host.settings() == chosen,
+                "Fourth player invalidates four-round setup without changing settings");
+            check(!clients.back()->startingPlacementPlan().valid, "Joining client sees capacity incompatibility");
+            chosen.customStartingPlacementRounds = 2;
+            check(host.setSettings(chosen), "Host fixes capacity after player joins");
+            pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) { return l->settings() == chosen; }); },
+                "Corrected rounds synchronize after join");
+        }
+        check(host.canStart(), "Host should be able to start with compatible settings and 2-6 players");
         check(!clients.back()->startMatch(), "Clients must not start a match");
         check(clients.back()->settings() == chosen, "New clients must receive all host settings");
+        check(clients.back()->startingPlacementPlan() == host.startingPlacementPlan(), "Peers calculate identical plans from received board");
         check(!clients.back()->setSettings(GameSettings{}), "Clients must not edit settings");
         check(clients.back()->selectedBoard() == selected, "Late joins receive complete custom layout data");
         check(!clients.back()->setBoard(selected), "Clients must not select boards");
@@ -107,6 +120,25 @@ int main(int argc, char** argv)
     std::set<int> ids;
     for (const auto* lobby : active) ids.insert(lobby->localPlayerId());
     check(ids == std::set<int>({1, 2, 3, 4, 5, 6}), "Players need unique host-assigned slots");
+    auto incompatible = chosen;
+    incompatible.customStartingPlacementRounds = 3;
+    check(host.setSettings(incompatible), "Contextually incompatible settings remain editable");
+    check(!host.canStart() && !host.startMatch() && !host.setupError().empty(), "Capacity blocks authoritative start with diagnostic");
+    pump(active, [&] { return clients.front()->settings() == incompatible; }, "Invalid capacity still synchronizes");
+    check(clients.front()->state() == LanLobby::State::Joined, "Incompatible lobby does not disconnect clients");
+    auto small = selected;
+    int starts = 0;
+    std::erase_if(small.sectors, [&](const auto& sector) {
+        return sector.type == board::SectorType::StartingPlanet && ++starts > 2;
+    });
+    check(host.setBoard(small) && host.settings() == incompatible, "Board switch cannot mutate chosen rounds");
+    incompatible.startingPlacementMode = StartingPlacementMode::FillEvenly;
+    check(host.setSettings(incompatible) && host.startingPlacementPlan().roundsPerPlayer == 1,
+        "Fill derives capacity from alternate board");
+    pump(active, [&] { return clients.front()->selectedBoard() == small && clients.front()->settings() == incompatible; },
+        "Alternate layout and mode synchronize");
+    check(clients.front()->startingPlacementPlan() == host.startingPlacementPlan(), "Alternate board plans agree");
+    check(host.setBoard(selected) && host.setSettings(chosen), "Restore chosen layout and settings");
     const auto originalHost = host.roster().front();
     for (int i = 0; i < 200; ++i)
         check(clients.front()->setIdentity("Edited " + std::to_string(i), {0, 0, 0}), "Allow rapid client edits");
@@ -167,6 +199,10 @@ int main(int argc, char** argv)
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
         && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");
     for (const auto* lobby : active) check(!lobby->matchSetup(), "Return to lobby clears old setup");
+    auto fill = chosen; fill.startingPlacementMode = StartingPlacementMode::FillEvenly;
+    check(host.setSettings(fill) && !host.canStart() && !host.startMatch(), "Twelve sites cannot divide among five players");
+    check(host.setupError().find("divide equally") != std::string::npos, "Non-divisible diagnostic explains disabled start");
+    check(host.setSettings(chosen), "Host can fix invalid placement without disconnecting players");
     check(host.startMatch(123456), "Host can restart with the same seed");
     pump(active, [&] { return clients.front()->matchStarted(); }, "Restart did not synchronize");
     check(host.matchSetup() == firstSetup && clients.front()->matchSetup() == firstSetup, "Fixed-seed restart reproduces setup");

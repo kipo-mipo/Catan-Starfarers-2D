@@ -1,6 +1,7 @@
 #include "Button.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 Button::Button(SDL_FRect bounds, std::string text, ButtonColors colors)
@@ -111,11 +112,26 @@ void Button::render(SDL_Renderer* renderer) const
 
         float scaleX, scaleY;
         SDL_GetRenderScale(renderer, &scaleX, &scaleY);
+        const bool clipped = SDL_RenderClipEnabled(renderer);
+        SDL_Rect originalClip{};
+        SDL_GetRenderClipRect(renderer, &originalClip);
         SDL_SetRenderScale(renderer, scaleX * textScale, scaleY * textScale);
+        if (clipped)
+        {
+            // Clip coordinates scale with text too. Keep the same physical viewport,
+            // rounding inward so enlarged glyphs cannot bleed past its boundary.
+            const int left = static_cast<int>(std::ceil(originalClip.x / textScale));
+            const int top = static_cast<int>(std::ceil(originalClip.y / textScale));
+            const int right = static_cast<int>(std::floor((originalClip.x + originalClip.w) / textScale));
+            const int bottom = static_cast<int>(std::floor((originalClip.y + originalClip.h) / textScale));
+            const SDL_Rect textClip{left, top, std::max(0, right - left), std::max(0, bottom - top)};
+            SDL_SetRenderClipRect(renderer, &textClip);
+        }
         SDL_SetRenderDrawColor(renderer, colors.text.r, colors.text.g,
                               colors.text.b, colors.text.a);
         SDL_RenderDebugText(renderer, x / textScale, y / textScale, text.c_str());
         SDL_SetRenderScale(renderer, scaleX, scaleY);
+        if (clipped) SDL_SetRenderClipRect(renderer, &originalClip);
     }
 
     SDL_SetRenderDrawColor(renderer, previousColor.r, previousColor.g,

@@ -81,9 +81,68 @@ struct GameBoardIntegrationTest
         peer.begin();
         pump([&] { return game.lobby.canStart() && peer.roster().size() == 2; });
         const auto classicDefinition = *game.lobby.selectedBoard();
+        click(800, 275);
+        check(game.settingsPanel.isOpen(), "Match Settings button opens modal");
+        const auto initialSettings = game.lobby.settings();
+        click(100, 460);
+        check(!game.lobby.matchStarted(), "Modal blocks Start Match underneath");
+        click(830, 210);
+        check(game.lobby.selectedBoard() == classicDefinition, "Modal blocks board selection underneath");
+        click(800, 247); // Custom mode.
+        click(860, 300); // Four rounds.
+        game.update(0);
+        check(game.settingsPanel.placementPreview()->roundsPerPlayer == 4, "Preview updates after control edits");
+        pump([&] { return peer.settings() == game.lobby.settings(); });
+        check(peer.startingPlacementPlan() == game.lobby.startingPlacementPlan(), "Live UI settings produce identical client plan");
+        if (preview)
+        {
+            game.render();
+            SDL_Surface* frame = SDL_RenderReadPixels(game.renderer, nullptr);
+            check(frame && SDL_SavePNG(frame, (std::string(preview) + "-settings.png").c_str()), "Save settings menu preview");
+            SDL_DestroySurface(frame);
+        }
+        click(950, 90);
+        check(!game.settingsPanel.isOpen() && !game.lobby.matchStarted(), "Close is consumed without click-through");
+        click(800, 275);
+        check(game.settingsPanel.isOpen() && game.lobby.settings().customStartingPlacementRounds == 4, "Reopen retains values");
+        SDL_Event held{}; held.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        held.button.windowID = SDL_GetWindowID(game.window);
+        held.button.button = SDL_BUTTON_LEFT; held.button.x = 100; held.button.y = 460;
+        SDL_PushEvent(&held); game.handleEvents(); // Press Start's location while modal owns input.
+        SDL_Event escape{}; escape.type = SDL_EVENT_KEY_DOWN; escape.key.key = SDLK_ESCAPE;
+        SDL_PushEvent(&escape); game.handleEvents();
+        check(!game.settingsPanel.isOpen(), "Escape closes the modal through Game event routing");
+        held.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        SDL_PushEvent(&held); game.handleEvents();
+        check(!game.lobby.matchStarted(), "Release after Escape cannot activate a control beneath the modal");
+        check(game.lobby.setSettings(initialSettings), "Restore classic mode for match lifecycle tests");
+        SDL_SetWindowSize(game.window, 1920, 1080);
+        game.render();
+        click(1200, 412.5f); // Same settings button in resized physical coordinates.
+        check(game.settingsPanel.isOpen(), "Logical input conversion opens menu after resize");
+        SDL_Event wheel{}; wheel.type = SDL_EVENT_MOUSE_WHEEL;
+        wheel.wheel.windowID = SDL_GetWindowID(game.window);
+        wheel.wheel.mouse_x = 750; wheel.wheel.mouse_y = 600; wheel.wheel.y = -100;
+        SDL_PushEvent(&wheel); game.handleEvents();
+        check(game.settingsPanel.scrollOffset() == 540, "Wheel position converts correctly after resize");
+        click(1378.5f, 840); // Goods slider: logical (919,560).
+        check(game.lobby.settings().startingGoods == 10, "Scrolled slider responds correctly after resize");
+        if (preview)
+        {
+            game.render();
+            SDL_Surface* frame = SDL_RenderReadPixels(game.renderer, nullptr);
+            check(frame && SDL_SavePNG(frame, (std::string(preview) + "-settings-scrolled.png").c_str()), "Save scrolled settings preview");
+            SDL_DestroySurface(frame);
+        }
+        SDL_PushEvent(&escape); game.handleEvents();
+        SDL_SetWindowSize(game.window, 1280, 720);
+        game.render();
+        check(game.lobby.setSettings(initialSettings), "Restore settings after resized UI checks");
         click(830, 210); // Next layout.
         const auto hostDefinition = board::BoardSerializer::load(alternativeFile);
         pump([&] { return peer.selectedBoard() == hostDefinition; });
+        check(game.settingsPanel.placementPreview() == std::optional{game.lobby.startingPlacementPlan()},
+            "Preview refreshes on board changes");
         check(game.lobby.selectedBoard() == hostDefinition && hostDefinition != classicDefinition,
               "Next button selects and synchronizes a different layout");
         click(830, 210); // Invalid file must preserve the previous choice.
@@ -134,6 +193,8 @@ struct GameBoardIntegrationTest
         // A peer departure ends the match and returns the remaining host to its lobby.
         peer.leave();
         pump([&] { return !game.gameRules && game.lobby.roster().size() == 1; });
+        check(game.settingsPanel.placementPreview()->playerCount == 1 && !game.settingsPanel.placementPreview()->valid,
+            "Preview refreshes when a player leaves");
         check(!game.matchBoard.data() && game.matchBoard.error().empty() && game.matchPlayers.empty(),
               "Departure must release all local match data");
         game.render();
@@ -152,6 +213,7 @@ struct GameBoardIntegrationTest
         peer.begin();
         pump([&] { return peer.roster().size() == 2; });
         check(!game.lobby.selectedBoard() && !game.lobby.startMatch(), "Missing files block a new lobby's start");
+        check(!game.settingsPanel.placementPreview(), "No board leaves preview unavailable");
         game.render();
         std::filesystem::copy_file(maps / "classic.json", mapFile);
         click(1000, 210); // Refresh / Reload discovers repaired files.

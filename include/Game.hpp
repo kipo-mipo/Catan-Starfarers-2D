@@ -45,6 +45,7 @@ private:
     // Fixed logical coordinates also keep the camera stable during resizing.
     static constexpr SDL_FRect boardViewport{500, 110, 760, 590};
     Button fitButton{{80, 430, 400, 56}, "Fit Board"};
+    Button settingsButton{{620, 254, 600, 48}, "Match Settings"};
     Button autoButton{{80.0f, 430.0f, 400.0f, 64.0f}, "Auto Host / Join"};
     Button startButton{{80.0f, 430.0f, 400.0f, 64.0f}, "Start Match"};
     Button leaveButton{{80.0f, 510.0f, 400.0f, 64.0f}, "Leave Lobby"};

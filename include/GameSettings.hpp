@@ -7,6 +7,22 @@ Includes the default values for a standard playthrough
 
 #include <array>
 
+enum class StartingPlacementMode { Classic = 0, FillEvenly = 1, CustomRounds = 2 };
+
+inline const char* startingPlacementModeName(StartingPlacementMode mode)
+{
+    switch (mode)
+    {
+    case StartingPlacementMode::Classic: return "Classic";
+    case StartingPlacementMode::FillEvenly: return "Fill Evenly";
+    case StartingPlacementMode::CustomRounds: return "Custom Rounds";
+    }
+    return "Unknown";
+}
+
+// Transport/input safety bound, not a physical-piece or classic-game limit.
+inline constexpr int maxCustomStartingPlacementRounds = 10000;
+
 struct GameSettings
 {
     // Defaults
@@ -22,6 +38,9 @@ struct GameSettings
     int startingCarbon = 0;
     int startingFood = 0;
     int startingGoods = 0;
+
+    StartingPlacementMode startingPlacementMode = StartingPlacementMode::Classic;
+    int customStartingPlacementRounds = 3;
 
     bool operator==(const GameSettings&) const = default;
 };
@@ -51,6 +70,11 @@ inline constexpr std::array<GameSettingSpec, 9> gameSettingSpecs{{
 
 inline bool validGameSettings(const GameSettings& settings)
 {
+    if (settings.startingPlacementMode != StartingPlacementMode::Classic
+        && settings.startingPlacementMode != StartingPlacementMode::FillEvenly
+        && settings.startingPlacementMode != StartingPlacementMode::CustomRounds) return false;
+    if (settings.customStartingPlacementRounds < 1
+        || settings.customStartingPlacementRounds > maxCustomStartingPlacementRounds) return false;
     for (const auto& spec : gameSettingSpecs)
         if (settings.*(spec.value) < spec.minimum || settings.*(spec.value) > spec.maximum)
             return false;

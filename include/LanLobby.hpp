@@ -4,6 +4,7 @@
 #include "GameTypes.hpp"
 #include "board/BoardDefinition.hpp"
 #include "MatchSetup.hpp"
+#include "StartingPlacement.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -49,6 +50,7 @@ public:
     const std::optional<board::BoardDefinition>& selectedBoard() const;
     const std::string& boardError() const;
     bool canStart() const;
+    StartingPlacementResult startingPlacementPlan() const;
     bool matchStarted() const;
     State state() const;
     int localPlayerId() const;

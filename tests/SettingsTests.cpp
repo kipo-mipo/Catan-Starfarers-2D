@@ -66,22 +66,76 @@ int main(int argc, char** argv)
 
     SettingsPanel panel;
     check(panel.settings() == GameSettings{}, "Panel must show standard defaults");
+    check(!panel.isOpen(), "Menu starts closed");
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 919, 160));
+    check(panel.settings() == GameSettings{}, "Closed menu ignores input");
+    panel.open();
+    const auto wheel = [&](float amount, float x = 500, float y = 400) {
+        SDL_Event event{}; event.type = SDL_EVENT_MOUSE_WHEEL;
+        event.wheel.y = amount; event.wheel.mouse_x = x; event.wheel.mouse_y = y;
+        panel.handleEvent(event);
+    };
+    const auto click = [&](float x, float y) {
+        panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y));
+        panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_UP, x, y));
+    };
+    wheel(-100, 50, 50);
+    check(panel.scrollOffset() == 0, "Wheel outside the menu is ignored");
+    wheel(-100);
+    check(panel.scrollOffset() == 540, "Scroll clamps to content bottom");
+    wheel(100);
+    check(panel.scrollOffset() == 0, "Scroll clamps to content top");
+    click(800, 247);
+    check(panel.settings().startingPlacementMode == StartingPlacementMode::CustomRounds, "Select custom mode");
+    click(860, 300);
+    check(panel.settings().customStartingPlacementRounds == 4, "Increment custom rounds by one");
+    click(670, 300);
+    check(panel.settings().customStartingPlacementRounds == 3, "Decrement custom rounds by one");
+    click(550, 247);
+    check(panel.settings().startingPlacementMode == StartingPlacementMode::FillEvenly, "Select fill mode");
+    click(860, 300);
+    check(panel.settings().customStartingPlacementRounds == 3, "Hidden custom control ignores clicks");
+    click(350, 247);
+    const std::array<float, 9> offsets{30, 580, 630, 680, 770, 820, 870, 920, 970};
     for (std::size_t i = 0; i < gameSettingSpecs.size(); ++i)
     {
         const auto& spec = gameSettingSpecs[i];
-        const float y = 303 + static_cast<float>(i) * 42;
-        panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 1141, y));
-        panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_UP, 1141, y));
+        wheel(100);
+        wheel(-offsets[i] / 42);
+        const float y = 130 + offsets[i] - panel.scrollOffset();
+        click(919, y);
         check(panel.settings().*(spec.value) == spec.maximum, "Each row must edit the correct setting to its cap");
-        panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 873, y));
-        panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_UP, 873, y));
+        click(651, y);
         check(panel.settings().*(spec.value) == spec.minimum, "Each row must reach its minimum");
     }
-    panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 1000, 303));
+    wheel(100);
+    const auto beforeHidden = panel.settings();
+    click(919, 700); // First equipment slider lies below the content clip.
+    check(panel.settings() == beforeHidden, "Offscreen controls never receive clicks");
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 750, 160));
+    wheel(-5);
+    check(panel.scrollOffset() == 0, "Wheel cannot scroll an active slider drag");
+    panel.setSettings(panel.settings()); // Game synchronizes values every frame.
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_MOTION, 919, 160));
+    check(panel.settings().victoryPointsToWin == 25, "Value synchronization preserves drag");
+    panel.handleEvent(lost);
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_MOTION, 651, 160));
+    check(panel.settings().victoryPointsToWin == 25, "Focus loss cancels menu drag");
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 750, 160));
     panel.cancelInteraction();
     const auto canceled = panel.settings();
-    panel.handleEvent(mouse(SDL_EVENT_MOUSE_MOTION, 1141, 303));
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_MOTION, 919, 160));
     check(panel.settings() == canceled, "Hiding the panel must cancel a drag");
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 750, 160));
+    SDL_Event escape{}; escape.type = SDL_EVENT_KEY_DOWN; escape.key.key = SDLK_ESCAPE;
+    panel.handleEvent(escape);
+    check(!panel.isOpen(), "Escape closes menu");
+    panel.open();
+    panel.handleEvent(mouse(SDL_EVENT_MOUSE_MOTION, 919, 160));
+    check(panel.settings() == canceled, "Reopening preserves values and cancels old drag");
+    click(950, 90);
+    check(!panel.isOpen(), "Close button closes menu");
+    panel.open();
 
     GameSettings chosen;
     chosen.victoryPointsToWin = 20;
@@ -136,6 +190,23 @@ int main(int argc, char** argv)
     Uint8 r, g, b, a;
     SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a);
     check(r == 30 && g == 30 && b == 40, "Panel must preserve renderer draw color");
+    SDL_RenderPresent(renderer);
+    int labelPixels = 0;
+    for (int y = 235; y < 260; ++y)
+        for (int x = 330; x < 460; ++x)
+        {
+            SDL_ReadSurfacePixel(surface, x, y, &r, &g, &b, &a);
+            if (r == 255 && g == 255 && b == 255) ++labelPixels;
+        }
+    check(labelPixels > 50, "Scaled mode button text remains visible inside the content clip");
+    SDL_ReadSurfacePixel(surface, 700, 620, &r, &g, &b, &a);
+    check(r == 38 && g == 42 && b == 56, "Content is clipped above footer");
+    SDL_Rect priorClip{270, 110, 730, 510};
+    SDL_SetRenderClipRect(renderer, &priorClip);
+    panel.render(renderer);
+    SDL_Rect restoredClip{}; SDL_GetRenderClipRect(renderer, &restoredClip);
+    check(SDL_RenderClipEnabled(renderer) && SDL_RectsEqual(&priorClip, &restoredClip), "Menu preserves caller clip");
+    SDL_SetRenderClipRect(renderer, nullptr);
     slider.setBounds({20, 30, 216, 24});
     slider.setValue(5);
     slider.setColors({{10, 20, 30, 255}, {40, 50, 60, 255}, {70, 80, 90, 255}, {100, 110, 120, 255}});

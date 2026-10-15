@@ -252,6 +252,10 @@ struct LanLobby::Impl
     std::string matchPayload, setupError;
     std::optional<board::BoardDefinition> selectedBoard, pendingBoard;
     std::uint64_t boardRevision = 0, pendingBoardRevision = 0;
+    // Preview queries occur every frame; rebuild topology only when inputs change.
+    std::optional<StartingPlacementResult> cachedPlacement;
+    std::uint64_t placementBoardRevision = 0;
+    GameSettings placementSettings;
     std::string boardPayload, boardError;
     std::array<LobbyPlayer, maxPlayers> identities{};
     LobbyPlayer localIdentity;
@@ -265,6 +269,7 @@ struct LanLobby::Impl
         server = Peer{}; peers.clear();
         playerMask = 0; localId = 0; started = false;
         settings = GameSettings{};
+        cachedPlacement.reset();
         setup.reset(); pendingSetup.reset();
         matchRevision = pendingMatchRevision = 0;
         matchPayload.clear(); setupError.clear();
@@ -324,6 +329,7 @@ struct LanLobby::Impl
     }
     void connectTo(sockaddr_in endpoint)
     {
+        cachedPlacement.reset();
         advertisement.reset(); listener.reset(); peers.clear();
         playerMask = 0; localId = 0;
         identities = {};
@@ -346,7 +352,7 @@ struct LanLobby::Impl
         const auto now = Clock::now();
         if (now >= nextQuery && (state == State::Searching || (state == State::Hosting && playerMask == 1)))
         {
-            const std::string query = "CSF5 DISCOVER";
+            const std::string query = "CSF6 DISCOVER";
             for (auto ip : std::array<unsigned long, 2>{INADDR_BROADCAST, INADDR_LOOPBACK})
             {
                 const auto target = address(discoveryPort, ip);
@@ -364,7 +370,7 @@ struct LanLobby::Impl
             std::istringstream packet(std::string(buffer, static_cast<std::size_t>(count)));
             std::string magic, kind, extra; std::uint64_t id = 0; unsigned int port = 0;
             if (!(packet >> magic >> kind >> id >> port) || packet >> extra
-                || magic != "CSF5" || kind != "OFFER" || port == 0 || port > 65535 || id == sessionId) continue;
+                || magic != "CSF6" || kind != "OFFER" || port == 0 || port > 65535 || id == sessionId) continue;
             // Two simultaneous hosts converge while still alone; populated lobbies never migrate.
             if (state == State::Searching || (state == State::Hosting && playerMask == 1 && peers.empty() && id < sessionId))
             {
@@ -379,9 +385,9 @@ struct LanLobby::Impl
             const int count = recvfrom(advertisement.value, buffer, sizeof(buffer), 0,
                                        reinterpret_cast<sockaddr*>(&from), &size);
             if (count < 0) break;
-            if (std::string(buffer, static_cast<std::size_t>(count)) != "CSF5 DISCOVER"
+            if (std::string(buffer, static_cast<std::size_t>(count)) != "CSF6 DISCOVER"
                 || started || std::popcount(playerMask) >= maxPlayers) continue;
-            const std::string offer = "CSF5 OFFER " + std::to_string(sessionId) + " " + std::to_string(gamePort);
+            const std::string offer = "CSF6 OFFER " + std::to_string(sessionId) + " " + std::to_string(gamePort);
             sendto(advertisement.value, offer.data(), static_cast<int>(offer.size()), 0,
                    reinterpret_cast<const sockaddr*>(&from), size);
         }
@@ -395,22 +401,25 @@ struct LanLobby::Impl
         std::string values;
         for (const auto& spec : gameSettingSpecs)
             values += " " + std::to_string(settings.*(spec.value));
+        // Explicit placement fields follow the original nine numeric fields.
+        values += " " + std::to_string(static_cast<int>(settings.startingPlacementMode))
+            + " " + std::to_string(settings.customStartingPlacementRounds);
         for (int id = 1; id <= maxPlayers; ++id)
             if (playerMask & (1u << (id - 1))) values += identityText(identities[id - 1]);
         // A slow peer finishes its current snapshot before the latest one is queued.
         // Intermediate edits coalesce instead of growing an unbounded output backlog.
         if (peer.boardRevision != boardRevision)
         {
-            peer.output += "CSF5 BOARD " + std::to_string(boardRevision) + " " + boardPayload + "\n";
+            peer.output += "CSF6 BOARD " + std::to_string(boardRevision) + " " + boardPayload + "\n";
             peer.boardRevision = boardRevision;
         }
         if (started && peer.matchRevision != matchRevision)
         {
-            peer.output += "CSF5 MATCH " + std::to_string(boardRevision) + " "
+            peer.output += "CSF6 MATCH " + std::to_string(boardRevision) + " "
                 + std::to_string(matchRevision) + " " + matchPayload + "\n";
             peer.matchRevision = matchRevision;
         }
-        peer.output += "CSF5 STATE " + std::to_string(peer.id) + " "
+        peer.output += "CSF6 STATE " + std::to_string(peer.id) + " "
             + std::to_string(started ? 1 : 0) + " " + std::to_string(playerMask)
             + " " + std::to_string(boardRevision) + " " + std::to_string(started ? matchRevision : 0) + values + "\n";
         peer.needsState = false;
@@ -437,7 +446,7 @@ struct LanLobby::Impl
                 std::istringstream packet(line);
                 std::string magic, kind, extra;
                 packet >> magic >> kind;
-                if (magic != "CSF5") { alive = false; break; }
+                if (magic != "CSF6") { alive = false; break; }
                 if (it->id == 0 && kind == "JOIN")
                 {
                     LobbyPlayer identity;
@@ -446,6 +455,7 @@ struct LanLobby::Impl
                     for (int id = 2; id <= maxPlayers; ++id)
                         if ((playerMask & (1u << (id - 1))) == 0) { it->id = id; break; }
                     playerMask |= 1u << (it->id - 1); changed = true;
+                    setupError.clear();
                     identity.id = it->id;
                     identities[it->id - 1] = identity;
                 }
@@ -461,7 +471,7 @@ struct LanLobby::Impl
                         changed = true;
                     }
                 }
-                else if (it->id == 0 || line != "CSF5 KEEP") alive = false;
+                else if (it->id == 0 || line != "CSF6 KEEP") alive = false;
             }
             if (alive) alive = flush(*it);
             if (!alive)
@@ -469,6 +479,7 @@ struct LanLobby::Impl
                 if (it->id != 0)
                 {
                     playerMask &= ~(1u << (it->id - 1)); changed = true;
+                    setupError.clear();
                     identities[it->id - 1] = LobbyPlayer{};
                     // Gameplay recovery is not implemented; return everyone to the lobby.
                     started = false; setup.reset(); matchPayload.clear();
@@ -504,7 +515,7 @@ struct LanLobby::Impl
             int error = 0; AddressSize size = sizeof(error);
             if (getsockopt(server.socket.value, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) != 0 || error != 0)
             { search(); return; }
-            server.output = "CSF5 JOIN" + identityText(localIdentity) + "\n";
+            server.output = "CSF6 JOIN" + identityText(localIdentity) + "\n";
             identityDirty = false;
             // id -1 means TCP connected, awaiting the first authoritative snapshot.
             server.id = -1;
@@ -520,7 +531,7 @@ struct LanLobby::Impl
         {
             std::istringstream packet(line); std::string magic, kind, extra;
             packet >> magic >> kind;
-            if (magic == "CSF5" && kind == "BOARD")
+            if (magic == "CSF6" && kind == "BOARD")
             {
                 std::uint64_t revision = 0;
                 std::string payload;
@@ -533,7 +544,7 @@ struct LanLobby::Impl
                 pendingBoardRevision = revision;
                 continue;
             }
-            if (magic == "CSF5" && kind == "MATCH")
+            if (magic == "CSF6" && kind == "MATCH")
             {
                 std::uint64_t boardRev = 0, matchRev = 0;
                 if (started || pendingSetup || !readRevision(packet, boardRev) || !readRevision(packet, matchRev)
@@ -557,7 +568,7 @@ struct LanLobby::Impl
             std::uint64_t revision = 0;
             std::uint64_t matchRev = 0;
             if (!(packet >> id >> playing >> mask) || !readRevision(packet, revision) || !readRevision(packet, matchRev)
-                || magic != "CSF5" || kind != "STATE" || id < 2 || id > maxPlayers
+                || magic != "CSF6" || kind != "STATE" || id < 2 || id > maxPlayers
                 || (playing != 0 && playing != 1) || mask > 63 || !(mask & 1u)
                 || !(mask & (1u << (id - 1))) || (playing && std::popcount(mask) < minPlayers)
                 || (localId != 0 && localId != id))
@@ -568,6 +579,11 @@ struct LanLobby::Impl
                 if (!(packet >> receivedSettings.*(spec.value)))
                 { fail("Invalid settings from the LAN host. Try again."); return; }
             }
+            int placementMode = -1;
+            if (!(packet >> placementMode >> receivedSettings.customStartingPlacementRounds)
+                || placementMode < 0 || placementMode > 2)
+            { fail("Invalid placement settings from the LAN host. Try again."); return; }
+            receivedSettings.startingPlacementMode = static_cast<StartingPlacementMode>(placementMode);
             std::array<LobbyPlayer, maxPlayers> receivedIdentities{};
             for (int slot = 1; slot <= maxPlayers; ++slot)
             {
@@ -587,6 +603,10 @@ struct LanLobby::Impl
                 || (started && playing && receivedIdentities != identities)
                 || (started && playing && receivedSettings != settings))
             { fail("Invalid settings from the LAN host. Try again."); return; }
+            const auto& startBoard = pendingBoard ? pendingBoard : selectedBoard;
+            if (playing && (!startBoard || !calculateStartingPlacementPlan(
+                *startBoard, receivedSettings, std::popcount(mask)).valid))
+            { fail("Invalid starting placement plan from the LAN host."); return; }
             // Commit settings and start flag together, after the entire snapshot validates.
             if (pendingSetup)
             {
@@ -611,12 +631,12 @@ struct LanLobby::Impl
         if (state == State::Connecting && Clock::now() >= deadline) { search(); return; }
         if (state == State::Joined && identityDirty)
         {
-            if (!started) server.output += "CSF5 IDENTITY" + identityText(localIdentity) + "\n";
+            if (!started) server.output += "CSF6 IDENTITY" + identityText(localIdentity) + "\n";
             identityDirty = false;
         }
         if (state == State::Joined && Clock::now() >= nextHeartbeat)
         {
-            server.output += "CSF5 KEEP\n"; nextHeartbeat = Clock::now() + 1s;
+            server.output += "CSF6 KEEP\n"; nextHeartbeat = Clock::now() + 1s;
         }
     }
 };
@@ -635,19 +655,53 @@ void LanLobby::update()
     if (impl->state == State::Idle || impl->state == State::Error) return;
     impl->discover();
     if (impl->state == State::Searching && Clock::now() >= impl->deadline) impl->host();
-    if (impl->state == State::Hosting) impl->updateHost();
+    if (impl->state == State::Hosting)
+    {
+        impl->updateHost();
+        if (!impl->started && impl->setupError.empty())
+        {
+            const auto plan = startingPlacementPlan();
+            if (!plan.valid) impl->message = plan.error;
+        }
+    }
     else if (impl->state == State::Connecting || impl->state == State::Joined)
         impl->updateClient();
 }
 bool LanLobby::canStart() const
 {
-    const int count = std::popcount(impl->playerMask);
-    return impl->state == State::Hosting && !impl->started && impl->selectedBoard
-        && count >= minPlayers && count <= maxPlayers;
+    return impl->state == State::Hosting && !impl->started && startingPlacementPlan().valid;
+}
+StartingPlacementResult LanLobby::startingPlacementPlan() const
+{
+    if (impl->selectedBoard)
+    {
+        const int count = std::popcount(impl->playerMask);
+        if (!impl->cachedPlacement || impl->placementBoardRevision != impl->boardRevision
+            || impl->placementSettings != impl->settings || impl->cachedPlacement->playerCount != count)
+        {
+            impl->cachedPlacement = calculateStartingPlacementPlan(*impl->selectedBoard, impl->settings, count);
+            impl->placementBoardRevision = impl->boardRevision;
+            impl->placementSettings = impl->settings;
+        }
+        return *impl->cachedPlacement;
+    }
+    StartingPlacementResult result;
+    result.mode = impl->settings.startingPlacementMode;
+    result.playerCount = std::popcount(impl->playerMask);
+    result.error = "Starting setup unavailable: select a board.";
+    return result;
 }
 bool LanLobby::startMatch(std::optional<std::uint32_t> fixedSeed)
 {
-    if (!canStart()) return false;
+    if (impl->state != State::Hosting || impl->started) return false;
+    // Revalidate the authoritative inputs even if a preview was already calculated.
+    const auto plan = impl->selectedBoard ? calculateStartingPlacementPlan(
+        *impl->selectedBoard, impl->settings, std::popcount(impl->playerMask)) : startingPlacementPlan();
+    if (!plan.valid)
+    {
+        impl->setupError = plan.error;
+        return false;
+    }
     try
     {
         // Only the host touches the local catalog or chooses a seed.
@@ -692,6 +746,7 @@ bool LanLobby::setSettings(const GameSettings& settings)
     if (impl->settings != settings)
     {
         impl->settings = settings;
+        impl->setupError.clear();
         impl->broadcastState();
     }
     return true;

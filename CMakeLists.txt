@@ -33,7 +33,7 @@ add_executable(MyGame
     src/BoardSelectionPanel.cpp
 )
 
-add_library(GameLogic src/GameRules.cpp src/Player.cpp)
+add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
 target_include_directories(MyGame PRIVATE
@@ -77,6 +77,8 @@ add_library(BoardCore
 target_include_directories(BoardCore PUBLIC include)
 target_include_directories(BoardCore SYSTEM PRIVATE external/json)
 target_link_libraries(LanLobby PUBLIC BoardCore)
+target_link_libraries(GameLogic PUBLIC BoardCore)
+target_link_libraries(LanLobby PUBLIC GameLogic)
 
 # Reusable catalog, deterministic setup, and bounded serialization; no SDL.
 add_library(MatchSetup src/SectorCatalog.cpp src/MatchSetup.cpp src/MatchSetupSerializer.cpp)
@@ -127,6 +129,9 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(StartingPlacementTests tests/StartingPlacementTests.cpp)
+    target_link_libraries(StartingPlacementTests PRIVATE GameLogic)
+    add_test(NAME StartingPlacementTests COMMAND StartingPlacementTests)
     add_executable(LanMatchProtocolTests tests/LanMatchProtocolTests.cpp)
     target_link_libraries(LanMatchProtocolTests PRIVATE LanLobby)
     if(WIN32)
@@ -161,7 +166,7 @@ if(BUILD_TESTING)
     target_link_libraries(LanLobbyTests PRIVATE LanLobby)
     add_test(NAME LanLobbyTests COMMAND LanLobbyTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
     set_tests_properties(LanLobbyTests PROPERTIES TIMEOUT 60)
-    add_executable(SettingsTests tests/SettingsTests.cpp src/Slider.cpp src/SettingsPanel.cpp)
+    add_executable(SettingsTests tests/SettingsTests.cpp src/Slider.cpp src/SettingsPanel.cpp src/Button.cpp)
     target_include_directories(SettingsTests PRIVATE include)
     target_link_libraries(SettingsTests PRIVATE SDL3::SDL3 GameLogic)
     add_test(NAME SettingsTests COMMAND SettingsTests)
