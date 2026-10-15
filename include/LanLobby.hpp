@@ -56,6 +56,7 @@ public:
     const std::optional<StartingColonyDraft>& colonyDraft() const;
     std::uint64_t matchId() const;
     bool requestColony(board::VertexCoord node);
+    bool requestStartingSpaceport(board::VertexCoord node);
     bool placementPending() const;
     const std::string& placementError() const;
     State state() const;
@@ -68,6 +69,7 @@ public:
     const std::string& status() const;
 
 private:
+    bool requestSettlementAction(board::VertexCoord node, bool upgrade);
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

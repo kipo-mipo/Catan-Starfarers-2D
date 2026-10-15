@@ -3,7 +3,7 @@
 #include "board/HexCoord.hpp"
 #include <map>
 
-enum class SettlementType { Colony }; // Future upgrades retain the node and owner.
+enum class SettlementType { Colony, Spaceport };
 struct Settlement
 {
     int ownerPlayerId = 0; // Stable LAN roster ID, never a vector index.
@@ -14,11 +14,13 @@ struct Settlement
 class BoardState
 {
 public:
-    const std::map<board::VertexCoord, Settlement>& colonies() const { return colonies_; }
-    bool occupied(board::VertexCoord node) const { return colonies_.contains(node); }
+    const std::map<board::VertexCoord, Settlement>& settlements() const { return settlements_; }
+    bool occupied(board::VertexCoord node) const { return settlements_.contains(node); }
     int colonyCount(int playerId) const;
+    int spaceportCount(int playerId) const;
+    int settlementCount(int playerId) const;
     bool operator==(const BoardState&) const = default;
 private:
     friend class StartingColonyDraft;
-    std::map<board::VertexCoord, Settlement> colonies_;
+    std::map<board::VertexCoord, Settlement> settlements_;
 };

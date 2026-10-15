@@ -50,7 +50,7 @@ reloaded, never midway through a match.
 
 `LanLobby` owns the accepted definition without SDL dependencies. Only its host
 match-start path reads the sector catalog; board browsing stays in the UI.
-`BoardSelectionPanel` handles local browsing and errors. The `CSF7` protocol
+`BoardSelectionPanel` handles local browsing and errors. The `CSF8` protocol
 sends a bounded, hex-encoded JSON board packet only when the selection changes
 or a player joins, followed by a lobby snapshot identifying its revision.
 Clients validate the board and commit it with that snapshot before starting.
@@ -191,7 +191,7 @@ are outside the recommendation but still valid within the hard caps.
 Clients receive the settings with membership and the start flag in one validated
 snapshot. Leaving the lobby or losing the host resets settings to defaults.
 A departure during a match returns the remaining players to the lobby, retaining
-the host's choices for the next start. The wire version is now `CSF7`; all players
+the host's choices for the next start. The wire version is now `CSF8`; all players
 must use the updated executable.
 
 Starting colony placement defaults to **Classic**, with a saved Custom round
@@ -224,14 +224,14 @@ one spaceport, and rounds plus one victory points. One-round setups and projecte
 VP at or above the target show advisories without changing rules or blocking an
 otherwise valid plan. With no selected board the preview is unavailable.
 
-CSF7 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
+CSF8 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
 round count fields after the original nine numeric fields and before identities
 in STATE. Receivers reject malformed enums and out-of-range integers before
 committing a snapshot, and validate placement capacity for a started match using
 the transferred board. Incompatible lobby settings are accepted without dropping
 clients. Late joins receive the full settings; settings freeze during a match.
 The original numeric wire order remains stable; placement fields are separate
-from slider metadata. CSF5 peers are incompatible with CSF7 discovery/traffic.
+from slider metadata. CSF5 peers are incompatible with CSF8 discovery/traffic.
 
 No pieces, ownership, node picking, upgrades, or placement turns are created.
 The next milestone can consume `roundsPerPlayer` and `sites` to validate placement
@@ -359,7 +359,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The incompatible wire extension uses **CSF7** for discovery and TCP messages, so
+The incompatible wire extension uses **CSF8** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <resolved JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Resolved JSON is limited to 128 KiB, 64 sectors, three planets per
@@ -420,7 +420,7 @@ discovery, combat, trading, and new victory rules remain unimplemented.
 | --- | --- |
 | New `include/SectorCatalog.hpp`, `src/SectorCatalog.cpp`, `src/SetupJson.hpp` | Typed catalog, physical discs, strict JSON helpers and loading. |
 | New `include/MatchSetup.hpp`, `src/MatchSetup.cpp`, `src/MatchSetupSerializer.cpp` | Resolved data, geometry, seeded generation, bounded serialization. |
-| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF7 transfer and lifecycle. |
+| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF8 transfer and lifecycle. |
 | `include/BoardRenderer.hpp`, `src/BoardRenderer.cpp`, `include/Game.hpp`, `src/Game.cpp` | Revealed sector graphics, legend, seed, setup errors, game integration. |
 | New `tests/MatchSetupTests.cpp`, `tests/LanMatchProtocolTests.cpp` | Setup/rendering checks and adversarial socket protocol checks. |
 | `tests/LanLobbyTests.cpp`, `tests/GameBoardIntegrationTests.cpp`, `tests/BoardTests.cpp` | Restart/synchronization coverage, two-window rendering, removal of dependencies on absent sample files. |
@@ -453,9 +453,12 @@ private map associates stable vertex coordinates with a settlement type and the
 owner's LAN roster ID. Consumers receive const references, so the UI cannot
 silently mutate occupancy. Draft placement validates the turn, topology, sector
 centers, legal-site membership, occupancy and per-player limit before inserting.
-Progress, revision and colony counts are derived from this map. Existing runtime
-`Player` colony counters are intentionally not updated yet; victory-point
-integration must use this authoritative occupancy in a later milestone.
+Completed placements count all settlements, including upgraded spaceports.
+`colonyCount`, `spaceportCount`, and `settlementCount` distinguish pieces from
+placement progress. `GameRules::settlementVictoryPoints(board, playerId)` derives
+the actual setup score from this map (1 VP per colony, 2 per spaceport). The panel
+uses this helper; legacy `Player` counters and its unrelated scoring API are
+preserved but do not determine setup scores. No win evaluation runs during setup.
 
 The host shuffles the roster with a separate `mt19937` seeded from the match seed
 (XOR `0x434f4c4f`); this does not consume or change sector-generation randomness.
@@ -463,27 +466,35 @@ Only the host shuffles. Clients receive the actual order. A fixed seed repeats
 the order on the same standard-library implementation; cross-platform shuffle
 equivalence is unnecessary because the chosen order is transmitted.
 
-CSF7 adds these bounded TCP messages (all require the CSF7 prefix):
+CSF8 uses these bounded TCP messages (all require the CSF8 prefix):
 
 ```text
-PLACE <matchId> <expectedDraftRevision> <actionId> <vertexX> <vertexY>
-DRAFT <matchId> <revision> <playerCount> <ordered IDs...> <rounds> <colonyCount> <x y owner...>
+PLACE <matchId> <expectedSetupRevision> <actionId> <vertexX> <vertexY>
+UPGRADE_PORT <matchId> <expectedSetupRevision> <actionId> <vertexX> <vertexY>
+DRAFT <matchId> <revision> <phase> <activePlayer> <completedUpgrades> <playerCount> <ordered IDs...> <rounds> <settlementCount> <x y owner type...>
 REJECT <matchId> <actionId> "short explanation"
 ```
 
 Match IDs increment in a randomly chosen host-session range and survive local
 leave/rejoin. The host derives remote identity from the joined socket and uses
 the same validation function for local requests. It rejects old matches, stale
-revisions, repeated action IDs and illegal placements without advancing the
-turn. Malformed messages follow the existing disconnect policy. The client
+revisions, repeated action IDs and illegal placements/upgrades without advancing
+the turn or revision. Malformed messages follow the existing disconnect policy. The client
 allows one pending request; acceptance is confirmed by authoritative occupancy,
-and rejection clears the pending request with feedback.
+and rejection clears the pending request with feedback. Both actions share the
+connection's increasing action IDs, including across match restarts, so old IDs
+cannot be reused. Pending action/selection state is cleared when the match ends.
 
 Snapshots contain complete occupancy and order, never repeated geometry or
 catalog contents. Their count is bounded by the existing placement plan, their
 owners/counts are checked against snake progress, and their coordinates must be
 legal sites. Older revisions cannot replace newer ones; equal snapshots are
-idempotent, and newer ones must preserve previously accepted colonies. Heartbeats
+idempotent, and newer ones must preserve coordinates, owners and accepted
+spaceport choices. Only Colony-to-Spaceport transitions are allowed. Spaceports
+require all placements to be complete, exactly one for each player in a prefix
+of the frozen original order, with none for later players. Phase, active player,
+counts and revision must agree with that progression. Thus a snapshot can skip
+intermediate actions while remaining verifiable. Heartbeats
 repeat the current snapshot so UI actions can recover. Initial draft data joins
 the existing atomic match-start commit. A slow peer receives the empty initial
 draft before any newer occupancy. A reset boundary is preserved across rapid
@@ -491,17 +502,41 @@ restarts, even if an intermediate lobby heartbeat is coalesced.
 
 When the draft completes, `closedStartingSite(node)` derives which unused
 starting sites are unavailable. Nodes are not deleted, and no dummy colonies
-are created. Completion keeps all colonies visible and stops at **Choose Starting
-Spaceport (Not implemented yet)**. Departure clears draft state and pending
-requests; a subsequent match starts empty.
+are created. The final colony action enters **Starting Spaceport Selection**.
+Each player, in the original randomized order (without reversal or another RNG
+call), chooses an owned ordinary colony and confirms **Upgrade to Spaceport**.
+The free upgrade changes only its type, retaining the node and owner. It consumes
+no items/resources, cannot be repeated or changed, and adds no settlement. Even
+Custom One Round is valid: it leaves zero colonies and one spaceport per player.
 
-New files: `include/BoardState.hpp`, `src/BoardState.cpp`,
-`include/StartingColonyDraft.hpp`, `src/StartingColonyDraft.cpp`,
-`include/BoardNodePicker.hpp`, `src/BoardNodePicker.cpp`,
-`include/StartingColonyPanel.hpp`, `src/StartingColonyPanel.cpp`,
-`tests/StartingColonyDraftTests.cpp`, and `tests/BoardNodePickerTests.cpp`.
-Integration changes are in `Game`, `LanLobby`, `CMakeLists.txt`, this README,
-and the existing LAN protocol, LAN lobby and Game integration tests.
+`StartingColonyDraft` remains the sole setup controller and BoardState owner.
+Its explicit `MatchSetupPhase` progresses from `StartingColonies` to
+`StartingSpaceports` to `AwaitingStartingShips`. Phase changes belong to the same
+accepted action as the last placement/upgrade. An explicit `revision_` increments
+once per accepted action; it is no longer the occupied-node count. For example,
+a two-player Classic match has 6 occupied nodes at revision 6 and still 6 nodes
+at revision 8, after both upgrades. Rejections do not change it. This mutable
+setup revision is separate from `matchId()` (new match identity) and the board
+revision (selected layout).
+
+The same picker and panel handle both actions. Green rings identify the active
+local player's eligible colonies, gold rings mark selection, and a white outer
+diamond distinguishes spaceports from colony squares while keeping owner RGB.
+Confirmation is disabled for empty/foreign/upgraded nodes, waiting players and
+pending requests. The submitted selection clears only after the expected piece
+type is confirmed, so an existing colony cannot falsely acknowledge an upgrade.
+
+After all choices, **Initial Setup Complete** shows the settlement counts and
+actual starting VP and stops at **Starting Spaceship Deployment (Not implemented
+yet)**. No ships or gameplay are initialized. Departure clears setup state and
+pending requests; a subsequent match starts with an empty colony draft. CSF7
+peers are incompatible with CSF8 discovery and messages.
+
+The spaceport milestone extends the existing headers/implementations for
+`BoardState`, `StartingColonyDraft`, `StartingColonyPanel`, `LanLobby`, and
+`GameRules`, plus this README and four existing test suites: starting draft,
+LAN protocol, LAN lobby and Game integration. No new source files or CMake targets
+are needed. The existing `BoardNodePicker` and Game event routing are reused.
 
 The additional tests cover all valid placement modes with 2–6 players, custom
 1–4 rounds, deterministic order and ties, arbitrary-node picking, pan/zoom,
@@ -509,8 +544,14 @@ resizing/letterboxing, invalid turns/sites, equal counts, completion and closed
 sites. Raw socket requests test host validation, replay/stale-match rejection,
 controlled feedback and departure. Two headless Game instances complete Classic,
 Custom Four Rounds and Fill Evenly through real SDL mouse/button events and check
-owner-color pixels and matching board frames. Previews include
-`build/seeded-match.png-selection.png` and `build/seeded-match.png`.
+owner-color pixels and matching board frames. They now finish spaceport upgrades
+as well, check confirmation/pending behavior and the distinct spaceport silhouette.
+Rule tests include Classic two/five players, Fill Evenly, Custom Four and Custom
+One; raw-socket tests reject illegal upgrades and malformed typed snapshots,
+and recover from skipped upgrades. Six-player LAN tests also cancel during
+spaceport selection and verify clean restarts. Previews include
+`build/seeded-match.png-selection.png`,
+`build/seeded-match.png-spaceport-selection.png` and `build/seeded-match.png`.
 These are automated dummy-window/software-renderer checks, not a manual two-window
 or two-computer acceptance test. F5/F6/F7 configuration, board JSON, sector
 catalog, seeded generation and BoardEditor sources remain unchanged.

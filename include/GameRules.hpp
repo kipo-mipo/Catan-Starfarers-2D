@@ -8,6 +8,7 @@ GameSettings.hpp changes rule parameters
 #include "GameTypes.hpp"
 #include "GameSettings.hpp"
 #include "Player.hpp"
+#include "BoardState.hpp"
 
 class GameRules
 {
@@ -24,6 +25,7 @@ public:
     );
 
     static int calculateVictoryPoints(const Player& player);
+    static int settlementVictoryPoints(const BoardState& board, int playerId);
 
 private:
     GameSettings matchSettings;

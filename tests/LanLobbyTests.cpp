@@ -214,6 +214,23 @@ int main(int argc, char** argv)
                 && lobby->colonyDraft()->activePlayer() == host.colonyDraft()->activePlayer(), "Occupancy and active player agree");
     }
     check(host.colonyDraft()->complete(), "Six-player draft completes");
+    // Leave partway through spaceport selection to exercise setup cancellation.
+    for (int turn = 0; turn < 3; ++turn)
+    {
+        const int id = host.colonyDraft()->order()[turn];
+        auto* actor = *std::find_if(active.begin(), active.end(), [id](auto* l) { return l->localPlayerId() == id; });
+        const auto& settlements = actor->colonyDraft()->boardState().settlements();
+        const auto own = std::find_if(settlements.begin(), settlements.end(), [id](const auto& s) {
+            return s.second.ownerPlayerId == id;
+        });
+        check(actor->requestStartingSpaceport(own->first), "Choose spaceport in six-player match");
+        pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) {
+            return l->colonyDraft()->completedSpaceports() == turn + 1;
+        }); }, "Spaceport did not synchronize");
+        for (auto* lobby : active)
+            check(lobby->colonyDraft()->boardState() == host.colonyDraft()->boardState()
+                && lobby->colonyDraft()->phase() == MatchSetupPhase::StartingSpaceports, "Partial upgrade state agrees");
+    }
     clients.back()->leave();
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
         && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");
@@ -227,6 +244,8 @@ int main(int argc, char** argv)
     pump(active, [&] { return clients.front()->matchStarted(); }, "Restart did not synchronize");
     check(host.matchSetup() == firstSetup && clients.front()->matchSetup() == firstSetup, "Fixed-seed restart reproduces setup");
     check(host.colonyDraft()->revision() == 0 && clients.front()->colonyDraft()->revision() == 0, "Restart clears old colonies");
+    check(host.colonyDraft()->completedSpaceports() == 0
+        && clients.front()->colonyDraft()->phase() == MatchSetupPhase::StartingColonies, "Restart clears spaceports and setup phase");
     // Leave a retained client unpumped across a rapid reset, board edit and start.
     // Its next update must consume the reset boundary and initialize the newer match.
     const auto previousMatch = host.matchId();

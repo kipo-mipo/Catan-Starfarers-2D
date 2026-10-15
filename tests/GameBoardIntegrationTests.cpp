@@ -211,12 +211,95 @@ struct GameBoardIntegrationTest
                     check(frame && SDL_ReadSurfacePixel(frame, static_cast<int>(center.x), static_cast<int>(center.y), &r, &g, &b, &a), "Read colony pixel");
                     SDL_DestroySurface(frame);
                     const auto roster = view->lobby.roster();
-                    const int owner = view->lobby.colonyDraft()->boardState().colonies().at(node).ownerPlayerId;
+                    const int owner = view->lobby.colonyDraft()->boardState().settlements().at(node).ownerPlayerId;
                     const auto identity = std::find_if(roster.begin(), roster.end(), [owner](const auto& p) { return p.id == owner; });
                     check(identity != roster.end() && PlayerColor{r, g, b} == identity->color, "Rendered colony RGB matches authoritative owner ID");
                 }
             }
             check(game.lobby.colonyDraft()->complete() && peer.colonyDraft()->complete(), "Both Games finish the draft");
+            check(game.lobby.colonyDraft()->phase() == MatchSetupPhase::StartingSpaceports
+                && peer.colonyDraft()->phase() == MatchSetupPhase::StartingSpaceports, "Both Games enter spaceport selection");
+            const auto clickView = [&](Game& view, BoardPoint logical) {
+                float x = 0, y = 0;
+                SDL_RenderCoordinatesToWindow(view.renderer, static_cast<float>(logical.x), static_cast<float>(logical.y), &x, &y);
+                SDL_Event e{}; e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                e.button.windowID = SDL_GetWindowID(view.window); e.button.button = SDL_BUTTON_LEFT;
+                e.button.x = x; e.button.y = y;
+                SDL_PushEvent(&e); e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e); view.handleEvents();
+            };
+            for (int turn = 0; turn < 2; ++turn)
+            {
+                const int id = game.lobby.colonyDraft()->order()[turn];
+                Game& actor = id == game.lobby.localPlayerId() ? game : otherGame;
+                Game& waiting = id == game.lobby.localPlayerId() ? otherGame : game;
+                check(actor.lobby.colonyDraft()->activePlayer() == id, "Spaceport UI follows original order");
+                const auto& settlements = actor.lobby.colonyDraft()->boardState().settlements();
+                const auto own = std::find_if(settlements.begin(), settlements.end(), [id](const auto& s) {
+                    return s.second.ownerPlayerId == id && s.second.type == SettlementType::Colony;
+                });
+                const auto other = std::find_if(settlements.begin(), settlements.end(), [id](const auto& s) {
+                    return s.second.ownerPlayerId != id;
+                });
+                const auto node = own->first;
+                const auto revision = actor.lobby.colonyDraft()->revision();
+                clickView(waiting, waiting.boardRenderer.toScreen(BoardRenderer::world(other->first), Game::boardViewport));
+                clickView(waiting, {200, 390});
+                check(!waiting.lobby.placementPending() && waiting.lobby.colonyDraft()->revision() == revision,
+                    "Waiting player's confirm is disabled");
+                // Clear the waiting player's local inspection before comparing board frames later.
+                waiting.colonyPanel.reset();
+                for (auto invalid : {other->first, hostDefinition.sectors.front().node})
+                {
+                    clickView(actor, actor.boardRenderer.toScreen(BoardRenderer::world(invalid), Game::boardViewport));
+                    clickView(actor, {200, 390});
+                    check(!actor.lobby.placementPending() && actor.lobby.colonyDraft()->revision() == revision,
+                        "Foreign settlement and center cannot enable confirmation");
+                }
+                clickView(actor, actor.boardRenderer.toScreen(BoardRenderer::world(node), Game::boardViewport));
+                check(actor.colonyPanel.picker().selected() == node && actor.lobby.colonyDraft()->revision() == revision,
+                    "Selecting owned colony does not auto-upgrade");
+                actor.render();
+                if (preview && turn == 0)
+                {
+                    SDL_Surface* frame = SDL_RenderReadPixels(actor.renderer, nullptr);
+                    check(frame && SDL_SavePNG(frame, (std::string(preview) + "-spaceport-selection.png").c_str()), "Save upgrade selection UI");
+                    SDL_DestroySurface(frame);
+                }
+                clickView(actor, {200, 390});
+                if (actor.lobby.state() == LanLobby::State::Joined)
+                    check(actor.lobby.placementPending() && actor.colonyPanel.picker().selected() == node
+                        && actor.lobby.colonyDraft()->boardState().settlements().at(node).type == SettlementType::Colony,
+                        "Pending upgrade retains selection and waits for authoritative type change");
+                clickView(actor, {200, 390});
+                pump([&] { return game.lobby.colonyDraft()->revision() == revision + 1
+                    && peer.colonyDraft()->revision() == revision + 1; });
+                check(!actor.colonyPanel.picker().selected() && !actor.lobby.placementPending(), "Accepted upgrade clears submitted selection");
+                check(game.lobby.colonyDraft()->boardState() == peer.colonyDraft()->boardState(), "Both Games agree on spaceport type and owner");
+                for (Game* view : {&game, &otherGame})
+                {
+                    view->render();
+                    SDL_Surface* frame = SDL_RenderReadPixels(view->renderer, nullptr);
+                    const auto center = view->boardRenderer.toScreen(BoardRenderer::world(node), Game::boardViewport);
+                    Uint8 r = 0, g = 0, b = 0, a = 0;
+                    check(frame && SDL_ReadSurfacePixel(frame, static_cast<int>(center.x), static_cast<int>(center.y), &r, &g, &b, &a), "Read spaceport center");
+                    const auto roster = view->lobby.roster();
+                    const auto identity = std::find_if(roster.begin(), roster.end(), [id](const auto& p) { return p.id == id; });
+                    check(PlayerColor{r, g, b} == identity->color, "Spaceport preserves synchronized owner RGB");
+                    check(SDL_ReadSurfacePixel(frame, static_cast<int>(center.x) + 12, static_cast<int>(center.y), &r, &g, &b, &a)
+                        && r == 245 && g == 245 && b == 250, "Spaceport has an outer diamond beyond colony square");
+                    SDL_DestroySurface(frame);
+                }
+            }
+            check(game.lobby.colonyDraft()->phase() == MatchSetupPhase::AwaitingStartingShips
+                && peer.colonyDraft()->phase() == MatchSetupPhase::AwaitingStartingShips, "Both Games stop before ships");
+            for (int id : game.lobby.colonyDraft()->order())
+            {
+                const auto& state = game.lobby.colonyDraft()->boardState();
+                check(state.colonyCount(id) == game.lobby.colonyDraft()->plan().roundsPerPlayer - 1
+                    && state.spaceportCount(id) == 1
+                    && GameRules::settlementVictoryPoints(state, id) == game.lobby.colonyDraft()->plan().roundsPerPlayer + 1,
+                    "Final piece counts and score derive from authoritative occupancy");
+            }
         };
         playDraft();
         game.render();

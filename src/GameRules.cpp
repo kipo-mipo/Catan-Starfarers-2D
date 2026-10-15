@@ -47,3 +47,8 @@ bool GameRules::hasWon(const Player& player) const
 {
     return calculateVictoryPoints(player) >= matchSettings.victoryPointsToWin;
 }
+
+int GameRules::settlementVictoryPoints(const BoardState& board, int playerId)
+{
+    return board.colonyCount(playerId) + 2 * board.spaceportCount(playerId);
+}

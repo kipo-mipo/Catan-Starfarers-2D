@@ -14,8 +14,9 @@ public:
     void render(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport) const;
     const BoardNodePicker& picker() const { return picker_; }
 private:
-    bool canPlace(const LanLobby& lobby) const;
+    bool canConfirm(const LanLobby& lobby) const;
     BoardNodePicker picker_;
     Button placeButton_{{80, 365, 400, 48}, "Place Colony"};
     std::optional<board::VertexCoord> submitted_;
+    SettlementType submittedType_ = SettlementType::Colony;
 };
