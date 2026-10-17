@@ -3,6 +3,7 @@ Stores data types for game features and pieces
 */
 
 #pragma once
+#include "board/HexCoord.hpp"
 #include <cstdint>
 using namespace std;
 
@@ -37,4 +38,19 @@ enum class TraderSpecies
     Merchants,
     Diplomats,
     Scientists
+};
+
+enum class ShipType
+{
+    Colony,
+    Trade
+};
+
+struct Ship
+{
+    std::uint32_t id = 0;
+    int ownerPlayerId = 0;
+    ShipType type = ShipType::Colony;
+    board::VertexCoord position;
+    bool operator==(const Ship&) const = default;
 };

@@ -185,7 +185,7 @@ void SettingsPanel::render(SDL_Renderer* renderer) const
         {
             text(310, "Rounds/player: " + std::to_string(p.roundsPerPlayer) + " | Total placements: "
                 + std::to_string(p.totalPlacements) + " | Unused sites: " + std::to_string(p.unusedSites));
-            text(340, "After one future spaceport upgrade (preview only):");
+            text(340, "After spaceport upgrade and starting fame (preview):");
             text(360, std::to_string(p.roundsPerPlayer - 1) + " colonies + 1 spaceport per player");
             text(380, "Estimated starting victory points: " + std::to_string(p.projectedStartingVictoryPoints));
             text(410, "Configuration valid.", {110, 230, 170, 255});

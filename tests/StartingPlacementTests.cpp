@@ -53,7 +53,7 @@ int main()
         if (!p.valid) { check(!p.error.empty(), "Invalid plan explains incompatibility"); continue; }
         check(p.roundsPerPlayer == c.expected && p.totalPlacements == c.players * c.expected, "Equal rounds and total");
         check(p.unusedSites == c.sectors * 3 - p.totalPlacements, "Unused sites");
-        check(p.projectedStartingVictoryPoints == c.expected + 1, "Projected victory points");
+        check(p.projectedStartingVictoryPoints == c.expected + 1 + (c.players >= 5 ? 1 : 0), "Projected victory points including fame");
         const board::BoardTopology topology(board);
         for (const auto& sector : board.sectors)
         {

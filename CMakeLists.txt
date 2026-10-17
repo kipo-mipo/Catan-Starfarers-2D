@@ -35,7 +35,8 @@ add_executable(MyGame
     src/BoardSelectionPanel.cpp
 )
 
-add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp src/BoardState.cpp src/StartingColonyDraft.cpp)
+add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp src/BoardState.cpp
+    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
 target_include_directories(MyGame PRIVATE
@@ -131,6 +132,9 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(StartingSetupTests tests/StartingSetupTests.cpp)
+    target_link_libraries(StartingSetupTests PRIVATE GameLogic)
+    add_test(NAME StartingSetupTests COMMAND StartingSetupTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json")
     add_executable(StartingColonyDraftTests tests/StartingColonyDraftTests.cpp)
     target_link_libraries(StartingColonyDraftTests PRIVATE GameLogic)
     add_test(NAME StartingColonyDraftTests COMMAND StartingColonyDraftTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json")

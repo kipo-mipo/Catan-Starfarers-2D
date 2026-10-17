@@ -159,12 +159,6 @@ void Game::update(float /* deltaTime */)
         colonyPanel.reset();
         // The same validated host snapshot initializes the host and every client.
         gameRules.emplace(lobby.settings());
-        matchPlayers.clear();
-        for (const auto& player : lobby.roster())
-        {
-            matchPlayers.emplace_back(player.name, player.color);
-            gameRules->setupPlayer(matchPlayers.back());
-        }
         if (lobby.selectedBoard() && matchBoard.load(*lobby.selectedBoard()))
             boardRenderer.fit(matchBoard.data()->topology, boardViewport);
     }
@@ -172,7 +166,6 @@ void Game::update(float /* deltaTime */)
     {
         initializedMatchId = 0;
         gameRules.reset();
-        matchPlayers.clear();
         matchBoard.reset();
         boardRenderer.reset();
         colonyPanel.reset();
@@ -307,7 +300,6 @@ void Game::shutdown()
     boardRenderer.reset();
     colonyPanel.reset();
     gameRules.reset();
-    matchPlayers.clear();
     identityPanel.cancelInteraction(window);
 
     SDL_DestroyRenderer(renderer);

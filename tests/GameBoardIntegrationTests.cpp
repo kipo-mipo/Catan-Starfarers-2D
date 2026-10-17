@@ -166,7 +166,7 @@ struct GameBoardIntegrationTest
         check(game.lobby.matchSetup() == peer.matchSetup() && peer.matchSetup()->seed == 42, "Match setup and seed agree");
         check(otherGame.matchBoard.data() && otherGame.matchBoard.data()->definition == hostDefinition,
               "Second Game initializes the same board");
-        check(game.gameRules.has_value() && game.matchPlayers.size() == 2, "Preserve runtime initialization");
+        check(game.gameRules.has_value() && game.lobby.colonyDraft()->players().size() == 2, "Preserve runtime initialization");
         check(game.matchBoard.data()->definition == hostDefinition, "Match uses host-selected data after files disappear");
         const auto playDraft = [&] {
             check(game.lobby.colonyDraft()->order() == peer.colonyDraft()->order(), "Actual Games share draft order");
@@ -290,8 +290,65 @@ struct GameBoardIntegrationTest
                     SDL_DestroySurface(frame);
                 }
             }
-            check(game.lobby.colonyDraft()->phase() == MatchSetupPhase::AwaitingStartingShips
-                && peer.colonyDraft()->phase() == MatchSetupPhase::AwaitingStartingShips, "Both Games stop before ships");
+            check(game.lobby.colonyDraft()->phase() == MatchSetupPhase::StartingShips
+                && peer.colonyDraft()->phase() == MatchSetupPhase::StartingShips, "Both Games enter ship deployment");
+            for (int turn = 0; turn < 2; ++turn)
+            {
+                const int id = game.lobby.colonyDraft()->activePlayer();
+                Game& actor = id == game.lobby.localPlayerId() ? game : otherGame;
+                const auto node = actor.lobby.colonyDraft()->legalLaunchSites(id).front();
+                const auto revision = actor.lobby.colonyDraft()->revision();
+                clickView(actor, {turn == 0 ? 180.0 : 380.0, 260});
+                clickView(actor, actor.boardRenderer.toScreen(BoardRenderer::world(node), Game::boardViewport));
+                check(actor.colonyPanel.picker().selected() == node && actor.lobby.colonyDraft()->revision() == revision,
+                    "Ship node and type selection do not auto-deploy");
+                actor.render();
+                if (preview && turn == 0)
+                {
+                    SDL_Surface* frame = SDL_RenderReadPixels(actor.renderer, nullptr);
+                    check(frame && SDL_SavePNG(frame, (std::string(preview) + "-ship-selection.png").c_str()), "Save ship selection UI");
+                    SDL_DestroySurface(frame);
+                }
+                clickView(actor, {200, 390});
+                if (actor.lobby.state() == LanLobby::State::Joined)
+                    check(actor.lobby.placementPending() && actor.lobby.colonyDraft()->boardState().shipCount(id) == 0,
+                        "Client ship stays absent pending host approval");
+                clickView(actor, {200, 390});
+                pump([&] { return game.lobby.colonyDraft()->revision() == revision + 1 && peer.colonyDraft()->revision() == revision + 1; });
+                check(!actor.colonyPanel.picker().selected(), "Accepted ship clears selection");
+                const auto* ship = actor.lobby.colonyDraft()->boardState().shipAt(node);
+                check(ship && ship->type == (turn == 0 ? ShipType::Colony : ShipType::Trade), "UI deploys selected ship type");
+                check(game.lobby.colonyDraft()->boardState() == peer.colonyDraft()->boardState(), "Ship IDs, owners and positions synchronize");
+            }
+            for (int turn = 0; turn < 2; ++turn)
+            {
+                const int id = game.lobby.colonyDraft()->activePlayer();
+                Game& actor = id == game.lobby.localPlayerId() ? game : otherGame;
+                const auto revision = actor.lobby.colonyDraft()->revision();
+                actor.render();
+                if (preview && turn == 0)
+                {
+                    SDL_Surface* frame = SDL_RenderReadPixels(actor.renderer, nullptr);
+                    check(frame && SDL_SavePNG(frame, (std::string(preview) + "-bonus-selection.png").c_str()), "Save bonus selection UI");
+                    SDL_DestroySurface(frame);
+                }
+                clickView(actor, {200, 260}); // Choose one of the two boosters.
+                clickView(actor, {200, 260});
+                pump([&] { return game.lobby.colonyDraft()->revision() > revision && peer.colonyDraft()->revision() > revision; });
+                check(actor.lobby.colonyDraft()->players().at(id).equipment[0] == actor.lobby.settings().startingBoosters + 1,
+                    "UI bonus adds to configured equipment");
+            }
+            for (Game* view : {&game, &otherGame})
+            {
+                const auto& setup = *view->lobby.colonyDraft();
+                check(setup.phase() == MatchSetupPhase::ReadyForFirstTurn && setup.startingPlayer() == setup.order().front(),
+                    "Both actual Game windows reach ready with original starting player");
+                check(setup.privateHand(view->lobby.localPlayerId()) != nullptr, "Ready UI has validated own private hand");
+                if (view->lobby.state() == LanLobby::State::Joined)
+                    for (int id : setup.order()) if (id != view->lobby.localPlayerId())
+                        check(!setup.privateHand(id), "Client Game cannot read opponent hand");
+                view->colonyPanel.reset();
+            }
             for (int id : game.lobby.colonyDraft()->order())
             {
                 const auto& state = game.lobby.colonyDraft()->boardState();
@@ -330,7 +387,7 @@ struct GameBoardIntegrationTest
         pump([&] { return !game.gameRules && game.lobby.roster().size() == 1; });
         check(game.settingsPanel.placementPreview()->playerCount == 1 && !game.settingsPanel.placementPreview()->valid,
             "Preview refreshes when a player leaves");
-        check(!game.matchBoard.data() && game.matchBoard.error().empty() && game.matchPlayers.empty(),
+        check(!game.matchBoard.data() && game.matchBoard.error().empty() && !game.lobby.colonyDraft(),
               "Departure must release all local match data");
         game.render();
 
@@ -380,7 +437,7 @@ struct GameBoardIntegrationTest
         check(peer.setSettings(fill), "Configure Fill Evenly");
         check(peer.startMatch(42), "Start peer-hosted match");
         pump([&] { return game.matchBoard.data().has_value(); });
-        check(game.lobby.state() == LanLobby::State::Joined && game.matchPlayers.size() == 2,
+        check(game.lobby.state() == LanLobby::State::Joined && game.lobby.colonyDraft()->players().size() == 2,
               "Client must initialize its own runtime players and board");
         check(game.matchBoard.data()->definition == hostDefinition, "Client match uses received layout without any local files");
         check(game.lobby.matchSetup() == peer.matchSetup(), "Client receives setup without any catalog file");

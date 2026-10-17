@@ -1,4 +1,5 @@
 #include "StartingColonyDraft.hpp"
+#include "GameRules.hpp"
 #include <algorithm>
 #include <istream>
 #include <ostream>
@@ -22,9 +23,20 @@ int snakeDraftPlayer(const std::vector<int>& order, int completedPlacements)
 }
 
 StartingColonyDraft::StartingColonyDraft(const board::BoardDefinition& definition,
-    StartingPlacementResult plan, std::vector<int> order)
-    : plan_(std::move(plan)), order_(std::move(order))
+    StartingPlacementResult plan, std::vector<int> order, const GameSettings& settings)
+    : plan_(std::move(plan)), order_(std::move(order)), settings_(settings)
 {
+    if (!validGameSettings(settings_)) throw std::invalid_argument("Invalid match equipment/resources.");
+    bonusPool_ = plan_.playerCount <= 4 ? std::array<int, 3>{2, 1, 1} : std::array<int, 3>{2, 2, 2};
+    for (int id : order_)
+    {
+        Player player("", {});
+        GameRules::setupPlayer(player, settings_);
+        MatchPlayerState state; state.playerId = id;
+        for (int type = 0; type < 3; ++type) state.equipment[type] = player.getShipUpgrades(static_cast<ShipUpgrade>(type));
+        state.resourceCount = handSize(configuredHand());
+        players_.emplace(id, state);
+    }
     const std::set<int> ids(order_.begin(), order_.end());
     if (!plan_.valid || order_.size() != static_cast<std::size_t>(plan_.playerCount)
         || ids.size() != order_.size() || ids.empty() || *ids.begin() < 1 || *ids.rbegin() > 6
@@ -37,6 +49,7 @@ StartingColonyDraft::StartingColonyDraft(const board::BoardDefinition& definitio
     for (auto site : plan_.sites)
         if (!nodes_.contains(site) || centers_.contains(site) || !sites_.insert(site).second)
             throw std::invalid_argument("Invalid starting site.");
+    for (auto site : sites_) launchSites_[site] = startingLaunchSites(definition, topology, site);
     if (sites_.size() < static_cast<std::size_t>(plan_.totalPlacements))
         throw std::invalid_argument("Insufficient starting sites.");
 }
@@ -56,7 +69,10 @@ int StartingColonyDraft::activePlayer() const
     {
     case MatchSetupPhase::StartingColonies: return snakeDraftPlayer(order_, completedPlacements());
     case MatchSetupPhase::StartingSpaceports: return order_[completedSpaceports()];
-    case MatchSetupPhase::AwaitingStartingShips: return 0;
+    case MatchSetupPhase::StartingShips: return order_[board_.ships().size()];
+    case MatchSetupPhase::StartingMothershipUpgrades: return order_[resolvedBonuses()];
+    case MatchSetupPhase::DealingStartingResources:
+    case MatchSetupPhase::ReadyForFirstTurn: return 0;
     }
     return 0;
 }
@@ -96,6 +112,7 @@ std::string StartingColonyDraft::spaceportRejection(int playerId, board::VertexC
     if (found->second.type != SettlementType::Colony) return "That settlement is already a spaceport.";
     if (found->second.ownerPlayerId != playerId) return "Select one of your own colonies.";
     if (board_.spaceportCount(playerId) != 0) return "You already chose your starting spaceport.";
+    if (!launchFeasible(node)) return "Setup error: this spaceport leaves no free launch site. Choose another colony.";
     return {};
 }
 bool StartingColonyDraft::upgradeStartingSpaceport(int playerId, board::VertexCoord node, std::string& error)
@@ -104,7 +121,7 @@ bool StartingColonyDraft::upgradeStartingSpaceport(int playerId, board::VertexCo
     if (!error.empty()) return false;
     board_.settlements_.at(node).type = SettlementType::Spaceport;
     ++revision_;
-    if (completedSpaceports() == plan_.playerCount) phase_ = MatchSetupPhase::AwaitingStartingShips;
+    if (completedSpaceports() == plan_.playerCount) phase_ = MatchSetupPhase::StartingShips;
     return true;
 }
 void StartingColonyDraft::write(std::ostream& output) const
@@ -116,29 +133,41 @@ void StartingColonyDraft::write(std::ostream& output) const
     for (const auto& [node, settlement] : board_.settlements())
         output << ' ' << node.x << ' ' << node.y << ' ' << settlement.ownerPlayerId
                << ' ' << static_cast<int>(settlement.type);
+    output << ' ' << board_.ships().size();
+    for (const auto& [id, ship] : board_.ships())
+        output << ' ' << id << ' ' << ship.ownerPlayerId << ' ' << static_cast<int>(ship.type)
+               << ' ' << ship.position.x << ' ' << ship.position.y;
+    output << ' ' << resolvedBonuses();
+    for (int id : order_) output << ' ' << static_cast<int>(players_.at(id).bonus);
+    output << ' ' << (phase_ == MatchSetupPhase::ReadyForFirstTurn ? 1 : 0) << ' ' << startingPlayer();
+    for (int value : bonusPool_) output << ' ' << value;
+    for (int id : order_)
+    {
+        const auto& player = players_.at(id);
+        for (int value : player.equipment) output << ' ' << value;
+        output << ' ' << player.resourceCount << ' ' << player.fameMedalPieces;
+    }
 }
 StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::BoardDefinition& board,
-    const StartingPlacementResult& plan, const std::vector<int>& roster)
+    const StartingPlacementResult& plan, const std::vector<int>& roster, const GameSettings& settings)
 {
     // Signed bounded fields reject negative counts before allocating anything.
     int revision = -1, phase = -1, active = -1, upgrades = -1, count = 0, rounds = 0, occupied = -1;
     if (!(input >> revision >> phase >> active >> upgrades >> count)
-        || revision < 0 || revision > static_cast<std::int64_t>(plan.totalPlacements) + plan.playerCount
-        || phase < 0 || phase > 2 || upgrades < 0 || upgrades > plan.playerCount
+        || revision < 0 || revision > static_cast<std::int64_t>(plan.totalPlacements) + 3 * plan.playerCount + 1
+        || phase < 0 || phase > 5 || upgrades < 0 || upgrades > plan.playerCount
         || count < 2 || count > 6 || count != static_cast<int>(roster.size()))
         throw std::runtime_error("Invalid draft header.");
     std::vector<int> order(count);
     for (auto& id : order) if (!(input >> id)) throw std::runtime_error("Missing draft player.");
     auto sorted = order, expected = roster;
     std::sort(sorted.begin(), sorted.end()); std::sort(expected.begin(), expected.end());
-    // This milestone has exactly two kinds of action: add one colony or upgrade
-    // one colony. Check the transmitted action revision against that history;
-    // the live controller increments revision_ explicitly, never from occupancy.
+    // Validate bounded structure, then replay the later actions through the same rules.
     if (sorted != expected || !(input >> rounds >> occupied) || rounds != plan.roundsPerPlayer
-        || occupied < 0 || occupied > plan.totalPlacements || revision != occupied + upgrades
+        || occupied < 0 || occupied > plan.totalPlacements
         || (upgrades > 0 && occupied != plan.totalPlacements))
         throw std::runtime_error("Draft roster, rounds or revision mismatch.");
-    StartingColonyDraft result(board, plan, order);
+    StartingColonyDraft result(board, plan, order, settings);
     for (int i = 0; i < occupied; ++i)
     {
         board::VertexCoord node; int owner = 0, type = -1;
@@ -157,10 +186,53 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
             throw std::runtime_error("Invalid settlement or spaceport progress.");
     }
     const auto expectedPhase = occupied < plan.totalPlacements ? MatchSetupPhase::StartingColonies
-        : upgrades < count ? MatchSetupPhase::StartingSpaceports : MatchSetupPhase::AwaitingStartingShips;
+        : upgrades < count ? MatchSetupPhase::StartingSpaceports : MatchSetupPhase::StartingShips;
     result.phase_ = expectedPhase;
-    result.revision_ = static_cast<std::uint64_t>(revision);
-    if (phase != static_cast<int>(expectedPhase) || active != result.activePlayer())
+    result.revision_ = static_cast<std::uint64_t>(occupied + upgrades);
+    if (!result.launchFeasible()) throw std::runtime_error("Spaceports have no legal launch assignment.");
+    int ships = -1;
+    if (!(input >> ships) || ships < 0 || ships > count) throw std::runtime_error("Invalid ship count.");
+    std::string error;
+    for (int i = 0; i < ships; ++i)
+    {
+        int id = 0, owner = 0, type = -1; board::VertexCoord node;
+        if (!(input >> id >> owner >> type >> node.x >> node.y) || id != i + 1 || type < 0 || type > 1
+            || !result.deployStartingShip(owner, static_cast<ShipType>(type), node, error))
+            throw std::runtime_error("Invalid starting ship snapshot.");
+    }
+    int bonuses = -1;
+    if (!(input >> bonuses) || bonuses < 0 || bonuses > count) throw std::runtime_error("Invalid bonus count.");
+    for (int i = 0; i < count; ++i)
+    {
+        int choice = -1;
+        if (!(input >> choice) || choice < 0 || choice > 4 || (i >= bonuses && choice != 0)
+            || (i < bonuses && choice == 0)) throw std::runtime_error("Invalid bonus progress.");
+        if (i < bonuses && !result.chooseStartingBonus(order[i], choice == 1 ? std::nullopt
+            : std::optional{static_cast<ShipUpgrade>(choice - 2)}, error))
+            throw std::runtime_error("Invalid starting bonus snapshot.");
+    }
+    int granted = -1, first = -1;
+    if (!(input >> granted >> first) || granted < 0 || granted > 1) throw std::runtime_error("Invalid grants.");
+    if (granted) result.finishPublicGrants();
+    if (first != result.startingPlayer()) throw std::runtime_error("Invalid first player.");
+    for (int value : result.bonusPool_)
+    {
+        int actual = -1;
+        if (!(input >> actual) || actual != value) throw std::runtime_error("Invalid shared bonus pool.");
+    }
+    for (int id : order)
+    {
+        const auto& player = result.players_.at(id);
+        for (int value : player.equipment)
+        {
+            int actual = -1;
+            if (!(input >> actual) || actual != value) throw std::runtime_error("Invalid equipment.");
+        }
+        int cards = -1, fame = -1;
+        if (!(input >> cards >> fame) || cards != player.resourceCount || fame != player.fameMedalPieces)
+            throw std::runtime_error("Invalid public starting grants.");
+    }
+    if (phase != static_cast<int>(result.phase_) || active != result.activePlayer() || result.revision() != static_cast<std::uint64_t>(revision))
         throw std::runtime_error("Invalid setup phase or active player.");
     std::string extra;
     if (input >> extra) throw std::runtime_error("Unexpected draft data.");
@@ -171,8 +243,9 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
     // Both objects already satisfy the full progression rules (construction/read
     // and validated actions). Preserve accepted history while allowing a snapshot
     // to include several unseen placements/upgrades; no packet-by-packet log is needed.
-    if (order_ != previous.order_ || plan_ != previous.plan_ || nodes_ != previous.nodes_
-        || centers_ != previous.centers_ || revision() < previous.revision() || phase_ < previous.phase_)
+    if (order_ != previous.order_ || settings_ != previous.settings_ || plan_ != previous.plan_ || nodes_ != previous.nodes_
+        || centers_ != previous.centers_ || launchSites_ != previous.launchSites_
+        || revision() < previous.revision() || phase_ < previous.phase_)
         return false;
     for (const auto& [node, settlement] : previous.board_.settlements())
     {
@@ -181,5 +254,11 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
             || (settlement.type == SettlementType::Spaceport && found->second.type != settlement.type))
             return false;
     }
+    for (const auto& [id, ship] : previous.board_.ships())
+        if (!board_.findShip(id) || *board_.findShip(id) != ship) return false;
+    for (const auto& [id, player] : previous.players_)
+        if (player.bonus != StartingBonus::Pending && players_.at(id).bonus != player.bonus) return false;
+    for (std::size_t i = 0; i < bonusPool_.size(); ++i)
+        if (bonusPool_[i] > previous.bonusPool_[i]) return false;
     return true;
 }

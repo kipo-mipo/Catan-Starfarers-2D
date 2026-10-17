@@ -2,23 +2,28 @@
 
 #include "BoardState.hpp"
 #include "StartingPlacement.hpp"
+#include "MatchPlayerState.hpp"
+#include "HostResourceReserve.hpp"
 #include "board/BoardTopology.hpp"
 #include <cstdint>
 #include <iosfwd>
+#include <optional>
 #include <set>
 
 std::vector<int> shuffledDraftOrder(std::vector<int> players, std::uint32_t seed);
 int snakeDraftPlayer(const std::vector<int>& order, int completedPlacements);
 
-enum class MatchSetupPhase { StartingColonies, StartingSpaceports, AwaitingStartingShips };
+enum class MatchSetupPhase { StartingColonies, StartingSpaceports, StartingShips,
+    StartingMothershipUpgrades, DealingStartingResources, ReadyForFirstTurn };
 
-// Owns the entire starting settlement setup, including the colony snake draft.
-// There is one BoardState; phase transitions and upgrades never copy occupancy.
+// Phase-aware setup controller. Kept under its existing name for callers.
+// Host owns all hands; client replicas hold only their own hand, applied separately.
+// There is one committed BoardState; transactional copies replace it only after validation.
 class StartingColonyDraft
 {
 public:
     StartingColonyDraft(const board::BoardDefinition& board, StartingPlacementResult plan,
-                        std::vector<int> order);
+                        std::vector<int> order, const GameSettings& settings = {});
     const BoardState& boardState() const { return board_; }
     const StartingPlacementResult& plan() const { return plan_; }
     const std::vector<int>& order() const { return order_; }
@@ -37,11 +42,25 @@ public:
     bool place(int playerId, board::VertexCoord node, std::string& error);
     std::string spaceportRejection(int playerId, board::VertexCoord node) const;
     bool upgradeStartingSpaceport(int playerId, board::VertexCoord node, std::string& error);
+    std::vector<board::VertexCoord> legalLaunchSites(int playerId) const;
+    std::string shipRejection(int playerId, ShipType type, board::VertexCoord node) const;
+    bool deployStartingShip(int playerId, ShipType type, board::VertexCoord node, std::string& error);
+    std::string bonusRejection(int playerId, std::optional<ShipUpgrade> upgrade) const;
+    bool chooseStartingBonus(int playerId, std::optional<ShipUpgrade> upgrade, std::string& error);
+    bool dealStartingResources(HostResourceReserve& reserve, std::string& error);
+    const std::map<int, MatchPlayerState>& players() const { return players_; }
+    const std::array<int, 3>& bonusPool() const { return bonusPool_; }
+    int resolvedBonuses() const;
+    int startingPlayer() const { return phase_ == MatchSetupPhase::ReadyForFirstTurn ? order_.front() : 0; }
+    int setupVictoryPoints(int playerId) const;
+    const ResourceHand* privateHand(int playerId) const;
+    // The transport checks match/revision/recipient before this validates counts.
+    bool applyPrivateHand(int playerId, const ResourceHand& hand);
 
     // Bounded complete snapshot, excluding geometry/catalog. Throws on invalid data.
     void write(std::ostream& output) const;
     static StartingColonyDraft read(std::istream& input, const board::BoardDefinition& board,
-        const StartingPlacementResult& plan, const std::vector<int>& roster);
+        const StartingPlacementResult& plan, const std::vector<int>& roster, const GameSettings& settings = {});
     bool extends(const StartingColonyDraft& previous) const;
 private:
     BoardState board_;
@@ -50,4 +69,13 @@ private:
     StartingPlacementResult plan_;
     std::vector<int> order_;
     std::set<board::VertexCoord> nodes_, sites_, centers_;
+    std::map<board::VertexCoord, std::vector<board::VertexCoord>> launchSites_;
+    GameSettings settings_;
+    std::map<int, MatchPlayerState> players_;
+    std::map<int, ResourceHand> privateHands_;
+    std::array<int, 3> bonusPool_{};
+    ResourceHand configuredHand() const;
+    bool launchFeasible(std::optional<board::VertexCoord> extraPort = std::nullopt,
+        std::optional<board::VertexCoord> blocked = std::nullopt, int deployingPlayer = 0) const;
+    void finishPublicGrants();
 };

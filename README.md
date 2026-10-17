@@ -50,7 +50,7 @@ reloaded, never midway through a match.
 
 `LanLobby` owns the accepted definition without SDL dependencies. Only its host
 match-start path reads the sector catalog; board browsing stays in the UI.
-`BoardSelectionPanel` handles local browsing and errors. The `CSF8` protocol
+`BoardSelectionPanel` handles local browsing and errors. The `CSF9` protocol
 sends a bounded, hex-encoded JSON board packet only when the selection changes
 or a player joins, followed by a lobby snapshot identifying its revision.
 Clients validate the board and commit it with that snapshot before starting.
@@ -139,7 +139,7 @@ Enter or clicking outside finishes editing.
 Click or drag the **YOUR COLOR** wheel to choose hue and saturation at full brightness.
 Colors are RGB only, with no alpha. Each roster entry uses that player's color
 for its text, with a fixed black background. Names and colors
-are synchronized by the host, carried into runtime players at match start, and
+are synchronized by the host, frozen in the match roster at match start, and
 locked while a match is active. Your choices survive leaving/rejoining in the
 same running instance.
 
@@ -191,7 +191,7 @@ are outside the recommendation but still valid within the hard caps.
 Clients receive the settings with membership and the start flag in one validated
 snapshot. Leaving the lobby or losing the host resets settings to defaults.
 A departure during a match returns the remaining players to the lobby, retaining
-the host's choices for the next start. The wire version is now `CSF8`; all players
+the host's choices for the next start. The wire version is now `CSF9`; all players
 must use the updated executable.
 
 Starting colony placement defaults to **Classic**, with a saved Custom round
@@ -220,18 +220,18 @@ board revision, settings, and player count; start independently revalidates.
 
 The live preview includes capacity, equal rounds, planned/unused sites, and the
 projected result of one future spaceport upgrade: rounds minus one colonies,
-one spaceport, and rounds plus one victory points. One-round setups and projected
+one spaceport, and rounds plus one victory points (plus one fame VP for 5–6 players). One-round setups and projected
 VP at or above the target show advisories without changing rules or blocking an
 otherwise valid plan. With no selected board the preview is unavailable.
 
-CSF8 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
+CSF9 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
 round count fields after the original nine numeric fields and before identities
 in STATE. Receivers reject malformed enums and out-of-range integers before
 committing a snapshot, and validate placement capacity for a started match using
 the transferred board. Incompatible lobby settings are accepted without dropping
 clients. Late joins receive the full settings; settings freeze during a match.
 The original numeric wire order remains stable; placement fields are separate
-from slider metadata. CSF5 peers are incompatible with CSF8 discovery/traffic.
+from slider metadata. CSF5 peers are incompatible with CSF9 discovery/traffic.
 
 No pieces, ownership, node picking, upgrades, or placement turns are created.
 The next milestone can consume `roundsPerPlayer` and `sites` to validate placement
@@ -359,7 +359,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The incompatible wire extension uses **CSF8** for discovery and TCP messages, so
+The incompatible wire extension uses **CSF9** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <resolved JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Resolved JSON is limited to 128 KiB, 64 sectors, three planets per
@@ -420,7 +420,7 @@ discovery, combat, trading, and new victory rules remain unimplemented.
 | --- | --- |
 | New `include/SectorCatalog.hpp`, `src/SectorCatalog.cpp`, `src/SetupJson.hpp` | Typed catalog, physical discs, strict JSON helpers and loading. |
 | New `include/MatchSetup.hpp`, `src/MatchSetup.cpp`, `src/MatchSetupSerializer.cpp` | Resolved data, geometry, seeded generation, bounded serialization. |
-| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF8 transfer and lifecycle. |
+| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF9 transfer and lifecycle. |
 | `include/BoardRenderer.hpp`, `src/BoardRenderer.cpp`, `include/Game.hpp`, `src/Game.cpp` | Revealed sector graphics, legend, seed, setup errors, game integration. |
 | New `tests/MatchSetupTests.cpp`, `tests/LanMatchProtocolTests.cpp` | Setup/rendering checks and adversarial socket protocol checks. |
 | `tests/LanLobbyTests.cpp`, `tests/GameBoardIntegrationTests.cpp`, `tests/BoardTests.cpp` | Restart/synchronization coverage, two-window rendering, removal of dependencies on absent sample files. |
@@ -456,9 +456,9 @@ centers, legal-site membership, occupancy and per-player limit before inserting.
 Completed placements count all settlements, including upgraded spaceports.
 `colonyCount`, `spaceportCount`, and `settlementCount` distinguish pieces from
 placement progress. `GameRules::settlementVictoryPoints(board, playerId)` derives
-the actual setup score from this map (1 VP per colony, 2 per spaceport). The panel
-uses this helper; legacy `Player` counters and its unrelated scoring API are
-preserved but do not determine setup scores. No win evaluation runs during setup.
+settlement points from this map (1 VP per colony, 2 per spaceport).
+`StartingColonyDraft::setupVictoryPoints` adds `fameMedalPieces / 2`; legacy
+`Player` counters do not determine setup scores. No win evaluation runs during setup.
 
 The host shuffles the roster with a separate `mt19937` seeded from the match seed
 (XOR `0x434f4c4f`); this does not consume or change sector-generation randomness.
@@ -466,39 +466,50 @@ Only the host shuffles. Clients receive the actual order. A fixed seed repeats
 the order on the same standard-library implementation; cross-platform shuffle
 equivalence is unnecessary because the chosen order is transmitted.
 
-CSF8 uses these bounded TCP messages (all require the CSF8 prefix):
+CSF9 uses these bounded TCP messages (all require the CSF9 prefix):
 
 ```text
 PLACE <matchId> <expectedSetupRevision> <actionId> <vertexX> <vertexY>
 UPGRADE_PORT <matchId> <expectedSetupRevision> <actionId> <vertexX> <vertexY>
-DRAFT <matchId> <revision> <phase> <activePlayer> <completedUpgrades> <playerCount> <ordered IDs...> <rounds> <settlementCount> <x y owner type...>
+DEPLOY_SHIP <matchId> <expectedSetupRevision> <actionId> <vertexX> <vertexY> <shipType>
+BONUS <matchId> <expectedSetupRevision> <actionId> <upgradeType>
+SKIP_BONUS <matchId> <expectedSetupRevision> <actionId>
+DRAFT <matchId> <public setup snapshot...>
+HAND <matchId> <setupRevision> <recipientId> <expectedHandSize> <ore> <fuel> <carbon> <food> <goods>
 REJECT <matchId> <actionId> "short explanation"
 ```
 
-Match IDs increment in a randomly chosen host-session range and survive local
-leave/rejoin. The host derives remote identity from the joined socket and uses
-the same validation function for local requests. It rejects old matches, stale
-revisions, repeated action IDs and illegal placements/upgrades without advancing
-the turn or revision. Malformed messages follow the existing disconnect policy. The client
-allows one pending request; acceptance is confirmed by authoritative occupancy,
-and rejection clears the pending request with feedback. Both actions share the
-connection's increasing action IDs, including across match restarts, so old IDs
-cannot be reused. Pending action/selection state is cleared when the match ends.
+The `DRAFT` snapshot begins with revision, phase, active player, completed ports,
+player count, frozen ordered IDs, rounds, and settlement count/entries. It then
+contains ship count and `(id, owner, type, x, y)` entries, resolved bonus count,
+one bonus outcome per ordered player, grant-completion flag, designated first
+player, the three remaining bonus-pool counts, and each ordered player's three
+equipment counts, public hand size and fame medal count. Upgrade/equipment/pool
+order is Booster, Freight Pod, Cannon. Bonus outcomes are Pending=0, Skipped=1,
+Booster=2, Freight Pod=3, Cannon=4; ship types are Colony=0, Trade=1.
+No exact resource hands, deck order, RNG state, immutable geometry or catalog
+appear in this public snapshot.
 
-Snapshots contain complete occupancy and order, never repeated geometry or
-catalog contents. Their count is bounded by the existing placement plan, their
-owners/counts are checked against snake progress, and their coordinates must be
-legal sites. Older revisions cannot replace newer ones; equal snapshots are
-idempotent, and newer ones must preserve coordinates, owners and accepted
-spaceport choices. Only Colony-to-Spaceport transitions are allowed. Spaceports
-require all placements to be complete, exactly one for each player in a prefix
-of the frozen original order, with none for later players. Phase, active player,
-counts and revision must agree with that progression. Thus a snapshot can skip
-intermediate actions while remaining verifiable. Heartbeats
-repeat the current snapshot so UI actions can recover. Initial draft data joins
-the existing atomic match-start commit. A slow peer receives the empty initial
-draft before any newer occupancy. A reset boundary is preserved across rapid
-restarts, even if an intermediate lobby heartbeat is coalesced.
+Match IDs increment in a randomly chosen host-session range and survive local
+leave/rejoin. The joined socket determines the sender's player ID. Host-local
+requests follow the same validation path. All five action types share the
+connection's increasing action IDs, including across match restarts. Stale
+revisions, duplicate IDs, wrong matches, wrong turns and invalid actions receive
+an explanation without changing setup. Malformed traffic follows the existing
+disconnect policy. The UI permits only one outstanding request and never creates
+ships or grants equipment optimistically.
+
+Snapshot validation checks settlement counts against snake progress, then
+replays ship deployments and bonus choices through the controller's rules.
+Grants have their own revision increment; the old colony-plus-port revision
+formula is no longer used for complete snapshots. Reconstructed phase, active
+player, revision, equipment, pool and public grant totals must agree with the
+wire fields. History checks preserve accepted owners, ports, ship IDs/types/
+positions, bonus choices and player order. Bounded later snapshots can recover
+from missed intermediate updates; old revisions are ignored and equal valid
+snapshots are idempotent. Heartbeats resend the latest state, with coalescing for
+slow peers. Initial draft data still joins the atomic match-start commit, and
+rapid restarts preserve a reset boundary before the next match.
 
 When the draft completes, `closedStartingSite(node)` derives which unused
 starting sites are unavailable. Nodes are not deleted, and no dummy colonies
@@ -509,49 +520,140 @@ The free upgrade changes only its type, retaining the node and owner. It consume
 no items/resources, cannot be repeated or changed, and adds no settlement. Even
 Custom One Round is valid: it leaves zero colonies and one spaceport per player.
 
-`StartingColonyDraft` remains the sole setup controller and BoardState owner.
-Its explicit `MatchSetupPhase` progresses from `StartingColonies` to
-`StartingSpaceports` to `AwaitingStartingShips`. Phase changes belong to the same
-accepted action as the last placement/upgrade. An explicit `revision_` increments
-once per accepted action; it is no longer the occupied-node count. For example,
-a two-player Classic match has 6 occupied nodes at revision 6 and still 6 nodes
-at revision 8, after both upgrades. Rejections do not change it. This mutable
-setup revision is separate from `matchId()` (new match identity) and the board
-revision (selected layout).
+## Complete starting setup
 
-The same picker and panel handle both actions. Green rings identify the active
-local player's eligible colonies, gold rings mark selection, and a white outer
-diamond distinguishes spaceports from colony squares while keeping owner RGB.
-Confirmation is disabled for empty/foreign/upgraded nodes, waiting players and
-pending requests. The submitted selection clears only after the expected piece
-type is confirmed, so an existing colony cannot falsely acknowledge an upgrade.
+`StartingColonyDraft` remains the sole setup controller and owns the one
+`BoardState`. Its name is retained for existing callers; later action rules live
+in `src/StartingSetupActions.cpp` to keep transport and SDL code out of the rules.
+The phases are:
 
-After all choices, **Initial Setup Complete** shows the settlement counts and
-actual starting VP and stops at **Starting Spaceship Deployment (Not implemented
-yet)**. No ships or gameplay are initialized. Departure clears setup state and
-pending requests; a subsequent match starts with an empty colony draft. CSF7
-peers are incompatible with CSF8 discovery and messages.
+```text
+StartingColonies -> StartingSpaceports -> StartingShips
+    -> StartingMothershipUpgrades -> DealingStartingResources -> ReadyForFirstTurn
+```
 
-The spaceport milestone extends the existing headers/implementations for
-`BoardState`, `StartingColonyDraft`, `StartingColonyPanel`, `LanLobby`, and
-`GameRules`, plus this README and four existing test suites: starting draft,
-LAN protocol, LAN lobby and Game integration. No new source files or CMake targets
-are needed. The existing `BoardNodePicker` and Game event routing are reused.
+Each interactive phase after colonies uses the original randomized order,
+without reshuffling or snake reversal. The host automatically deals resources
+and grants fame after the last bonus choice. The final bonus and grants commit
+together, with a separate revision for each; clients can therefore skip the
+brief dealing phase. A default two-player Classic match reaches revision 13:
+six colonies, two ports, two ships, two bonuses and one grant transaction.
+`matchId()` identifies the match; setup revision identifies changes within it.
 
-The additional tests cover all valid placement modes with 2â€“6 players, custom
-1â€“4 rounds, deterministic order and ties, arbitrary-node picking, pan/zoom,
-resizing/letterboxing, invalid turns/sites, equal counts, completion and closed
-sites. Raw socket requests test host validation, replay/stale-match rejection,
-controlled feedback and departure. Two headless Game instances complete Classic,
-Custom Four Rounds and Fill Evenly through real SDL mouse/button events and check
-owner-color pixels and matching board frames. They now finish spaceport upgrades
-as well, check confirmation/pending behavior and the distinct spaceport silhouette.
-Rule tests include Classic two/five players, Fill Evenly, Custom Four and Custom
-One; raw-socket tests reject illegal upgrades and malformed typed snapshots,
-and recover from skipped upgrades. Six-player LAN tests also cancel during
-spaceport selection and verify clean restarts. Previews include
-`build/seeded-match.png-selection.png`,
-`build/seeded-match.png-spaceport-selection.png` and `build/seeded-match.png`.
-These are automated dummy-window/software-renderer checks, not a manual two-window
-or two-computer acceptance test. F5/F6/F7 configuration, board JSON, sector
-catalog, seeded generation and BoardEditor sources remain unchanged.
+**Ships and launch geometry.** Your existing `ShipType` and `Ship` types are
+extended with defaults and equality. Ships live in `BoardState`, keyed by a
+host-allocated integer ID rather than position. Their owners are stable LAN
+player IDs, and positions are `VertexCoord`. Read-only queries find an ID, find
+occupancy at a node, and count ships by owner/type. Movement is not implemented;
+changing a ship's eventual position need not change its ID.
+
+`startingLaunchSites` finds the owning starting planetary sector by ordinary
+adjacency and its two shared planet hexes. It excludes the edge back toward the
+sector center; the remaining two ordinary neighbors are the outward sites.
+It uses neither tags nor neighbor-array ordering, handles both orientations,
+ignores wormholes, and excludes missing nodes and all sector centers. Normal
+systems are tested for exactly two candidates. A sparse custom map can supply
+fewer valid sites; none are fabricated. The placement planner checks structural
+launch availability, port confirmation checks free launch feasibility, and ship
+confirmation checks both occupancy and that other chosen ports retain distinct
+free sites. An unusable choice produces a setup error without relocating any
+accepted settlement.
+
+During **Starting Ships**, select Colony Ship or Trade Ship, click a highlighted
+launch node, then click **Deploy Starting Ship**. Selection alone does nothing.
+Colony ships use triangular markers; trade ships use filled diamonds. Both have
+contrasting outlines and owner RGB, separate from square settlements and the
+square-with-diamond spaceport marker. Pan, zoom, Fit Board, Leave Lobby and Quit
+retain their existing controls.
+
+**Shared bonus upgrades.** The controller owns a pool of two Boosters, one Cannon
+and one Freight Pod for 2–4 players; for 5–6 it owns two of each. A free choice
+adds one to configured equipment, consuming one pool piece. Caps are six Boosters,
+six Cannons and five Freight Pods. The phase-aware panel displays the remaining
+pool and the local player's equipment. Exhausted or capped choices are disabled.
+**Skip Bonus** is enabled only when no remaining upgrade fits that player's caps;
+the host validates the same condition. Unused pieces remain in the pool.
+
+**Public and private player state.** `MatchPlayerState` contains only public
+state: stable ID, equipment, bonus resolution, hand size and physical fame medal
+count. Board-derived piece counts and scores are not independently mutable.
+The controller's private hand map contains every hand on the host and only the
+local player's hand on a client. The obsolete `Game::matchPlayers` inventory
+copies are removed. `Player`/`GameRules::setupPlayer` still supply configured
+initial equipment; the temporary initializer is not a second stored authority.
+Configured resource amounts are frozen setup instructions and are materialized
+once, together with the random cards, at the final grant.
+
+`HostResourceReserve` exists only in the host's `LanLobby::Impl`. It constructs
+and shuffles a finite deck with eight of each `ResourceCard` for 2–4 players or
+twelve of each for 5–6. Exactly three cards per player are drawn without
+replacement in the original order and added to configured resources. The
+remaining 40-minus-dealt or 60-minus-dealt cards stay on the host. This reserve
+is separate from the ordinary face-up supply; full supply accounting is deferred.
+
+The reserve uses a persistent, separately seeded `mt19937`. Default initialization
+uses fresh `std::random_device` entropy, independent of the displayed public
+`STARFARERS_SEED`. For host-only debugging, set `STARFARERS_PRIVATE_SEED` to an
+unsigned 32-bit integer before launching the host. Fix both seeds to reproduce
+board/order and hands on the same standard-library implementation. The private
+seed, shuffled reserve and draw results are never included in public snapshots
+or ordinary logs. An invalid private-seed value blocks match start with a generic
+format error; its contents are not printed. Do not share the private seed when
+using it for a private game. This is gameplay privacy, not encrypted networking
+or protection against an untrusted host.
+
+Each authenticated connection receives a `HAND` message for its own player ID
+only, after the corresponding public `DRAFT`. The client checks match ID,
+revision, recipient, expected size, per-type bounds, configured contributions
+and exactly three extra cards. Conflicting duplicate hands are rejected. A ready
+public snapshot is staged until its private hand validates; only then does
+`colonyDraft()` expose `ReadyForFirstTurn`. Host-local UI reads its own hand
+directly from authoritative state. Opponents' exact cards are absent from client
+memory and UI; only public counts appear.
+
+**Fame and completion.** Each player receives one fame medal piece for 2–4 players
+or three for 5–6. Fame points are integer division by two; they are separate from
+physical pieces and added once to settlement points. Completion validates the
+expected colonies, exactly one spaceport and ship per player, unique valid ship
+identities/launch nodes, resolved legal bonuses, bounded equipment and a single
+starting grant. The ready screen shows the original first player, settlements,
+ship type, equipment, own resource types/counts, public card counts, fame and VP.
+A default two-player Classic setup has two colonies, one port, one ship, one
+bonus, three cards, one medal and four VP per player. No victory evaluation,
+dice, production, trading, building or movement runs. Five/six-player Pilot 1/
+Pilot 2 mechanics remain explicit future turn-system work.
+
+Leaving/disconnecting clears ships, public/private player state, the reserve,
+pending ready snapshots and requests. Restart builds fresh state. CSF8 and older
+peers cannot join CSF9 discovery or TCP traffic.
+
+Files added for this milestone:
+
+- `include/MatchPlayerState.hpp`: public player data and typed resource counts.
+- `include/HostResourceReserve.hpp`, `src/HostResourceReserve.cpp`: host-only RNG/deck.
+- `src/StartingSetupActions.cpp`: ship, bonus and resource/fame completion rules.
+- `tests/StartingSetupTests.cpp`: complete setup and geometry/resource rule tests.
+
+Existing `GameTypes`, `BoardState`, `StartingPlacement`, `StartingColonyDraft`,
+`StartingColonyPanel`, `LanLobby`, and `Game` headers/implementations, CMake and
+the starting-placement/draft, LAN protocol/lobby and SDL integration tests are
+updated. The settings preview includes starting fame in its projected score.
+
+Automated coverage includes Classic two/four/five/six players, Fill Evenly and
+valid Custom Rounds (including one and four), both sector orientations, wormhole
+exclusion, occupied launches, stable ship identity, base/extension pools,
+additive equipment/resources, caps/skips, finite deck conservation, independent
+private randomness, repeatable private seeds and fame scoring. Raw sockets test
+malformed public/private snapshots, replay/phase/match rejection, recipient
+validation, delayed private-hand readiness and recovery across skipped revisions.
+The six-player LAN fixture completes personalized delivery and verifies that no
+client has opponents' exact hands. Two actual Game objects run headless SDL
+mouse/button events through Classic, Custom Four and Fill Evenly to ready,
+checking synchronized board frames and preserving restart/leave controls.
+
+Captured UI previews include `build/seeded-match.png`,
+`build/seeded-match.png-ship-selection.png`, and
+`build/seeded-match.png-bonus-selection.png`. These are automated dummy-window,
+software-renderer tests, not manual F5/F7 or real multi-computer acceptance tests.
+No VS Code shortcuts, board JSON/layout, sector catalog or BoardEditor features
+are changed by this milestone.

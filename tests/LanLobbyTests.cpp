@@ -214,7 +214,7 @@ int main(int argc, char** argv)
                 && lobby->colonyDraft()->activePlayer() == host.colonyDraft()->activePlayer(), "Occupancy and active player agree");
     }
     check(host.colonyDraft()->complete(), "Six-player draft completes");
-    // Leave partway through spaceport selection to exercise setup cancellation.
+    // Exercise spaceport selection and synchronized public ownership.
     for (int turn = 0; turn < 3; ++turn)
     {
         const int id = host.colonyDraft()->order()[turn];
@@ -230,6 +230,60 @@ int main(int argc, char** argv)
         for (auto* lobby : active)
             check(lobby->colonyDraft()->boardState() == host.colonyDraft()->boardState()
                 && lobby->colonyDraft()->phase() == MatchSetupPhase::StartingSpaceports, "Partial upgrade state agrees");
+    }
+    // Continue this six-player match all the way through personalized private delivery.
+    for (int turn = 3; turn < 6; ++turn)
+    {
+        const int id = host.colonyDraft()->activePlayer();
+        auto* actor = *std::find_if(active.begin(), active.end(), [id](auto* l) { return l->localPlayerId() == id; });
+        bool accepted = false;
+        for (const auto& [node, piece] : actor->colonyDraft()->boardState().settlements())
+            if (piece.ownerPlayerId == id && actor->colonyDraft()->spaceportRejection(id, node).empty())
+            { accepted = actor->requestStartingSpaceport(node); break; }
+        check(accepted, "Complete six-player ports");
+        pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) {
+            return l->colonyDraft()->completedSpaceports() == turn + 1;
+        }); }, "Remaining ports synchronize");
+    }
+    for (int turn = 0; turn < 6; ++turn)
+    {
+        const int id = host.colonyDraft()->activePlayer();
+        auto* actor = *std::find_if(active.begin(), active.end(), [id](auto* l) { return l->localPlayerId() == id; });
+        const auto node = actor->colonyDraft()->legalLaunchSites(id).front();
+        check(actor->requestStartingShip(turn % 2 ? ShipType::Colony : ShipType::Trade, node), "Six-player starting ship");
+        check(!actor->requestStartingShip(ShipType::Colony, node), "Duplicate starting ship rejected");
+        pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) {
+            return l->colonyDraft()->boardState().ships().size() == static_cast<std::size_t>(turn + 1);
+        }); }, "Ships synchronize to six connections");
+    }
+    for (int turn = 0; turn < 6; ++turn)
+    {
+        const int id = host.colonyDraft()->activePlayer();
+        auto* actor = *std::find_if(active.begin(), active.end(), [id](auto* l) { return l->localPlayerId() == id; });
+        bool accepted = false;
+        for (int type = 0; type < 3; ++type)
+            if (actor->colonyDraft()->bonusRejection(id, static_cast<ShipUpgrade>(type)).empty())
+            { accepted = actor->requestStartingBonus(static_cast<ShipUpgrade>(type)); break; }
+        if (!accepted) accepted = actor->requestSkipBonus();
+        check(accepted, "Choose or explicitly skip capped six-player bonus");
+        pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) {
+            return l->colonyDraft()->resolvedBonuses() == turn + 1;
+        }); }, "Bonuses and final grants synchronize");
+    }
+    for (auto* lobby : active)
+    {
+        const auto& setup = *lobby->colonyDraft();
+        check(setup.phase() == MatchSetupPhase::ReadyForFirstTurn && setup.startingPlayer() == host.colonyDraft()->startingPlayer(),
+            "All six peers ready with original starting player");
+        check(setup.boardState() == host.colonyDraft()->boardState() && setup.players() == host.colonyDraft()->players(),
+            "Six peers agree on all public state");
+        const int local = lobby->localPlayerId();
+        check(setup.privateHand(local) && *setup.privateHand(local) == *host.colonyDraft()->privateHand(local),
+            "Each peer receives its exact authoritative hand");
+        check(handSize(*setup.privateHand(local)) == 46 && setup.players().at(local).fameMedalPieces == 3,
+            "Configured 43 cards plus three reserve cards and extension fame");
+        if (lobby != &host) for (int id : setup.order())
+            if (id != local) check(!setup.privateHand(id), "Each client stores only its own exact hand");
     }
     clients.back()->leave();
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()

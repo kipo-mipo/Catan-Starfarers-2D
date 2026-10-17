@@ -113,8 +113,8 @@ int main(int argc, char** argv)
                 check(received.boardState() == draft.boardState() && received.phase() == draft.phase()
                     && received.revision() == draft.revision() && received.activePlayer() == draft.activePlayer(), "Typed setup snapshot round trip");
             }
-            check(draft.phase() == MatchSetupPhase::AwaitingStartingShips && draft.activePlayer() == 0,
-                "Setup stops before ships");
+            check(draft.phase() == MatchSetupPhase::StartingShips && draft.activePlayer() == draft.order().front(),
+                "Ship phase starts with original player");
             check(!draft.upgradeStartingSpaceport(roster[0], plan.sites.front(), error), "No upgrades after setup");
         }
         std::cout << "Draft modes, order, validation, snapshots and closed sites passed.\n";

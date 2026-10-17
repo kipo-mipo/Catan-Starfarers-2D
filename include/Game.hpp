@@ -40,7 +40,6 @@ private:
     LobbyIdentityPanel identityPanel;
     BoardSelectionPanel boardSelectionPanel;
     std::optional<GameRules> gameRules;
-    std::vector<Player> matchPlayers;
     MatchBoard matchBoard;
     BoardRenderer boardRenderer;
     StartingColonyPanel colonyPanel;
