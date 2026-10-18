@@ -53,6 +53,7 @@ public:
     int resolvedBonuses() const;
     int startingPlayer() const { return phase_ == MatchSetupPhase::ReadyForFirstTurn ? order_.front() : 0; }
     int setupVictoryPoints(int playerId) const;
+    int paidUpgradeCount() const; // Derived from equipment minus frozen setup grants.
     const ResourceHand* privateHand(int playerId) const;
     // The transport checks match/revision/recipient before this validates counts.
     bool applyPrivateHand(int playerId, const ResourceHand& hand);

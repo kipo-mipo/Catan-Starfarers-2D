@@ -223,13 +223,15 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     for (int id : order)
     {
         auto& player = result.players_.at(id);
-        for (int value : player.equipment)
+        const bool turns = granted && revision > static_cast<int>(result.revision());
+        for (std::size_t i = 0; i < player.equipment.size(); ++i)
         {
             int actual = -1;
-            if (!(input >> actual) || actual != value) throw std::runtime_error("Invalid equipment.");
+            if (!(input >> actual) || actual < player.equipment[i] || actual > equipmentCaps[i]
+                || (!turns && actual != player.equipment[i])) throw std::runtime_error("Invalid equipment.");
+            player.equipment[i] = actual;
         }
         int cards = -1, fame = -1;
-        const bool turns = granted && revision > static_cast<int>(result.revision());
         if (!(input >> cards >> fame) || cards < 0 || cards > (count <= 4 ? 100 : 140)
             || (!turns && cards != player.resourceCount) || fame != player.fameMedalPieces)
             throw std::runtime_error("Invalid public starting grants.");
@@ -241,6 +243,17 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     std::string extra;
     if (input >> extra) throw std::runtime_error("Unexpected draft data.");
     return result;
+}
+int StartingColonyDraft::paidUpgradeCount() const
+{
+    int count = 0;
+    for (const auto& [id, player] : players_)
+    {
+        count += std::accumulate(player.equipment.begin(), player.equipment.end(), 0)
+            - settings_.startingBoosters - settings_.startingCannons - settings_.startingFreightPods;
+        if (player.bonus >= StartingBonus::Booster) --count;
+    }
+    return count;
 }
 bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
 {
@@ -261,7 +274,11 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
     for (const auto& [id, ship] : previous.board_.ships())
         if (!board_.findShip(id) || *board_.findShip(id) != ship) return false;
     for (const auto& [id, player] : previous.players_)
+    {
         if (player.bonus != StartingBonus::Pending && players_.at(id).bonus != player.bonus) return false;
+        for (std::size_t i = 0; i < player.equipment.size(); ++i)
+            if (players_.at(id).equipment[i] < player.equipment[i]) return false;
+    }
     for (std::size_t i = 0; i < bonusPool_.size(); ++i)
         if (bonusPool_[i] > previous.bonusPool_[i]) return false;
     return true;

@@ -1,10 +1,23 @@
 #pragma once
 #include "StartingColonyDraft.hpp"
 #include "MatchSetup.hpp"
+#include "TradeAndBuildRules.hpp"
 
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
 enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete };
-enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, SkipFlight };
+enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, SkipFlight, TradeWithSupply, BuyMothershipUpgrade };
+struct TurnRequest
+{
+    TurnAction action = TurnAction::Roll;
+    int target = 0;
+    ResourceHand discard{};
+    std::optional<SupplyTrade> trade;
+    std::optional<ShipUpgrade> upgrade;
+};
+// Shared by the wire parser and controller; unused fields must be absent/zero.
+std::string turnRequestRejection(const TurnRequest&);
+void writeTurnRequest(std::ostream&, const TurnRequest&);
+TurnRequest readTurnRequest(std::istream&);
 enum class TradingPermission { SupplyAndPlayers, SupplyOnly };
 struct ProductionReport
 {
@@ -41,9 +54,13 @@ public:
     bool mayAdvance() const { return phase_ == TurnPhase::TradeAndBuild || phase_ == TurnPhase::Flight; }
     bool apply(TurnAction, int sender, int target, const ResourceHand& discard,
         StartingColonyDraft&, HostResourceReserve&, const board::BoardTopology&, const ResolvedMatchSetup&, std::string& error);
+    bool apply(const TurnRequest&, int sender, StartingColonyDraft&, HostResourceReserve&,
+        const board::BoardTopology&, const ResolvedMatchSetup&, std::string& error);
+    std::uint64_t transactionCount() const { return transactions_; }
     void write(std::ostream&) const;
     static MatchTurnController read(std::istream&, const StartingColonyDraft&);
     bool extends(const MatchTurnController&) const;
+    bool extends(const MatchTurnController&, const StartingColonyDraft& state, const StartingColonyDraft& previousState) const;
 private:
     std::vector<int> order_;
     std::mt19937 dice_;
@@ -54,8 +71,9 @@ private:
     std::map<int, int> discards_;
     ProductionReport report_;
     std::string explanation_;
+    std::uint64_t transactions_ = 0, turnTransactions_ = 0;
     void afterDiscards(StartingColonyDraft&, HostResourceReserve&);
     void finishProduction(StartingColonyDraft&, HostResourceReserve&);
-    void applyChecked(TurnAction, int, int, const ResourceHand&, StartingColonyDraft&,
+    void applyChecked(const TurnRequest&, int, StartingColonyDraft&,
         HostResourceReserve&, const board::BoardTopology&, const ResolvedMatchSetup&);
 };

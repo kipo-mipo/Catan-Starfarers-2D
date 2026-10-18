@@ -15,6 +15,20 @@ void text(SDL_Renderer* r, float y, const std::string& s) { SDL_RenderDebugText(
 void TurnPanel::reset()
 {
     discard_ = {}; revision_ = 0; reportScroll_ = 0;
+    tradeView_ = 0; offered_ = ResourceCard::Ore; requested_ = ResourceCard::Food;
+    feedbackRequest_.reset(); feedback_.clear(); feedbackRevision_ = 0;
+    tabs_.clear(); offers_.clear(); requests_.clear(); upgrades_.clear();
+    for (int i = 0; i < 3; ++i)
+    {
+        tabs_.emplace_back(SDL_FRect{80.0f + i * 135, 420, 130, 26}, i == 0 ? "Supply" : i == 1 ? "Upgrades" : "Production");
+        upgrades_.emplace_back(SDL_FRect{340, 470.0f + i * 55, 140, 30}, std::string("Buy ") + upgradeName(static_cast<ShipUpgrade>(i)));
+    }
+    for (int i = 0; i < 5; ++i)
+    {
+        offers_.emplace_back(SDL_FRect{80.0f + i * 81, 473, 76, 28}, resources[i]);
+        requests_.emplace_back(SDL_FRect{80.0f + i * 81, 522, 76, 28}, resources[i]);
+    }
+    cancelPresses();
     minus_.clear(); plus_.clear(); targets_.clear(); enabled_ = false;
     SDL_Event event{}; event.type = SDL_EVENT_WINDOW_FOCUS_LOST; action_.handleEvent(event);
     for (int i = 0; i < 5; ++i)
@@ -34,9 +48,7 @@ void TurnPanel::update(const LanLobby& lobby)
     {
         revision_ = lobby.colonyDraft()->revision();
         if (!t.pendingDiscards().contains(local)) discard_ = {};
-        SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
-        action_.handleEvent(lost);
-        for (auto* buttons : {&minus_, &plus_, &targets_}) for (auto& b : *buttons) b.handleEvent(lost);
+        cancelPresses();
     }
     enabled_ = !lobby.placementPending() && t.decisionPlayer() == local
         && (t.phase() == TurnPhase::AwaitingProductionRoll || t.mayAdvance());
@@ -66,15 +78,68 @@ void TurnPanel::update(const LanLobby& lobby)
             && lobby.colonyDraft()->players().at(id).resourceCount > 0;
         targets_[i].setColors(allowed ? ButtonColors{} : disabled);
     }
-    reportScroll_ = std::clamp(reportScroll_, 0, std::max(0, static_cast<int>(reportLines(lobby).size()) - 13));
+    trade_.setColors(canTrade(lobby) ? ButtonColors{} : disabled);
+    for (int i = 0; i < 3; ++i) upgrades_[i].setColors(canBuy(lobby, static_cast<ShipUpgrade>(i)) ? ButtonColors{} : disabled);
+    const ButtonColors selected{{45,115,105,255},{60,140,125,255},{255,255,255,255}};
+    for (int i = 0; i < 3; ++i) tabs_[i].setColors(i == tradeView_ ? selected : ButtonColors{});
+    for (int i = 0; i < 5; ++i)
+    {
+        offers_[i].setColors(i == static_cast<int>(offered_) ? selected : ButtonColors{});
+        requests_[i].setColors(i == static_cast<int>(requested_) ? selected : ButtonColors{});
+    }
+    if (feedbackRequest_ && !lobby.placementPending())
+    {
+        if (!lobby.placementError().empty()) feedback_ = "Rejected: " + lobby.placementError();
+        else if (revision_ > feedbackRevision_)
+        {
+            if (feedbackRequest_->trade)
+            {
+                const auto choice = *feedbackRequest_->trade;
+                feedback_ = "Trade: -" + std::to_string(supplyTradeRate(choice.offered)) + " " + resourceName(choice.offered)
+                    + ", +1 " + resourceName(choice.requested) + ".";
+            }
+            else
+            {
+                const auto choice = *feedbackRequest_->upgrade; const int i = static_cast<int>(choice);
+                const auto cost = upgradeCost(choice);
+                feedback_ = "Bought: -2 " + std::string(resourceName(cost.resource)) + ", +1 " + upgradeName(choice)
+                    + " (" + std::to_string(lobby.colonyDraft()->players().at(local).equipment[i]) + "/" + std::to_string(equipmentCaps[i]) + ").";
+            }
+        }
+        feedbackRequest_.reset();
+    }
+    const int visible = t.phase() == TurnPhase::TradeAndBuild ? 11 : 13;
+    reportScroll_ = std::clamp(reportScroll_, 0, std::max(0, static_cast<int>(reportLines(lobby).size()) - visible));
 }
 void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
 {
     if (!lobby.turn()) return;
     update(lobby);
-    if (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x < 490 && event.wheel.mouse_y >= 410)
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_RESIZED
+        || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) cancelPresses();
+    if (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x < 490 && event.wheel.mouse_y >= 450 && event.wheel.mouse_y < 650
+        && (lobby.turn()->phase() != TurnPhase::TradeAndBuild || tradeView_ == 2))
     { reportScroll_ -= static_cast<int>(event.wheel.y * 3); update(lobby); }
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
+    if (t.phase() == TurnPhase::TradeAndBuild)
+    {
+        for (int i = 0; i < 3; ++i)
+            if (tabs_[i].handleEvent(event)) { tradeView_ = i; cancelPresses(); update(lobby); return; }
+        if (tradeView_ == 0)
+        {
+            for (int i = 0; i < 5; ++i)
+            {
+                if (offers_[i].handleEvent(event)) offered_ = static_cast<ResourceCard>(i);
+                if (requests_[i].handleEvent(event)) requested_ = static_cast<ResourceCard>(i);
+            }
+            if (trade_.handleEvent(event) && canTrade(lobby))
+            { TurnRequest request{TurnAction::TradeWithSupply}; request.trade = SupplyTrade{offered_, requested_}; submit(request,lobby); return; }
+        }
+        if (tradeView_ == 1)
+            for (int i = 0; i < 3; ++i)
+                if (upgrades_[i].handleEvent(event) && canBuy(lobby,static_cast<ShipUpgrade>(i)))
+                { TurnRequest request{TurnAction::BuyMothershipUpgrade}; request.upgrade = static_cast<ShipUpgrade>(i); submit(request,lobby); return; }
+    }
     if (t.pendingDiscards().contains(local) && !lobby.placementPending())
     {
         const auto* hand = lobby.colonyDraft()->privateHand(local);
@@ -171,8 +236,16 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
         }
     if (t.step() == ProductionStep::Discards)
         text(r,207,"Waiting for " + std::to_string(t.pendingDiscards().size()) + " players to discard");
-    else if (t.phase() == TurnPhase::TradeAndBuild) text(r,207,"Trading and building are not implemented yet.");
+    else if (t.phase() == TurnPhase::TradeAndBuild) text(r,207,"Trade and buy below; finish when ready.");
     else if (t.phase() == TurnPhase::Flight) text(r,207,"Spaceship movement is not implemented yet.");
+    if (t.phase() == TurnPhase::TradeAndBuild)
+        for (std::size_t i = 0; i < roster.size(); ++i)
+        {
+            const auto& equipment = state.players().at(roster[i].id).equipment;
+            const auto label = roster[i].name.substr(0,8) + " B:" + std::to_string(equipment[0])
+                + " C:" + std::to_string(equipment[2]) + " F:" + std::to_string(equipment[1]);
+            SDL_RenderDebugText(r,270,225.0f + static_cast<float>(i)*19,label.c_str());
+        }
     action_.render(r);
     SDL_SetRenderDrawColor(r,240,240,250,255);
     std::string supply = "Supply O/F/C/Fd/G:";
@@ -180,8 +253,82 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     text(r,391,supply);
     SDL_SetRenderDrawColor(r,255,180,150,255); text(r,405,lobby.placementError().substr(0,50));
     SDL_SetRenderDrawColor(r,210,220,235,255);
+    if (t.phase() == TurnPhase::TradeAndBuild)
+    {
+        renderTradeAndBuild(r,lobby);
+        return;
+    }
     const auto lines = reportLines(lobby);
     for (int i = 0; i < 13 && i + reportScroll_ < static_cast<int>(lines.size()); ++i)
         text(r,425.0f + i * 15,lines[i + reportScroll_].substr(0,50));
     if (lines.size() > 13) text(r,625,"Scroll here to read the full production report.");
+}
+void TurnPanel::cancelPresses()
+{
+    SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    action_.handleEvent(lost); trade_.handleEvent(lost);
+    for (auto* buttons : {&minus_, &plus_, &targets_, &tabs_, &offers_, &requests_, &upgrades_})
+        for (auto& button : *buttons) button.handleEvent(lost);
+}
+bool TurnPanel::canTransact(const LanLobby& lobby) const
+{
+    return lobby.turn() && lobby.turn()->phase() == TurnPhase::TradeAndBuild
+        && lobby.turn()->decisionPlayer() == lobby.localPlayerId() && !lobby.placementPending()
+        && lobby.colonyDraft()->privateHand(lobby.localPlayerId());
+}
+bool TurnPanel::canTrade(const LanLobby& lobby) const
+{
+    return canTransact(lobby) && supplyTradeRejection({offered_,requested_},
+        *lobby.colonyDraft()->privateHand(lobby.localPlayerId()),lobby.turn()->supply()).empty();
+}
+bool TurnPanel::canBuy(const LanLobby& lobby, ShipUpgrade upgrade) const
+{
+    return canTransact(lobby) && upgradePurchaseRejection(upgrade,
+        *lobby.colonyDraft()->privateHand(lobby.localPlayerId()),lobby.colonyDraft()->players().at(lobby.localPlayerId())).empty();
+}
+void TurnPanel::submit(const TurnRequest& request, LanLobby& lobby)
+{
+    feedbackRevision_ = lobby.colonyDraft()->revision(); feedbackRequest_ = request;
+    feedback_ = "Waiting for host...";
+    lobby.requestTurnAction(request);
+    cancelPresses(); update(lobby);
+}
+void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) const
+{
+    for (const auto& tab : tabs_) tab.render(r);
+    SDL_SetRenderDrawColor(r,240,240,250,255);
+    const auto& state = *lobby.colonyDraft(); const int local = lobby.localPlayerId();
+    if (tradeView_ == 0)
+    {
+        text(r,456,"TRADE WITH SUPPLY | You give:");
+        for (const auto& button : offers_) button.render(r);
+        SDL_SetRenderDrawColor(r,240,240,250,255); text(r,507,"You receive:");
+        for (const auto& button : requests_) button.render(r);
+        SDL_SetRenderDrawColor(r,240,240,250,255);
+        text(r,558,std::to_string(supplyTradeRate(offered_)) + " " + resourceName(offered_) + " for 1 " + resourceName(requested_));
+        if (const auto* hand = state.privateHand(local))
+            text(r,576,"Your " + std::string(resourceName(offered_)) + ": " + std::to_string(hand->at(static_cast<int>(offered_)))
+                + " | Supply " + resourceName(requested_) + ": " + std::to_string(lobby.turn()->supply()[static_cast<int>(requested_)]));
+        trade_.render(r);
+    }
+    else if (tradeView_ == 1)
+    {
+        text(r,453,"MOTHERSHIP UPGRADES");
+        for (int i = 0; i < 3; ++i)
+        {
+            SDL_SetRenderDrawColor(r,240,240,250,255);
+            const auto upgrade = static_cast<ShipUpgrade>(i); const auto cost = upgradeCost(upgrade);
+            text(r,473.0f + i*55, std::string(upgradeName(upgrade)) + " | Cost: 2 " + resourceName(cost.resource));
+            text(r,489.0f + i*55,"Owned: " + std::to_string(state.players().at(local).equipment[i]) + " / " + std::to_string(equipmentCaps[i]));
+            upgrades_[i].render(r);
+        }
+    }
+    else
+    {
+        const auto lines = reportLines(lobby);
+        for (int i = 0; i < 11 && i + reportScroll_ < static_cast<int>(lines.size()); ++i)
+            text(r,454.0f + i*15,lines[i+reportScroll_].substr(0,50));
+        if (lines.size() > 11) text(r,621,"Scroll here for more production results.");
+    }
+    SDL_SetRenderDrawColor(r,160,230,190,255); text(r,638,feedback_.substr(0,50));
 }

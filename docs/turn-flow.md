@@ -11,7 +11,8 @@ IDs. With 2-4 players there is one pilot. With 5-6 players Pilot 2 is three seat
 after Pilot 1. Both pilots receive normal reserve entitlements. Trade & Build
 runs Pilot 1 then Pilot 2, followed by Flight for Pilot 1 then Pilot 2. Both pilot
 positions advance one seat after Flight. `TradingPermission::SupplyOnly` records
-Pilot 2's future restriction; trading itself is not implemented.
+Pilot 2's restriction. Both pilots may trade with supply and buy upgrades during
+their own opportunity; player-to-player trading is not implemented.
 
 ## Production and inventory
 
@@ -60,9 +61,9 @@ four VP is the explicitly requested Custom Rounds house rule.
 5. Production completes and Trade & Build becomes available.
 
 Pending discards, stealing, or a blocked reserve cannot be bypassed by the
-placeholder phase buttons.
+phase buttons or supply/purchase actions.
 
-## Randomness and CSF10
+## Randomness and CSF11
 
 The persistent public dice generator is seeded with `publicSeed ^ 0x44494345`.
 It generates two independent values in 1-6 and does not affect sector generation
@@ -70,15 +71,23 @@ or draft-order randomness. The private reserve RNG handles shuffling and theft;
 it is separately seeded and never serialized. Fixing the public/private seeds
 reproduces their respective streams in the same supported build environment.
 
-This incompatible extension bumps discovery and TCP messages from CSF9 to
-**CSF10**. Setup messages retain their structure; ready-state public hand counts
+This incompatible extension bumps discovery and TCP messages from CSF10 to
+**CSF11**. Setup messages retain their structure; ready-state public hand counts
 and revisions may now evolve. Turn actions have this bounded structure:
 
 ```
-CSF10 TURN_ACTION matchId revision actionId action target ore fuel carbon food goods
+CSF11 TURN_ACTION matchId revision actionId action target ore fuel carbon food goods offered requested upgrade
 ```
 
-Actions are 0 Roll, 1 Discard, 2 Steal, 3 Finish Trade & Build, 4 Skip Flight.
+Actions retain values 0 Roll, 1 Discard, 2 Steal, 3 Finish Trade & Build, 4 Skip
+Flight; 5 Trade With Supply and 6 Buy Mothership Upgrade are appended.
+`TurnRequest` uses optional typed `SupplyTrade` and `ShipUpgrade` choices.
+Offered/requested fields are resource enum values 0-4 only for action 5;
+upgrade is 0 Booster, 1 Freight Pod, 2 Cannon only for action 6. Unused choices
+must be -1. Quantities and prices are derived by the host, never supplied by
+clients. `readTurnRequest` and `turnRequestRejection` centralize shape checks.
+Malformed packets follow the existing connection cleanup policy; well-formed
+but illegal requests receive a bounded `REJECT` response without changing revision.
 The target is nonzero only for stealing; resource fields are nonzero only for
 discarding. There are no client-supplied dice fields. Socket identity determines
 the sender. Duplicate action IDs, stale revisions, old matches, wrong actors,
@@ -101,11 +110,22 @@ some hidden resource information; this is inherent in publishing exact counts.
 
 The setup area becomes a turn panel with numeric dice, RGB player labels, public
 hand sizes/VP, the local hand, discard selectors and steal-target buttons. The
-production report remains visible through Trade & Build and Flight; long reports
-scroll in the left panel. Requests disable controls until acknowledged.
+production report remains accessible through Trade & Build and Flight; long reports
+scroll in the left panel. During Trade & Build, the lower area has Supply,
+Upgrades, and Production tabs. The upper area retains the local hand, all public
+hand counts, equipment (B: boosters, C: cannons, F: freight pods), pilot/actor,
+dice, Finish Trade & Build, and ordinary supply. The supply tab has five choices
+for each direction, an automatic rate, affordability/availability counts and a
+separate Confirm Trade button. The upgrade tab shows costs, owned counts/caps,
+and individual purchase buttons. A single bounded feedback message reports the
+last local accepted transaction. Rejections use the existing error line.
+Selections never spend cards. Inactive, pending, unaffordable, identical-resource,
+empty-supply and capped actions are disabled. Focus loss, resize, tab changes and
+authoritative updates cancel held presses. Requests disable controls until acknowledged.
 
-Finish Trade & Build and Skip Flight / End Turn are explicit testing actions.
-They never trade, build, move ships, roll speed, or trigger encounters. The board
+Finish Trade & Build ends the current pilot's opportunity. Skip Flight / End Turn
+remains a temporary testing action; it never moves ships, rolls speed, or triggers
+encounters. The board
 still supports inspection, pan and zoom. Fit Board, Leave Lobby and Quit move to
 the bottom left during turns. Reapplying unchanged button bounds preserves a
 mouse press across frames; actual layout changes cancel it.
@@ -114,47 +134,115 @@ Disconnects and leaving clear the turn, reserve, private hands and pending
 snapshots. Reconnecting/restarting creates fresh match state. No host migration,
 construction, movement, victory handling, or editor features were added.
 
+## Supply trading and paid upgrades
+
+Rules were checked against the included 2019 rulebook, pages 5-6, and the 5-6
+player extension's Trade & Build section. `TradeAndBuildRules` provides shared,
+SDL-independent validation, names, exchange rates and upgrade costs:
+
+| Action | Payment | Result / cap |
+|---|---|---|
+| Ordinary exchange | 3 identical Ore, Fuel, Carbon or Food | 1 different resource |
+| Goods exchange | 2 Goods | 1 other resource |
+| Booster | 2 Fuel | +1 Booster, maximum 6 |
+| Cannon | 2 Carbon | +1 Cannon, maximum 6 |
+| Freight Pod | 2 Ore | +1 Freight Pod, maximum 5 |
+
+The controller authorizes the current decision player in Trade & Build, applies
+shared rule validation, and changes the existing `StartingColonyDraft` private
+hand/public equipment plus `HostResourceReserve` ordinary supply on temporary
+copies. Only a fully accepted action commits, with exactly one revision increment.
+Rejected actions change neither public state, private hand, supply, reserve nor
+RNG. Successful actions leave the pilot, phase, dice and production report intact.
+There is no artificial per-opportunity transaction limit.
+
+Paid equipment adds to configured equipment and the frozen free starting bonus;
+it never consumes the starting bonus pool, changes ships, or awards VP. Payments
+return to ordinary supply. Exchanges withdraw only from ordinary supply and
+never draw/refill/shuffle the reserve. Per-type inventory remains 20 cards in
+2-4 player matches and 28 in 5-6 player matches across supply, reserve and hands.
+
+**TODO:** specify any finite communal equipment inventory and expansion-specific
+quantities before adding it. Only existing per-player caps apply now. Friendship
+benefits, player trading, construction and flight effects remain out of scope.
+
+## Snapshot progression
+
+`TURN` appends two bounded integers after the explanation: cumulative accepted
+transactions and transactions in the current turn. The current-turn count resets
+at the next production roll opportunity; the cumulative count never decreases.
+The existing bounds for production decisions/phase advances apply to revision
+minus cumulative transactions. This avoids assuming a fixed number of trades
+or merely increasing an old revision bound.
+
+Each transaction reduces total cards in hands by at least one. A pilot cannot
+receive new production/reserve cards in Trade & Build, so the physical inventory
+(100/140 cards) bounds the count per opportunity. The reader validates these
+bounds, turn/phase opportunities, counter relationships, and paid equipment
+against the number of accepted transactions. Public supply plus all public hand
+sizes cannot exceed the physical inventory; each received private card count
+plus its ordinary supply pile cannot exceed the per-type physical total.
+The existing 20,000,000 revision
+transport ceiling is enforced on host commits as well; overflow cannot wrap it.
+
+`extends` preserves production history while allowing supply changes alongside
+new transactions. With completed production in the same turn, it also validates
+exact revision progress, total hand reduction (1-2 per transaction), equal supply
+growth, and unchanged inactive-player hand counts/equipment. Purchased equipment
+cannot regress. Ownership, ships, starting choices, fame, dice and production
+awards remain frozen. Complete snapshots may skip intermediate transactions or
+entire turns, without requiring the client to reconstruct opponents' private
+hands or historical affordability. Affordability remains a host responsibility.
+
+`DRAFT`/`TURN`/owner-only `HAND` still commit together on clients. Neither an
+updated supply nor purchased equipment becomes visible with an outdated hand.
+Connection identity, match identity, expected revision and monotonic action IDs
+retain their existing authorization/replay checks. Pending client requests block
+repeat submissions until accepted or rejected.
+
 ## Verification
 
-`MatchTurnTests` covers 2-6 player sequencing, authorization, reproducible dice,
-planet adjacency, special/dual discs, shortages, seven thresholds and choices,
-pilot entitlements, conservation, refill success/failure, and snapshot recovery.
-`LanMatchProtocolTests` uses raw sockets to exercise malformed packets, replay,
-old matches, revision pairing and recipient privacy. `LanLobbyTests` completes
-three six-player turns and compares every public snapshot and recipient hand.
-`GameBoardIntegrationTests` runs two headless SDL Game objects through four turns,
-checks unchanged board pieces and tests buttons across separate input frames.
-`ButtonTests` includes unchanged versus changed layout during a held press.
-
-These are automated tests, not live F5/F7 graphical acceptance testing.
-
-Verified with MSVC Debug:
+Run from the project directory:
 
 ```
 cmake --build build --config Debug -- /m:1 /nr:false
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-The build succeeded and all 14 tests passed (78.91 seconds). After the final
-snapshot-history checks and UI cleanup, the five affected turn, protocol, LAN,
-SDL integration, and button tests passed again (56.31 seconds). The saved
-headless production-panel PNG was visually inspected. The initial sandboxed
-build encountered MSVC C1902; running the build with access to the MSVC program
-database service resolved it.
+`MatchTurnTests` adds every exchange rate, repeated mixed transactions, all costs
+and caps, free-bonus/VP preservation, wrong actors/phases, malformed choices,
+atomic failures, empty supply, reserve preservation, physical conservation and
+complete snapshot/counter checks. Existing production, seven and setup coverage
+remains. `LanLobbyTests` exercises transactions during both six-player pilots'
+opportunities and compares public state and recipient-only private hands.
+`LanMatchProtocolTests` exercises raw client trades/purchases, stale and replayed
+purchases, malformed payloads and staged snapshot recovery. `GameBoardIntegrationTests`
+uses two actual headless SDL Game objects to select/confirm trades, buy upgrades,
+check disabled controls, preserve reports, cancel held presses on focus/resize,
+and keep panel scrolling separate from board zoom. The three networking/SDL
+fixtures use a fixed private seed under CTest for reproducibility.
 
-## Files changed
+Verified on 2026-10-18 with MSVC Debug: the complete build succeeded and all
+14 CTest suites passed (80.46 seconds). After the final physical-inventory
+snapshot checks, the build succeeded again and all four affected suites
+(MatchTurnTests, LanMatchProtocolTests, GameBoardIntegrationTests, LanLobbyTests)
+passed (58.87 seconds). `git diff --check` passed. Supply and upgrade screenshots
+from the headless SDL tests were visually inspected. One intermediate rebuild
+hit a Windows executable lock while LanLobbyTests was still running; rebuilding
+after the test exited succeeded.
 
-- Added `include/MatchTurnController.hpp`, `src/MatchTurnController.cpp`,
-  `include/TurnPanel.hpp`, `src/TurnPanel.cpp`, `tests/MatchTurnTests.cpp`, and
-  this document.
-- Updated `include/HostResourceReserve.hpp`, `src/HostResourceReserve.cpp`,
-  `include/StartingColonyDraft.hpp`, `src/StartingColonyDraft.cpp`, and
-  `src/StartingSetupActions.cpp` for inventory ownership, accounting, and
-  evolving ready-state snapshots.
-- Updated `include/LanLobby.hpp` and `src/LanLobby.cpp` for CSF10 actions,
-  public/private snapshot pairing, initialization, and cleanup.
-- Updated `include/Game.hpp`, `src/Game.cpp`, `src/StartingColonyPanel.cpp`,
-  and `src/Button.cpp` for turn controls and cross-frame button behavior.
-- Updated `tests/ButtonTests.cpp`, `tests/GameBoardIntegrationTests.cpp`,
-  `tests/LanLobbyTests.cpp`, and `tests/LanMatchProtocolTests.cpp`.
-- Updated `CMakeLists.txt` and `README.md` for compilation, CTest, and usage.
+Automated runs use dummy SDL windows and loopback networking. Live F5/F7 and
+multi-computer acceptance remain manual checks. Development shortcuts, planetary
+systems/discs, board data and editor code are unchanged.
+
+## Files changed for supply trading and paid upgrades
+
+- Added `include/TradeAndBuildRules.hpp` and `src/TradeAndBuildRules.cpp`.
+- Updated `include/MatchTurnController.hpp`, `src/MatchTurnController.cpp`,
+  `include/StartingColonyDraft.hpp`, and `src/StartingColonyDraft.cpp` for typed
+  transactions and evolving public equipment/snapshot validation.
+- Updated `include/LanLobby.hpp` and `src/LanLobby.cpp` for CSF11 request transport.
+- Updated `include/TurnPanel.hpp` and `src/TurnPanel.cpp` for tabs and feedback.
+- Extended `tests/MatchTurnTests.cpp`, `tests/LanLobbyTests.cpp`,
+  `tests/LanMatchProtocolTests.cpp`, and `tests/GameBoardIntegrationTests.cpp`.
+- Updated `CMakeLists.txt`, `README.md`, and this document.

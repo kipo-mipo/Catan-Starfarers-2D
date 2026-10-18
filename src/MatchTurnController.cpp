@@ -8,6 +8,41 @@ namespace
 {
 void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
 }
+std::string turnRequestRejection(const TurnRequest& request)
+{
+    const int action = static_cast<int>(request.action);
+    if (action < 0 || action > static_cast<int>(TurnAction::BuyMothershipUpgrade)) return "Invalid turn action.";
+    if (request.target < 0 || request.target > 6 || (request.action != TurnAction::Steal && request.target)) return "Unexpected steal target.";
+    for (int n : request.discard) if (n < 0 || n > 28) return "Invalid discard count.";
+    if (request.action != TurnAction::Discard && request.discard != ResourceHand{}) return "Unexpected discard data.";
+    if (request.trade.has_value() != (request.action == TurnAction::TradeWithSupply)) return "Unexpected trade data.";
+    if (request.upgrade.has_value() != (request.action == TurnAction::BuyMothershipUpgrade)) return "Unexpected upgrade data.";
+    if (request.trade && (!validResource(request.trade->offered) || !validResource(request.trade->requested))) return "Invalid resource type.";
+    if (request.upgrade && !validUpgrade(*request.upgrade)) return "Invalid upgrade type.";
+    return {};
+}
+void writeTurnRequest(std::ostream& out, const TurnRequest& request)
+{
+    out << static_cast<int>(request.action) << ' ' << request.target;
+    for (int n : request.discard) out << ' ' << n;
+    out << ' ' << (request.trade ? static_cast<int>(request.trade->offered) : -1)
+        << ' ' << (request.trade ? static_cast<int>(request.trade->requested) : -1)
+        << ' ' << (request.upgrade ? static_cast<int>(*request.upgrade) : -1);
+}
+TurnRequest readTurnRequest(std::istream& in)
+{
+    TurnRequest request; int action = -1, offered = -1, requested = -1, upgrade = -1;
+    require(static_cast<bool>(in >> action >> request.target), "Invalid action header.");
+    request.action = static_cast<TurnAction>(action);
+    for (int& n : request.discard) require(static_cast<bool>(in >> n), "Invalid discard data.");
+    require(static_cast<bool>(in >> offered >> requested >> upgrade), "Invalid transaction data.");
+    if (offered != -1 || requested != -1) request.trade = SupplyTrade{static_cast<ResourceCard>(offered), static_cast<ResourceCard>(requested)};
+    if (upgrade != -1) request.upgrade = static_cast<ShipUpgrade>(upgrade);
+    const auto error = turnRequestRejection(request);
+    if (!error.empty()) throw std::runtime_error(error);
+    std::string extra; require(!(in >> extra), "Unexpected action data.");
+    return request;
+}
 int reserveEntitlement(int points)
 {
     // Custom Rounds house rule: extend the official 4-7 bracket below four VP.
@@ -60,24 +95,32 @@ bool MatchTurnController::apply(TurnAction action, int sender, int target, const
     StartingColonyDraft& state, HostResourceReserve& reserve, const board::BoardTopology& topology,
     const ResolvedMatchSetup& setup, std::string& error)
 {
+    return apply(TurnRequest{action, target, discard}, sender, state, reserve, topology, setup, error);
+}
+bool MatchTurnController::apply(const TurnRequest& request, int sender,
+    StartingColonyDraft& state, HostResourceReserve& reserve, const board::BoardTopology& topology,
+    const ResolvedMatchSetup& setup, std::string& error)
+{
     // Transactional scratch state is discarded on validation failure; there remains one committed owner.
     auto next = *this; auto match = state; auto inventory = reserve;
     try
     {
-        next.applyChecked(action, sender, target, discard, match, inventory, topology, setup);
+        require(match.revision_ < 20000000, "Match revision limit reached.");
+        next.applyChecked(request, sender, match, inventory, topology, setup);
         ++match.revision_; next.supply_ = inventory.supply();
         for (auto& [id, player] : match.players_) player.resourceCount = handSize(match.privateHands_.at(id));
     }
     catch (const std::exception& e) { error = e.what(); return false; }
     *this = std::move(next); state = std::move(match); reserve = std::move(inventory); error.clear(); return true;
 }
-void MatchTurnController::applyChecked(TurnAction action, int sender, int target, const ResourceHand& discard,
+void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
     StartingColonyDraft& state, HostResourceReserve& reserve, const board::BoardTopology& topology, const ResolvedMatchSetup& setup)
 {
+    const auto malformed = turnRequestRejection(request);
+    if (!malformed.empty()) throw std::runtime_error(malformed);
+    const auto action = request.action; const int target = request.target; const auto& discard = request.discard;
     require(state.players_.contains(sender), "Unknown match player.");
     require(action == TurnAction::Discard || sender == decisionPlayer(), "Another player must act.");
-    require(action == TurnAction::Steal || target == 0, "Unexpected steal target.");
-    require(action == TurnAction::Discard || discard == ResourceHand{}, "Unexpected discard data.");
     if (action == TurnAction::Roll)
     {
         require(phase_ == TurnPhase::AwaitingProductionRoll, "Dice already rolled or wrong phase.");
@@ -128,6 +171,39 @@ void MatchTurnController::applyChecked(TurnAction action, int sender, int target
         --victim[type]; ++state.privateHands_.at(sender)[type]; report_.stolenFrom = target;
         finishProduction(state, reserve);
     }
+    else if (action == TurnAction::TradeWithSupply || action == TurnAction::BuyMothershipUpgrade)
+    {
+        require(phase_ == TurnPhase::TradeAndBuild, "Trade & Build is not active.");
+        // Both SupplyOnly and SupplyAndPlayers permit these actions.
+        auto& hand = state.privateHands_.at(sender);
+        auto& player = state.players_.at(sender);
+        ResourceHand payment{}, received{};
+        if (action == TurnAction::TradeWithSupply)
+        {
+            const auto trade = *request.trade;
+            const auto error = supplyTradeRejection(trade, hand, reserve.supply());
+            if (!error.empty()) throw std::runtime_error(error);
+            payment[static_cast<int>(trade.offered)] = supplyTradeRate(trade.offered);
+            received[static_cast<int>(trade.requested)] = 1;
+        }
+        else
+        {
+            const auto upgrade = *request.upgrade;
+            const auto error = upgradePurchaseRejection(upgrade, hand, player);
+            if (!error.empty()) throw std::runtime_error(error);
+            const auto cost = upgradeCost(upgrade);
+            payment[static_cast<int>(cost.resource)] = cost.count;
+            ++player.equipment[static_cast<int>(upgrade)];
+        }
+        reserve.returnSupply(payment);
+        reserve.takeSupply(received);
+        for (int i = 0; i < 5; ++i)
+        {
+            require(hand[i] >= payment[i] && hand[i] <= (order_.size() <= 4 ? 20 : 28) - received[i], "Invalid resource hand.");
+            hand[i] += received[i] - payment[i];
+        }
+        ++transactions_; ++turnTransactions_;
+    }
     else if (action == TurnAction::FinishTradeAndBuild || action == TurnAction::SkipFlight)
     {
         require(phase_ == (action == TurnAction::FinishTradeAndBuild ? TurnPhase::TradeAndBuild : TurnPhase::Flight), "Wrong phase.");
@@ -140,7 +216,7 @@ void MatchTurnController::applyChecked(TurnAction action, int sender, int target
             {
                 require(number_ < 1000000, "Turn limit reached.");
                 ++number_; phase_ = TurnPhase::AwaitingProductionRoll; step_ = ProductionStep::None;
-                die1_ = die2_ = 0; report_ = {}; explanation_.clear();
+                die1_ = die2_ = 0; report_ = {}; explanation_.clear(); turnTransactions_ = 0;
             }
         }
     }
@@ -197,7 +273,7 @@ void MatchTurnController::write(std::ostream& out) const
             for (int n : hand) out << ' ' << n;
         }
     }
-    out << ' ' << std::quoted(explanation_);
+    out << ' ' << std::quoted(explanation_) << ' ' << transactions_ << ' ' << turnTransactions_;
 }
 MatchTurnController MatchTurnController::read(std::istream& in, const StartingColonyDraft& state)
 {
@@ -226,6 +302,8 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
             "Invalid pending discard.");
     }
     require(static_cast<bool>(in >> std::quoted(result.explanation_)) && result.explanation_.size() <= 128, "Invalid production explanation.");
+    result.transactions_ = read(0, 20000000);
+    result.turnTransactions_ = read(0, 20000000);
     std::string extra; require(!(in >> extra), "Unexpected turn data.");
     const bool waiting = result.phase_ == TurnPhase::AwaitingProductionRoll;
     require(waiting ? result.total() == 0 && result.step_ == ProductionStep::None && result.pilotStage_ == 0
@@ -251,7 +329,23 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
         + (waiting ? 0 : 1 + phaseActions);
     const std::uint64_t maximum = initial + static_cast<std::uint64_t>(result.number_ - 1) * (result.order_.size() + (result.pilot2() ? 6 : 4))
         + (waiting ? 0 : result.order_.size() + 2 + phaseActions);
-    require(state.revision() >= minimum && state.revision() <= maximum, "Turn number exceeds accepted action history.");
+    // Transactions are explicit progression, not a guessed maximum actions/turn.
+    // Each consumes at least one card. No cards enter a hand during Trade & Build,
+    // so the total physical inventory bounds transactions in each opportunity.
+    const std::uint64_t cards = (result.order_.size() <= 4 ? 20u : 28u) * 5;
+    int publicCards = handSize(result.supply_);
+    for (const auto& [id, player] : state.players()) publicCards += player.resourceCount;
+    require(static_cast<std::uint64_t>(publicCards) <= cards, "Public cards exceed physical inventory.");
+    const std::uint64_t pilots = result.pilot2() ? 2 : 1;
+    const std::uint64_t opportunities = result.phase_ < TurnPhase::TradeAndBuild ? 0
+        : result.phase_ == TurnPhase::TradeAndBuild ? result.pilotStage_ + 1 : pilots;
+    require(result.transactions_ >= result.turnTransactions_
+        && result.turnTransactions_ <= cards * opportunities
+        && result.transactions_ - result.turnTransactions_ <= cards * pilots * (result.number_ - 1), "Invalid transaction progression.");
+    require(state.paidUpgradeCount() >= 0 && static_cast<std::uint64_t>(state.paidUpgradeCount()) <= result.transactions_,
+        "Equipment exceeds accepted purchases.");
+    require(state.revision() >= minimum + result.transactions_ && state.revision() <= maximum + result.transactions_,
+        "Turn number exceeds accepted action history.");
     if (waiting)
         require(result.report_.claims.empty() && result.report_.awarded.empty() && result.report_.reserveCards.empty()
             && result.report_.discarded.empty() && !result.report_.stolenFrom && !result.report_.stealSkipped
@@ -286,14 +380,18 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
 }
 bool MatchTurnController::extends(const MatchTurnController& previous) const
 {
-    if (order_ != previous.order_ || number_ < previous.number_) return false;
-    if (number_ > previous.number_) return true; // Complete snapshots may skip entire turns.
+    if (order_ != previous.order_ || number_ < previous.number_ || transactions_ < previous.transactions_) return false;
+    if (number_ > previous.number_)
+        return transactions_ - turnTransactions_ >= previous.transactions_; // Never reuse older transactions in a new turn.
     if (phase_ < previous.phase_ || (phase_ == previous.phase_ && pilotStage_ < previous.pilotStage_)) return false;
     if (previous.die1_ && (die1_ != previous.die1_ || die2_ != previous.die2_)) return false;
     if (step_ < previous.step_) return false;
+    if (turnTransactions_ < previous.turnTransactions_
+        || transactions_ - previous.transactions_ != turnTransactions_ - previous.turnTransactions_) return false;
+    if (previous.phase_ == TurnPhase::Flight && transactions_ != previous.transactions_) return false;
     if (previous.step_ == ProductionStep::Complete
-        && (report_ != previous.report_ || supply_ != previous.supply_)) return false;
-    if (previous.total() && (report_.claims != previous.report_.claims
+        && (report_ != previous.report_ || (transactions_ == previous.transactions_ && supply_ != previous.supply_))) return false;
+    if (previous.total() && (report_.claims != previous.report_.claims || report_.awarded != previous.report_.awarded
         || report_.shortages != previous.report_.shortages)) return false;
     for (const auto& [id, n] : previous.report_.discarded)
         if (!report_.discarded.contains(id) || report_.discarded.at(id) != n) return false;
@@ -301,5 +399,43 @@ bool MatchTurnController::extends(const MatchTurnController& previous) const
     if (previous.report_.stealSkipped && !report_.stealSkipped) return false;
     for (const auto& [id, n] : discards_)
         if (previous.step_ == ProductionStep::Discards && (!previous.discards_.contains(id) || previous.discards_.at(id) != n)) return false;
+    return true;
+}
+bool MatchTurnController::extends(const MatchTurnController& previous, const StartingColonyDraft& state,
+    const StartingColonyDraft& previousState) const
+{
+    if (!extends(previous) || !state.extends(previousState)) return false;
+    const auto transactions = transactions_ - previous.transactions_;
+    const int purchases = state.paidUpgradeCount() - previousState.paidUpgradeCount();
+    if (transactions > state.revision() - previousState.revision() || purchases < 0
+        || static_cast<std::uint64_t>(purchases) > transactions) return false;
+    if (number_ != previous.number_) return true;
+    const bool pilot1MayBuy = previous.phase_ < TurnPhase::TradeAndBuild
+        || (previous.phase_ == TurnPhase::TradeAndBuild && previous.decisionPlayer() == pilot1());
+    const bool pilot2MayBuy = previous.phase_ <= TurnPhase::TradeAndBuild
+        && (phase_ > TurnPhase::TradeAndBuild || (phase_ == TurnPhase::TradeAndBuild && decisionPlayer() == pilot2()));
+    int oldHandCount = 0, newHandCount = 0;
+    for (const auto& [id, player] : state.players())
+    {
+        const auto& old = previousState.players().at(id);
+        if (player.equipment != old.equipment
+            && ((id != pilot1() || !pilot1MayBuy) && (id != pilot2() || !pilot2MayBuy))) return false;
+        oldHandCount += old.resourceCount; newHandCount += player.resourceCount;
+        if (previous.step_ == ProductionStep::Complete && player.resourceCount != old.resourceCount
+            && ((id != pilot1() || !pilot1MayBuy) && (id != pilot2() || !pilot2MayBuy))) return false;
+    }
+    if (previous.step_ == ProductionStep::Complete)
+    {
+        const auto phasePosition = [](const MatchTurnController& t) {
+            return (t.phase_ == TurnPhase::Flight ? (t.pilot2() ? 2 : 1) : 0) + t.pilotStage_;
+        };
+        if (state.revision() - previousState.revision() != transactions + phasePosition(*this) - phasePosition(previous)) return false;
+        // Transactions reduce total hands by one (goods) or two cards; all of
+        // those cards return to supply. The reserve cannot change in this phase.
+        const int spent = oldHandCount - newHandCount;
+        if (spent < 0 || static_cast<std::uint64_t>(spent) < transactions
+            || static_cast<std::uint64_t>(spent) > 2 * transactions
+            || handSize(supply_) - handSize(previous.supply_) != spent) return false;
+    }
     return true;
 }

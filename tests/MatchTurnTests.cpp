@@ -86,6 +86,10 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
             && wire(turn) == rolled && wire(state) == stateWire, "Repeated roll atomic rejection");
         check(!turn.apply(TurnAction::FinishTradeAndBuild, turn.pilot1(), 0, {}, state, reserve, topology, setup, error), "Cannot bypass discards");
         check(!turn.apply(TurnAction::Steal, turn.pilot1(), state.order()[1], {}, state, reserve, topology, setup, error), "Cannot steal before discards");
+        TurnRequest blockedTrade{TurnAction::TradeWithSupply}; blockedTrade.trade=SupplyTrade{ResourceCard::Ore,ResourceCard::Food};
+        TurnRequest blockedBuy{TurnAction::BuyMothershipUpgrade}; blockedBuy.upgrade=ShipUpgrade::Freightpod;
+        check(!turn.apply(blockedTrade,turn.pilot1(),state,reserve,topology,setup,error)
+            && !turn.apply(blockedBuy,turn.pilot1(),state,reserve,topology,setup,error),"No transactions during unresolved discards");
         const auto discardOrder = state.order();
         for (int id : discardOrder)
         {
@@ -97,6 +101,10 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
             conserved(state,reserve);
         }
         check(turn.step() == ProductionStep::Steal, "All discards precede theft");
+        TurnRequest tradeDuringSeven{TurnAction::TradeWithSupply}; tradeDuringSeven.trade=SupplyTrade{ResourceCard::Goods,ResourceCard::Ore};
+        TurnRequest buyDuringSeven{TurnAction::BuyMothershipUpgrade}; buyDuringSeven.upgrade=ShipUpgrade::Booster;
+        check(!turn.apply(tradeDuringSeven,turn.pilot1(),state,reserve,topology,setup,error)
+            && !turn.apply(buyDuringSeven,turn.pilot1(),state,reserve,topology,setup,error),"No transactions during unresolved theft");
         check(!turn.apply(TurnAction::Steal, turn.pilot1(), turn.pilot1(), {}, state, reserve, topology, setup, error), "Cannot steal from self");
         check(!turn.apply(TurnAction::Steal, turn.pilot1(), 99, {}, state, reserve, topology, setup, error), "Unknown target");
         const int target = state.order()[1];
@@ -148,6 +156,148 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
         conserved(state,reserve);
     }
 }
+TurnRequest tradeRequest(ResourceCard offered, ResourceCard requested)
+{
+    TurnRequest request{TurnAction::TradeWithSupply}; request.trade = SupplyTrade{offered,requested}; return request;
+}
+TurnRequest buyRequest(ShipUpgrade upgrade)
+{
+    TurnRequest request{TurnAction::BuyMothershipUpgrade}; request.upgrade = upgrade; return request;
+}
+void transactions(const board::BoardDefinition& board, ResolvedMatchSetup setup)
+{
+    // Isolate trading from planetary production; reserve draws remain real.
+    for (auto& sector : setup.sectors) for (auto& planet : sector.planets) planet.disc.content = IcePlanetDisc{1};
+    const board::BoardTopology topology(board);
+    for (int count : {2, 5, 6})
+    {
+        GameSettings settings; settings.startingPlacementMode = StartingPlacementMode::CustomRounds;
+        settings.customStartingPlacementRounds = 1;
+        settings.startingOre = settings.startingFuel = settings.startingCarbon = 2;
+        settings.startingFood = settings.startingGoods = 2; settings.startingBoosters = 2;
+        HostResourceReserve reserve(count, 734); auto state = ready(board,count,reserve,settings);
+        MatchTurnController turn(state,seedFor(6),reserve.supply()); std::string error;
+        const auto apply = [&](const TurnRequest& request, int actor) { return turn.apply(request,actor,state,reserve,topology,setup,error); };
+        const auto reject = [&](const TurnRequest& request, int actor) {
+            const auto oldTurn = wire(turn), oldState = wire(state); const auto inventory = reserve;
+            std::map<int,ResourceHand> hands; for (int id : state.order()) hands[id] = *state.privateHand(id);
+            check(!apply(request,actor), "Invalid transaction accepted");
+            check(wire(turn)==oldTurn && wire(state)==oldState && reserve.supply()==inventory.supply()
+                && reserve.remaining()==inventory.remaining(), "Rejected transaction modified public state or inventory");
+            for (int id : state.order()) check(*state.privateHand(id)==hands[id], "Rejected transaction modified private hand");
+        };
+        const auto goods = tradeRequest(ResourceCard::Goods,ResourceCard::Carbon);
+        reject(goods,turn.pilot1()); reject(buyRequest(ShipUpgrade::Booster),turn.pilot1());
+        check(apply(TurnRequest{TurnAction::Roll},turn.pilot1()), "Transaction fixture roll");
+        const auto oldTurn = turn; const auto oldState = state; const auto report = turn.report();
+        const auto bonusPool = state.bonusPool(); const auto deck = reserve.remaining(); const auto pieces = state.boardState();
+        const int pilots = count >= 5 ? 2 : 1;
+        for (int pilot = 0; pilot < pilots; ++pilot)
+        {
+            const int actor = turn.decisionPlayer(); const int vp = state.setupVictoryPoints(actor);
+            const int other = actor == state.order()[0] ? state.order()[1] : state.order()[0];
+            reject(goods,other); reject(buyRequest(ShipUpgrade::Booster),other); reject(goods,99);
+            reject(tradeRequest(ResourceCard::Ore,ResourceCard::Ore),actor);
+            reject(tradeRequest(static_cast<ResourceCard>(-1),ResourceCard::Food),actor);
+            reject(tradeRequest(ResourceCard::Food,static_cast<ResourceCard>(999)),actor);
+            reject(buyRequest(static_cast<ShipUpgrade>(999)),actor);
+            auto malformed = goods; malformed.discard[0] = -1; reject(malformed,actor);
+            malformed = goods; malformed.discard[0] = 2147483647; reject(malformed,actor);
+            malformed = goods; malformed.upgrade = ShipUpgrade::Booster; reject(malformed,actor);
+            // Trade, buy all three kinds, and trade again in the same opportunity.
+            auto hand = *state.privateHand(actor); auto supply = reserve.supply(); auto revision = state.revision();
+            check(apply(goods,actor), "Goods trade");
+            check(state.privateHand(actor)->at(4)==hand[4]-2 && state.privateHand(actor)->at(2)==hand[2]+1
+                && reserve.supply()[4]==supply[4]+2 && reserve.supply()[2]==supply[2]-1 && state.revision()==revision+1, "Goods rate exactly two");
+            for (auto upgrade : {ShipUpgrade::Booster,ShipUpgrade::Cannon,ShipUpgrade::Freightpod})
+            {
+                hand = *state.privateHand(actor); supply = reserve.supply(); const auto equipment = state.players().at(actor).equipment;
+                const auto cost = upgradeCost(upgrade); const int resource = static_cast<int>(cost.resource), index = static_cast<int>(upgrade);
+                check(apply(buyRequest(upgrade),actor), "Paid upgrade");
+                check(state.privateHand(actor)->at(resource)==hand[resource]-2 && reserve.supply()[resource]==supply[resource]+2
+                    && state.players().at(actor).equipment[index]==equipment[index]+1, "Exact paid cost and additive equipment");
+                check(state.bonusPool()==bonusPool && state.setupVictoryPoints(actor)==vp, "Paid purchases preserve bonus pool and VP");
+                conserved(state,reserve);
+            }
+            // Buy has returned fuel to the supply. Trade carbon if affordable.
+            if (state.privateHand(actor)->at(2)>=3)
+                check(apply(tradeRequest(ResourceCard::Carbon,ResourceCard::Fuel),actor), "Trade after purchase");
+            check(turn.phase()==TurnPhase::TradeAndBuild && turn.decisionPlayer()==actor && turn.report()==report
+                && reserve.remaining()==deck && state.boardState()==pieces, "Transactions preserve phase, report, reserve order and pieces");
+            check(apply(TurnRequest{TurnAction::FinishTradeAndBuild},actor), "Finish opportunity after transactions");
+            reject(goods,actor);
+        }
+        check(turn.phase()==TurnPhase::Flight && turn.extends(oldTurn,state,oldState) && state.extends(oldState), "Changed supply extends production history");
+        reject(goods,turn.pilot1()); reject(buyRequest(ShipUpgrade::Cannon),turn.pilot1());
+        std::istringstream publicState(wire(state)); auto replica = StartingColonyDraft::read(publicState,board,state.plan(),state.order(),settings);
+        std::istringstream publicTurn(wire(turn)); auto replicaTurn = MatchTurnController::read(publicTurn,replica);
+        check(replica.players()==state.players() && replicaTurn.extends(oldTurn), "Skipped transactions recover in a full snapshot");
+        check(!oldState.extends(state) && !oldTurn.extends(turn), "Cannot revert purchases or transaction count");
+        check(apply(TurnRequest{TurnAction::SkipFlight},turn.pilot1()), "Flight after purchases");
+        if (turn.pilot2()) check(apply(TurnRequest{TurnAction::SkipFlight},turn.pilot2()), "Pilot 2 flight after purchases");
+        check(apply(TurnRequest{TurnAction::Roll},turn.pilot1()), "Production next turn after purchases"); conserved(state,reserve);
+    }
+    // Each ordinary rate, repeated purchases up to every cap, and no payment at cap.
+    for (int resource=0;resource<5;++resource)
+    {
+        GameSettings settings; settings.startingOre=settings.startingFuel=settings.startingCarbon=settings.startingFood=settings.startingGoods=3;
+        HostResourceReserve reserve(2,19); auto state=ready(board,2,reserve,settings);
+        MatchTurnController turn(state,seedFor(6),reserve.supply()); std::string error;
+        check(turn.apply(TurnAction::Roll,turn.pilot1(),0,{},state,reserve,topology,setup,error), "Rate fixture roll");
+        const int actor=turn.pilot1(), destination=(resource+3)%5; const auto hand=*state.privateHand(actor);
+        const auto request=tradeRequest(static_cast<ResourceCard>(resource),static_cast<ResourceCard>(destination));
+        check(turn.apply(request,actor,state,reserve,topology,setup,error), "Every supply rate");
+        check(state.privateHand(actor)->at(resource)==hand[resource]-(resource==4?2:3)
+            && state.privateHand(actor)->at(destination)==hand[destination]+1,"Exact ordinary or goods rate");
+        conserved(state,reserve);
+        while (turn.apply(request,actor,state,reserve,topology,setup,error)) conserved(state,reserve);
+        const auto before=wire(state); check(!turn.apply(request,actor,state,reserve,topology,setup,error) && wire(state)==before,"Insufficient offered cards atomic");
+        ResourceHand drain{}; drain[destination]=reserve.supply()[destination]; reserve.takeSupply(drain);
+        const auto emptyRequest=tradeRequest(static_cast<ResourceCard>((resource+1)%5),static_cast<ResourceCard>(destination));
+        const auto deck=reserve.remaining(); const auto emptySupply=reserve.supply(); const auto oldHand=*state.privateHand(actor);
+        check(!turn.apply(emptyRequest,actor,state,reserve,topology,setup,error) && error.find("Supply has no")!=std::string::npos
+            && wire(state)==before && *state.privateHand(actor)==oldHand && reserve.remaining()==deck && reserve.supply()==emptySupply,"Empty supply rejected without touching reserve");
+        reserve.returnSupply(drain); conserved(state,reserve);
+    }
+    for (int index=0;index<3;++index)
+    {
+        GameSettings settings; settings.startingBoosters=4; settings.startingCannons=4; settings.startingFreightPods=3;
+        settings.startingOre=settings.startingFuel=settings.startingCarbon=6;
+        HostResourceReserve reserve(2,17); auto state=ready(board,2,reserve,settings);
+        MatchTurnController turn(state,seedFor(6),reserve.supply()); std::string error;
+        check(turn.apply(TurnAction::Roll,turn.pilot1(),0,{},state,reserve,topology,setup,error), "Cap fixture roll");
+        const auto request=buyRequest(static_cast<ShipUpgrade>(index)); const int actor=turn.pilot1();
+        while(state.players().at(actor).equipment[index]<equipmentCaps[index])
+            check(turn.apply(request,actor,state,reserve,topology,setup,error),"Repeat purchases to cap");
+        const auto before=wire(state); const auto hand=*state.privateHand(actor); const auto supply=reserve.supply();
+        check(!turn.apply(request,actor,state,reserve,topology,setup,error) && wire(state)==before
+            && *state.privateHand(actor)==hand && reserve.supply()==supply,"Cap rejection never charges"); conserved(state,reserve);
+    }
+    {
+        HostResourceReserve reserve(2,17); auto state=ready(board,2,reserve);
+        MatchTurnController turn(state,seedFor(6),reserve.supply()); std::string error;
+        check(turn.apply(TurnAction::Roll,turn.pilot1(),0,{},state,reserve,topology,setup,error),"Unaffordable fixture roll");
+        const auto before=wire(state); bool checked=false;
+        for (int i=0;i<3;++i)
+        {
+            const auto upgrade=static_cast<ShipUpgrade>(i); const auto cost=upgradeCost(upgrade);
+            if (state.privateHand(turn.pilot1())->at(static_cast<int>(cost.resource))>=2) continue;
+            check(!turn.apply(buyRequest(upgrade),turn.pilot1(),state,reserve,topology,setup,error) && wire(state)==before,"Unaffordable purchase atomic"); checked=true;
+        }
+        check(checked,"Fixture includes an unaffordable upgrade");
+        for(const auto suffix : {" 1 0", " 0 1", " -1 0", " 2147483648 0", " 20000000 20000000"})
+        {
+            auto data=wire(turn); data=data.substr(0,data.rfind(' ',data.rfind(' ')-1))+suffix;
+            bool rejected=false; try { std::istringstream in(data); MatchTurnController::read(in,state); } catch(const std::exception&) { rejected=true; }
+            check(rejected,"Invalid transaction counters rejected");
+        }
+    }
+    for (const std::string packet : {"5 0 0 0 0 0 0 -1 0 -1", "6 0 0 0 0 0 0 -1 -1 3", "5 0 0 0 0 0 0 0 1 -1 extra", "6 0 -1 0 0 0 0 -1 -1 0", "99999999999999999999"})
+    {
+        bool rejected=false; try { std::istringstream in(packet); readTurnRequest(in); } catch (const std::exception&) { rejected=true; }
+        check(rejected,"Malformed typed transaction payload rejected");
+    }
+}
 void production(const board::BoardDefinition& board, ResolvedMatchSetup setup)
 {
     const board::BoardTopology topology(board); HostResourceReserve reserve(2,12);
@@ -196,7 +346,7 @@ int main(int argc, char** argv)
         const auto setup = generateMatchSetup(board,catalog,42);
         check(reserveEntitlement(0)==2 && reserveEntitlement(7)==2 && reserveEntitlement(8)==1
             && reserveEntitlement(9)==1 && reserveEntitlement(10)==0,"VP brackets including Custom Rounds");
-        progression(board,setup); production(board,setup);
+        progression(board,setup); production(board,setup); transactions(board,setup);
         for (int cards : {7,9,10})
         {
             HostResourceReserve reserve(2,123); GameSettings settings;

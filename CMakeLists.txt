@@ -37,7 +37,7 @@ add_executable(MyGame
 )
 
 add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp src/BoardState.cpp
-    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp src/MatchTurnController.cpp)
+    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp src/MatchTurnController.cpp src/TradeAndBuildRules.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
 target_include_directories(MyGame PRIVATE
@@ -184,6 +184,8 @@ if(BUILD_TESTING)
     target_link_libraries(LanLobbyTests PRIVATE LanLobby)
     add_test(NAME LanLobbyTests COMMAND LanLobbyTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
     set_tests_properties(LanLobbyTests PROPERTIES TIMEOUT 60)
+    set_tests_properties(LanLobbyTests LanMatchProtocolTests GameBoardIntegrationTests
+        PROPERTIES ENVIRONMENT "STARFARERS_PRIVATE_SEED=734")
     add_executable(SettingsTests tests/SettingsTests.cpp src/Slider.cpp src/SettingsPanel.cpp src/Button.cpp)
     target_include_directories(SettingsTests PRIVATE include)
     target_link_libraries(SettingsTests PRIVATE SDL3::SDL3 GameLogic)

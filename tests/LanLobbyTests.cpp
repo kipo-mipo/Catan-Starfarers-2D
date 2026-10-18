@@ -314,6 +314,40 @@ int main(int argc, char** argv)
         check(actor->requestTurnAction(action,target,discard), "Authorized network turn action");
         synchronizeTurn(revision+1);
     };
+    int networkTrades = 0, networkPurchases = 0;
+    const auto transact = [&](int id) {
+        auto* actor = *std::find_if(active.begin(),active.end(),[&](auto* l) { return l->localPlayerId()==id; });
+        const auto report = host.turn()->report();
+        for (int attempt=0;attempt<3;++attempt)
+        {
+            std::optional<TurnRequest> request;
+            const auto& hand = *actor->colonyDraft()->privateHand(id);
+            if (attempt == 1)
+            {
+                for (int i=0;i<3;++i)
+                    if (upgradePurchaseRejection(static_cast<ShipUpgrade>(i),hand,actor->colonyDraft()->players().at(id)).empty())
+                    { request=TurnRequest{TurnAction::BuyMothershipUpgrade}; request->upgrade=static_cast<ShipUpgrade>(i); break; }
+            }
+            else
+            {
+                for (int offered=0;offered<5 && !request;++offered)
+                    for (int received=0;received<5 && !request;++received)
+                    {
+                        SupplyTrade choice{static_cast<ResourceCard>(offered),static_cast<ResourceCard>(received)};
+                        if (supplyTradeRejection(choice,hand,actor->turn()->supply()).empty())
+                        { request=TurnRequest{TurnAction::TradeWithSupply}; request->trade=choice; }
+                    }
+            }
+            if (!request) continue;
+            const auto revision = host.colonyDraft()->revision();
+            check(actor->requestTurnAction(*request),"Network transaction request");
+            if (actor != &host) check(!actor->requestTurnAction(*request),"Pending transaction prevents rapid duplicate");
+            synchronizeTurn(revision+1);
+            check(host.turn()->phase()==TurnPhase::TradeAndBuild && host.turn()->decisionPlayer()==id
+                && host.turn()->report()==report,"Network transactions preserve opportunity and production");
+            if (request->trade) ++networkTrades; else ++networkPurchases;
+        }
+    };
     synchronizeTurn(host.colonyDraft()->revision());
     for (int number = 1; number <= 3; ++number)
     {
@@ -330,11 +364,14 @@ int main(int argc, char** argv)
                 if (id != host.turn()->pilot1() && host.colonyDraft()->players().at(id).resourceCount)
                 { act(host.turn()->pilot1(),TurnAction::Steal,id); break; }
         check(host.turn()->phase()==TurnPhase::TradeAndBuild,"Production completes before placeholders");
+        transact(host.turn()->pilot1());
         act(host.turn()->pilot1(),TurnAction::FinishTradeAndBuild);
+        transact(host.turn()->pilot2());
         act(host.turn()->pilot2(),TurnAction::FinishTradeAndBuild);
         act(host.turn()->pilot1(),TurnAction::SkipFlight);
         act(host.turn()->pilot2(),TurnAction::SkipFlight);
     }
+    check(networkTrades > 0 && networkPurchases > 0,"LAN exercised trades and purchases");
     clients.back()->leave();
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
         && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");

@@ -367,6 +367,7 @@ struct GameBoardIntegrationTest
             e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e); view.handleEvents();
         };
         const auto frozenPieces = game.lobby.colonyDraft()->boardState();
+        int uiTrades = 0, uiPurchases = 0;
         for (int round = 1; round <= 4; ++round)
         {
             check(game.lobby.turn() && peer.turn(), "Both Game interfaces have turn state");
@@ -399,6 +400,66 @@ struct GameBoardIntegrationTest
                 pump([&] { return game.lobby.turn()->phase()==TurnPhase::TradeAndBuild && peer.turn()->phase()==TurnPhase::TradeAndBuild; });
             }
             check(game.lobby.turn()->phase()==TurnPhase::TradeAndBuild,"Production finishes in Game UI");
+            const int id = actor.lobby.localPlayerId();
+            const auto report = actor.lobby.turn()->report();
+            const auto selectTrade = [&](int offered,int requested) {
+                clickAcrossFrames(actor,120,433); // Supply tab.
+                clickAcrossFrames(actor,110.0f + offered*81,485);
+                clickAcrossFrames(actor,110.0f + requested*81,535);
+            };
+            const auto transactionRevision = actor.lobby.colonyDraft()->revision();
+            selectTrade(0,0); clickAcrossFrames(actor,200,610);
+            check(actor.lobby.colonyDraft()->revision()==transactionRevision && !actor.lobby.placementPending(),"Same-resource trade disabled");
+            bool traded = false;
+            for (int offered=0;offered<5 && !traded;++offered)
+                for (int received=0;received<5 && !traded;++received)
+                {
+                    const SupplyTrade choice{static_cast<ResourceCard>(offered),static_cast<ResourceCard>(received)};
+                    if (!supplyTradeRejection(choice,*actor.lobby.colonyDraft()->privateHand(id),actor.lobby.turn()->supply()).empty()) continue;
+                    const auto before = actor.lobby.colonyDraft()->revision(); const auto hand = *actor.lobby.colonyDraft()->privateHand(id);
+                    selectTrade(offered,received);
+                    check(actor.lobby.colonyDraft()->revision()==before,"Selectors do not submit a trade");
+                    clickAcrossFrames(actor,200,610);
+                    if (actor.lobby.state()==LanLobby::State::Joined) clickAcrossFrames(actor,200,610);
+                    pump([&] { return game.lobby.colonyDraft()->revision()==before+1 && peer.colonyDraft()->revision()==before+1; });
+                    check(actor.lobby.colonyDraft()->privateHand(id)->at(offered)==hand[offered]-supplyTradeRate(choice.offered),"UI uses correct exchange rate");
+                    traded=true; ++uiTrades;
+                }
+            clickAcrossFrames(actor,270,433); // Upgrade tab.
+            for (int i=0;i<3;++i)
+            {
+                const auto upgrade = static_cast<ShipUpgrade>(i); const auto before = actor.lobby.colonyDraft()->revision();
+                const auto equipment = actor.lobby.colonyDraft()->players().at(id).equipment;
+                const bool allowed = upgradePurchaseRejection(upgrade,*actor.lobby.colonyDraft()->privateHand(id),actor.lobby.colonyDraft()->players().at(id)).empty();
+                clickAcrossFrames(actor,400,485.0f + i*55);
+                if (!allowed) check(actor.lobby.colonyDraft()->revision()==before && !actor.lobby.placementPending(),"Unaffordable or capped UI purchase disabled");
+                else
+                {
+                    if (actor.lobby.state()==LanLobby::State::Joined) clickAcrossFrames(actor,400,485.0f + i*55);
+                    pump([&] { return game.lobby.colonyDraft()->revision()==before+1 && peer.colonyDraft()->revision()==before+1; });
+                    check(actor.lobby.colonyDraft()->players().at(id).equipment[i]==equipment[i]+1,"UI purchase updates equipment once"); ++uiPurchases;
+                }
+            }
+            if (preview && round==1)
+            {
+                actor.render(); auto* frame = SDL_RenderReadPixels(actor.renderer,nullptr);
+                check(frame && SDL_SavePNG(frame,(std::string(preview)+"-upgrades.png").c_str()),"Save upgrade UI"); SDL_DestroySurface(frame);
+            }
+            // A held purchase cannot survive focus loss or a resize.
+            SDL_Event held{}; held.type=SDL_EVENT_MOUSE_BUTTON_DOWN; held.button.button=SDL_BUTTON_LEFT; held.button.x=400; held.button.y=485;
+            actor.turnPanel.handleEvent(held,actor.lobby);
+            SDL_Event lost{}; lost.type=SDL_EVENT_WINDOW_FOCUS_LOST; actor.turnPanel.handleEvent(lost,actor.lobby);
+            lost.type=SDL_EVENT_WINDOW_RESIZED; actor.turnPanel.handleEvent(lost,actor.lobby);
+            held.type=SDL_EVENT_MOUSE_BUTTON_UP; const auto beforeLost=actor.lobby.colonyDraft()->revision(); actor.turnPanel.handleEvent(held,actor.lobby);
+            check(actor.lobby.colonyDraft()->revision()==beforeLost && !actor.lobby.placementPending(),"Focus loss and resize cancel purchase press");
+            clickAcrossFrames(actor,410,433); // Report is preserved separately.
+            SDL_Event scroll{}; scroll.type=SDL_EVENT_MOUSE_WHEEL; scroll.wheel.mouse_x=200; scroll.wheel.mouse_y=500; scroll.wheel.y=-20;
+            const auto boardOrigin=actor.boardRenderer.toScreen({0,0},Game::boardViewport);
+            actor.turnPanel.handleEvent(scroll,actor.lobby); actor.boardRenderer.handleEvent(scroll,Game::boardViewport);
+            const auto afterScroll=actor.boardRenderer.toScreen({0,0},Game::boardViewport);
+            check(afterScroll.x==boardOrigin.x && afterScroll.y==boardOrigin.y,"Panel scroll does not zoom board");
+            check(actor.lobby.turn()->report()==report && actor.lobby.colonyDraft()->boardState()==frozenPieces,"UI transactions preserve production and board");
+            clickAcrossFrames(actor,120,433);
             if (preview && round == 1)
             {
                 actor.render(); auto* frame = SDL_RenderReadPixels(actor.renderer,nullptr);
@@ -410,6 +471,7 @@ struct GameBoardIntegrationTest
             pump([&] { return game.lobby.turn()->turnNumber()==round+1 && peer.turn()->turnNumber()==round+1; });
             check(game.lobby.colonyDraft()->boardState()==frozenPieces && peer.colonyDraft()->boardState()==frozenPieces,"Turn controls preserve all ship positions");
         }
+        check(uiTrades > 0 && uiPurchases > 0,"SDL exercised supply trading and paid upgrades");
         const auto origin = game.boardRenderer.toScreen({0,0},Game::boardViewport);
         SDL_Event zoom{}; zoom.type=SDL_EVENT_MOUSE_WHEEL; zoom.wheel.mouse_x=700; zoom.wheel.mouse_y=300; zoom.wheel.y=2;
         game.boardRenderer.handleEvent(zoom,Game::boardViewport);
