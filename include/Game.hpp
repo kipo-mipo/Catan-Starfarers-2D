@@ -11,6 +11,7 @@
 #include "BoardRenderer.hpp"
 #include "BoardSelectionPanel.hpp"
 #include "StartingColonyPanel.hpp"
+#include "TurnPanel.hpp"
 
 #include <optional>
 #include <vector>
@@ -43,6 +44,7 @@ private:
     MatchBoard matchBoard;
     BoardRenderer boardRenderer;
     StartingColonyPanel colonyPanel;
+    TurnPanel turnPanel;
     std::uint64_t initializedMatchId = 0;
     // Fixed logical coordinates also keep the camera stable during resizing.
     static constexpr SDL_FRect boardViewport{500, 110, 760, 590};

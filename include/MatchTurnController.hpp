@@ -1,0 +1,61 @@
+#pragma once
+#include "StartingColonyDraft.hpp"
+#include "MatchSetup.hpp"
+
+enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
+enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete };
+enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, SkipFlight };
+enum class TradingPermission { SupplyAndPlayers, SupplyOnly };
+struct ProductionReport
+{
+    std::map<int, ResourceHand> claims, awarded;
+    ResourceHand shortages{};
+    std::map<int, int> reserveCards, discarded;
+    int stolenFrom = 0;
+    bool stealSkipped = false;
+    bool operator==(const ProductionReport&) const = default;
+};
+ProductionReport calculateProduction(const board::BoardTopology&, const ResolvedMatchSetup&, const BoardState&, int total);
+int reserveEntitlement(int victoryPoints);
+
+// Contains turn decisions and public results, never a second inventory or board.
+// Only host instances call apply(). Replicas read complete public snapshots.
+class MatchTurnController
+{
+public:
+    explicit MatchTurnController(const StartingColonyDraft&, std::uint32_t publicSeed, const ResourceHand& supply);
+    int turnNumber() const { return number_; }
+    int pilot1() const { return order_[(number_ - 1) % order_.size()]; }
+    int pilot2() const { return order_.size() >= 5 ? order_[(number_ + 2) % order_.size()] : 0; }
+    int decisionPlayer() const;
+    TurnPhase phase() const { return phase_; }
+    ProductionStep step() const { return step_; }
+    TradingPermission tradingPermission() const;
+    int die1() const { return die1_; }
+    int die2() const { return die2_; }
+    int total() const { return die1_ + die2_; }
+    const ResourceHand& supply() const { return supply_; }
+    const std::map<int, int>& pendingDiscards() const { return discards_; }
+    const ProductionReport& report() const { return report_; }
+    const std::string& explanation() const { return explanation_; }
+    bool mayAdvance() const { return phase_ == TurnPhase::TradeAndBuild || phase_ == TurnPhase::Flight; }
+    bool apply(TurnAction, int sender, int target, const ResourceHand& discard,
+        StartingColonyDraft&, HostResourceReserve&, const board::BoardTopology&, const ResolvedMatchSetup&, std::string& error);
+    void write(std::ostream&) const;
+    static MatchTurnController read(std::istream&, const StartingColonyDraft&);
+    bool extends(const MatchTurnController&) const;
+private:
+    std::vector<int> order_;
+    std::mt19937 dice_;
+    int number_ = 1, die1_ = 0, die2_ = 0, pilotStage_ = 0;
+    TurnPhase phase_ = TurnPhase::AwaitingProductionRoll;
+    ProductionStep step_ = ProductionStep::None;
+    ResourceHand supply_{};
+    std::map<int, int> discards_;
+    ProductionReport report_;
+    std::string explanation_;
+    void afterDiscards(StartingColonyDraft&, HostResourceReserve&);
+    void finishProduction(StartingColonyDraft&, HostResourceReserve&);
+    void applyChecked(TurnAction, int, int, const ResourceHand&, StartingColonyDraft&,
+        HostResourceReserve&, const board::BoardTopology&, const ResolvedMatchSetup&);
+};

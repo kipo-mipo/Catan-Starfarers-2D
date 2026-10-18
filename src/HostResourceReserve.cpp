@@ -8,6 +8,9 @@
 HostResourceReserve::HostResourceReserve(int playerCount, std::optional<std::uint32_t> seed)
 {
     if (playerCount < 2 || playerCount > 6) throw std::invalid_argument("Invalid reserve player count.");
+    physicalCount_ = playerCount <= 4 ? 20 : 28;
+    refillCount_ = playerCount <= 4 ? 8 : 10;
+    supply_.fill(physicalCount_ - (playerCount <= 4 ? 8 : 12));
     if (seed) random_.seed(*seed);
     else
     {
@@ -47,4 +50,50 @@ ResourceHand HostResourceReserve::drawStartingHand()
         cards_.pop_back();
     }
     return hand;
+}
+
+void HostResourceReserve::takeSupply(const ResourceHand& cards)
+{
+    for (int i = 0; i < 5; ++i)
+        if (cards[i] < 0 || cards[i] > supply_[i])
+            throw std::runtime_error("Insufficient supply. Reduce configured starting resources.");
+    for (int i = 0; i < 5; ++i) supply_[i] -= cards[i];
+}
+void HostResourceReserve::returnSupply(const ResourceHand& cards)
+{
+    for (int i = 0; i < 5; ++i)
+        if (cards[i] < 0 || cards[i] > physicalCount_ - supply_[i])
+            throw std::runtime_error("Invalid supply return.");
+    for (int i = 0; i < 5; ++i) supply_[i] += cards[i];
+}
+ResourceHand HostResourceReserve::draw(int count)
+{
+    if (count < 0 || count > 3) throw std::invalid_argument("Invalid reserve draw.");
+    auto next = *this;
+    ResourceHand result{};
+    for (int n = 0; n < count; ++n)
+    {
+        if (next.cards_.empty())
+        {
+            ResourceHand refill; refill.fill(refillCount_);
+            for (int i = 0; i < 5; ++i)
+                if (next.supply_[i] < refill[i])
+                    throw std::runtime_error("Reserve blocked: full refill unavailable. Partial-refill rule needs clarification.");
+            next.takeSupply(refill);
+            for (int i = 0; i < 5; ++i)
+                next.cards_.insert(next.cards_.end(), refillCount_, static_cast<ResourceCard>(i));
+            std::shuffle(next.cards_.begin(), next.cards_.end(), next.random_);
+        }
+        ++result[static_cast<int>(next.cards_.back())]; next.cards_.pop_back();
+    }
+    *this = std::move(next);
+    return result;
+}
+ResourceCard HostResourceReserve::randomCard(const ResourceHand& hand)
+{
+    for (int n : hand) if (n < 0 || n > physicalCount_) throw std::invalid_argument("Invalid theft hand.");
+    if (!handSize(hand)) throw std::invalid_argument("Cannot steal from an empty hand.");
+    int index = std::uniform_int_distribution<int>(0, handSize(hand) - 1)(random_);
+    for (int i = 0; i < 5; ++i) { if (index < hand[i]) return static_cast<ResourceCard>(i); index -= hand[i]; }
+    throw std::logic_error("Invalid card index.");
 }

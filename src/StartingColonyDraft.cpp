@@ -154,7 +154,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     // Signed bounded fields reject negative counts before allocating anything.
     int revision = -1, phase = -1, active = -1, upgrades = -1, count = 0, rounds = 0, occupied = -1;
     if (!(input >> revision >> phase >> active >> upgrades >> count)
-        || revision < 0 || revision > static_cast<std::int64_t>(plan.totalPlacements) + 3 * plan.playerCount + 1
+        || revision < 0 || revision > 20000000
         || phase < 0 || phase > 5 || upgrades < 0 || upgrades > plan.playerCount
         || count < 2 || count > 6 || count != static_cast<int>(roster.size()))
         throw std::runtime_error("Invalid draft header.");
@@ -222,16 +222,20 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     }
     for (int id : order)
     {
-        const auto& player = result.players_.at(id);
+        auto& player = result.players_.at(id);
         for (int value : player.equipment)
         {
             int actual = -1;
             if (!(input >> actual) || actual != value) throw std::runtime_error("Invalid equipment.");
         }
         int cards = -1, fame = -1;
-        if (!(input >> cards >> fame) || cards != player.resourceCount || fame != player.fameMedalPieces)
+        const bool turns = granted && revision > static_cast<int>(result.revision());
+        if (!(input >> cards >> fame) || cards < 0 || cards > (count <= 4 ? 100 : 140)
+            || (!turns && cards != player.resourceCount) || fame != player.fameMedalPieces)
             throw std::runtime_error("Invalid public starting grants.");
+        player.resourceCount = cards;
     }
+    if (granted && revision > static_cast<int>(result.revision())) result.revision_ = revision;
     if (phase != static_cast<int>(result.phase_) || active != result.activePlayer() || result.revision() != static_cast<std::uint64_t>(revision))
         throw std::runtime_error("Invalid setup phase or active player.");
     std::string extra;

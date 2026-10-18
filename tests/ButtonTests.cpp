@@ -42,6 +42,15 @@ int main()
     button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, 30, 40));
     check(button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_UP, 30, 40)),
           "Press and release inside should click");
+    button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, 30, 40));
+    button.setBounds({20, 30, 120, 60});
+    check(button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_UP, 30, 40)),
+          "Unchanged per-frame layout must preserve a held press");
+    button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, 30, 40));
+    button.setBounds({21, 30, 120, 60});
+    check(!button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_UP, 30, 40)),
+          "A real layout change cancels the old press");
+    button.setBounds({20, 30, 120, 60});
     button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, 0, 0));
     check(!button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_UP, 30, 40)),
           "Press outside must not click");

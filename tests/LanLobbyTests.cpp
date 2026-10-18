@@ -7,6 +7,7 @@
 #include <iostream>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -167,6 +168,11 @@ int main(int argc, char** argv)
     }); }, "Settings edits were not synchronized before start");
     chosen.startingFood = 10;
     check(host.setSettings(chosen), "Host should edit immediately before start");
+    check(!host.startMatch(123456) && host.setupError().find("Reduce configured") != std::string::npos,
+        "Reject configured cards exceeding finite physical inventory");
+    chosen.startingOre = 2; chosen.startingFuel = 1; chosen.startingCarbon = 1;
+    chosen.startingFood = 2; chosen.startingGoods = 1;
+    check(host.setSettings(chosen), "Use finite starting grants while retaining settings ranges");
     selected = board::BoardSerializer::load(std::filesystem::path(argv[1]) / "classic.json");
     for (int edit = 0; edit < 20; ++edit)
     {
@@ -280,10 +286,54 @@ int main(int argc, char** argv)
         const int local = lobby->localPlayerId();
         check(setup.privateHand(local) && *setup.privateHand(local) == *host.colonyDraft()->privateHand(local),
             "Each peer receives its exact authoritative hand");
-        check(handSize(*setup.privateHand(local)) == 46 && setup.players().at(local).fameMedalPieces == 3,
-            "Configured 43 cards plus three reserve cards and extension fame");
+        check(handSize(*setup.privateHand(local)) == 10 && setup.players().at(local).fameMedalPieces == 3,
+            "Configured seven cards plus three reserve cards and extension fame");
         if (lobby != &host) for (int id : setup.order())
             if (id != local) check(!setup.privateHand(id), "Each client stores only its own exact hand");
+    }
+    const auto originalPieces = host.colonyDraft()->boardState();
+    const auto synchronizeTurn = [&](std::uint64_t revision) {
+        pump(active, [&] { return std::all_of(active.begin(), active.end(), [&](auto* l) {
+            return l->turn() && l->colonyDraft()->revision() == revision && !l->placementPending();
+        }); }, "Turn and private hands did not synchronize");
+        std::ostringstream expected; host.turn()->write(expected);
+        for (auto* l : active)
+        {
+            std::ostringstream actual; l->turn()->write(actual);
+            check(actual.str() == expected.str() && l->colonyDraft()->players() == host.colonyDraft()->players(), "Identical public turn results");
+            const int id = l->localPlayerId();
+            check(*l->colonyDraft()->privateHand(id) == *host.colonyDraft()->privateHand(id), "Revision-matched recipient hand");
+            if (l != &host) for (int other : l->players()) if (id != other)
+                check(!l->colonyDraft()->privateHand(other), "Opponent hands stay private during turns");
+            check(l->colonyDraft()->boardState() == originalPieces, "No movement or construction during turns");
+        }
+    };
+    const auto act = [&](int id, TurnAction action, int target = 0, ResourceHand discard = {}) {
+        auto* actor = *std::find_if(active.begin(),active.end(),[&](auto* l) { return l->localPlayerId()==id; });
+        const auto revision = host.colonyDraft()->revision();
+        check(actor->requestTurnAction(action,target,discard), "Authorized network turn action");
+        synchronizeTurn(revision+1);
+    };
+    synchronizeTurn(host.colonyDraft()->revision());
+    for (int number = 1; number <= 3; ++number)
+    {
+        check(host.turn()->turnNumber()==number && host.turn()->pilot2()==host.colonyDraft()->order()[(number+2)%6], "Six-player pilot rotation");
+        act(host.turn()->pilot1(),TurnAction::Roll);
+        while (!host.turn()->pendingDiscards().empty())
+        {
+            const auto [id, required] = *host.turn()->pendingDiscards().begin(); ResourceHand choice{}; int left=required;
+            for (int i=0;i<5;++i) { choice[i]=std::min(left,host.colonyDraft()->privateHand(id)->at(i)); left-=choice[i]; }
+            act(id,TurnAction::Discard,0,choice);
+        }
+        if (host.turn()->step()==ProductionStep::Steal)
+            for (int id : host.colonyDraft()->order())
+                if (id != host.turn()->pilot1() && host.colonyDraft()->players().at(id).resourceCount)
+                { act(host.turn()->pilot1(),TurnAction::Steal,id); break; }
+        check(host.turn()->phase()==TurnPhase::TradeAndBuild,"Production completes before placeholders");
+        act(host.turn()->pilot1(),TurnAction::FinishTradeAndBuild);
+        act(host.turn()->pilot2(),TurnAction::FinishTradeAndBuild);
+        act(host.turn()->pilot1(),TurnAction::SkipFlight);
+        act(host.turn()->pilot2(),TurnAction::SkipFlight);
     }
     clients.back()->leave();
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()

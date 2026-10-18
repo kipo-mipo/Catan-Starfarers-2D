@@ -128,11 +128,11 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
     const auto& player = draft.players().at(local);
     const auto equipment = "Boosters " + std::to_string(player.equipment[0]) + "/6  Cannons "
         + std::to_string(player.equipment[2]) + "/6  Pods " + std::to_string(player.equipment[1]) + "/5";
-    if (finished)
+    if (finished && !lobby.turn())
     {
         text(renderer, 115, "SETUP COMPLETE - READY FOR FIRST TURN");
         text(renderer, 130, "Starting player: " + name(draft.startingPlayer()));
-        text(renderer, 145, "Turn gameplay is not implemented yet.");
+        text(renderer, 145, "Waiting for the synchronized turn state.");
         text(renderer, 160, "Yours: " + std::to_string(draft.boardState().colonyCount(local)) + " colonies, 1 spaceport");
         for (const auto& [id, ship] : draft.boardState().ships())
             if (ship.ownerPlayerId == local) text(renderer, 175, ship.type == ShipType::Colony ? "Your ship: Colony Ship" : "Your ship: Trade Ship");
@@ -158,7 +158,7 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
             text(renderer, 334.0f + static_cast<float>(i) * 14, label);
         }
     }
-    else
+    else if (!finished)
     {
         text(renderer, 115, ports ? "STARTING SPACEPORT SELECTION" : ships ? "STARTING SHIPS"
             : bonuses ? "STARTING MOTHERSHIP UPGRADES" : "STARTING COLONY PLACEMENT");

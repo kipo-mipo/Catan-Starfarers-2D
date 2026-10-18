@@ -50,7 +50,7 @@ reloaded, never midway through a match.
 
 `LanLobby` owns the accepted definition without SDL dependencies. Only its host
 match-start path reads the sector catalog; board browsing stays in the UI.
-`BoardSelectionPanel` handles local browsing and errors. The `CSF9` protocol
+`BoardSelectionPanel` handles local browsing and errors. The `CSF10` protocol
 sends a bounded, hex-encoded JSON board packet only when the selection changes
 or a player joins, followed by a lobby snapshot identifying its revision.
 Clients validate the board and commit it with that snapshot before starting.
@@ -191,7 +191,7 @@ are outside the recommendation but still valid within the hard caps.
 Clients receive the settings with membership and the start flag in one validated
 snapshot. Leaving the lobby or losing the host resets settings to defaults.
 A departure during a match returns the remaining players to the lobby, retaining
-the host's choices for the next start. The wire version is now `CSF9`; all players
+the host's choices for the next start. The wire version is now `CSF10`; all players
 must use the updated executable.
 
 Starting colony placement defaults to **Classic**, with a saved Custom round
@@ -220,18 +220,18 @@ board revision, settings, and player count; start independently revalidates.
 
 The live preview includes capacity, equal rounds, planned/unused sites, and the
 projected result of one future spaceport upgrade: rounds minus one colonies,
-one spaceport, and rounds plus one victory points (plus one fame VP for 5–6 players). One-round setups and projected
+one spaceport, and rounds plus one victory points (plus one fame VP for 5ï¿½6 players). One-round setups and projected
 VP at or above the target show advisories without changing rules or blocking an
 otherwise valid plan. With no selected board the preview is unavailable.
 
-CSF9 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
+CSF10 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
 round count fields after the original nine numeric fields and before identities
 in STATE. Receivers reject malformed enums and out-of-range integers before
 committing a snapshot, and validate placement capacity for a started match using
 the transferred board. Incompatible lobby settings are accepted without dropping
 clients. Late joins receive the full settings; settings freeze during a match.
 The original numeric wire order remains stable; placement fields are separate
-from slider metadata. CSF5 peers are incompatible with CSF9 discovery/traffic.
+from slider metadata. CSF5 peers are incompatible with CSF10 discovery/traffic.
 
 No pieces, ownership, node picking, upgrades, or placement turns are created.
 The next milestone can consume `roundsPerPlayer` and `sites` to validate placement
@@ -359,7 +359,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The incompatible wire extension uses **CSF9** for discovery and TCP messages, so
+The incompatible wire extension uses **CSF10** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <resolved JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Resolved JSON is limited to 128 KiB, 64 sectors, three planets per
@@ -420,7 +420,7 @@ discovery, combat, trading, and new victory rules remain unimplemented.
 | --- | --- |
 | New `include/SectorCatalog.hpp`, `src/SectorCatalog.cpp`, `src/SetupJson.hpp` | Typed catalog, physical discs, strict JSON helpers and loading. |
 | New `include/MatchSetup.hpp`, `src/MatchSetup.cpp`, `src/MatchSetupSerializer.cpp` | Resolved data, geometry, seeded generation, bounded serialization. |
-| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF9 transfer and lifecycle. |
+| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF10 transfer and lifecycle. |
 | `include/BoardRenderer.hpp`, `src/BoardRenderer.cpp`, `include/Game.hpp`, `src/Game.cpp` | Revealed sector graphics, legend, seed, setup errors, game integration. |
 | New `tests/MatchSetupTests.cpp`, `tests/LanMatchProtocolTests.cpp` | Setup/rendering checks and adversarial socket protocol checks. |
 | `tests/LanLobbyTests.cpp`, `tests/GameBoardIntegrationTests.cpp`, `tests/BoardTests.cpp` | Restart/synchronization coverage, two-window rendering, removal of dependencies on absent sample files. |
@@ -466,7 +466,7 @@ Only the host shuffles. Clients receive the actual order. A fixed seed repeats
 the order on the same standard-library implementation; cross-platform shuffle
 equivalence is unnecessary because the chosen order is transmitted.
 
-CSF9 uses these bounded TCP messages (all require the CSF9 prefix):
+CSF10 uses these bounded TCP messages (all require the CSF10 prefix):
 
 ```text
 PLACE <matchId> <expectedSetupRevision> <actionId> <vertexX> <vertexY>
@@ -567,7 +567,7 @@ square-with-diamond spaceport marker. Pan, zoom, Fit Board, Leave Lobby and Quit
 retain their existing controls.
 
 **Shared bonus upgrades.** The controller owns a pool of two Boosters, one Cannon
-and one Freight Pod for 2–4 players; for 5–6 it owns two of each. A free choice
+and one Freight Pod for 2ï¿½4 players; for 5ï¿½6 it owns two of each. A free choice
 adds one to configured equipment, consuming one pool piece. Caps are six Boosters,
 six Cannons and five Freight Pods. The phase-aware panel displays the remaining
 pool and the local player's equipment. Exhausted or capped choices are disabled.
@@ -585,11 +585,11 @@ Configured resource amounts are frozen setup instructions and are materialized
 once, together with the random cards, at the final grant.
 
 `HostResourceReserve` exists only in the host's `LanLobby::Impl`. It constructs
-and shuffles a finite deck with eight of each `ResourceCard` for 2–4 players or
-twelve of each for 5–6. Exactly three cards per player are drawn without
+and shuffles a finite deck with eight of each `ResourceCard` for 2ï¿½4 players or
+twelve of each for 5ï¿½6. Exactly three cards per player are drawn without
 replacement in the original order and added to configured resources. The
 remaining 40-minus-dealt or 60-minus-dealt cards stay on the host. This reserve
-is separate from the ordinary face-up supply; full supply accounting is deferred.
+is separate from the ordinary face-up supply; finite ordinary supply accounting is now implemented (see docs/turn-flow.md).
 
 The reserve uses a persistent, separately seeded `mt19937`. Default initialization
 uses fresh `std::random_device` entropy, independent of the displayed public
@@ -611,21 +611,21 @@ public snapshot is staged until its private hand validates; only then does
 directly from authoritative state. Opponents' exact cards are absent from client
 memory and UI; only public counts appear.
 
-**Fame and completion.** Each player receives one fame medal piece for 2–4 players
-or three for 5–6. Fame points are integer division by two; they are separate from
+**Fame and completion.** Each player receives one fame medal piece for 2ï¿½4 players
+or three for 5ï¿½6. Fame points are integer division by two; they are separate from
 physical pieces and added once to settlement points. Completion validates the
 expected colonies, exactly one spaceport and ship per player, unique valid ship
 identities/launch nodes, resolved legal bonuses, bounded equipment and a single
 starting grant. The ready screen shows the original first player, settlements,
 ship type, equipment, own resource types/counts, public card counts, fame and VP.
 A default two-player Classic setup has two colonies, one port, one ship, one
-bonus, three cards, one medal and four VP per player. No victory evaluation,
-dice, production, trading, building or movement runs. Five/six-player Pilot 1/
-Pilot 2 mechanics remain explicit future turn-system work.
+bonus, three cards, one medal and four VP per player. Turn gameplay now follows
+setup, including dice, production and both pilots in five/six-player matches.
+Trading, building, movement and victory evaluation remain out of scope.
 
 Leaving/disconnecting clears ships, public/private player state, the reserve,
 pending ready snapshots and requests. Restart builds fresh state. CSF8 and older
-peers cannot join CSF9 discovery or TCP traffic.
+peers cannot join CSF10 discovery or TCP traffic.
 
 Files added for this milestone:
 
@@ -657,3 +657,10 @@ Captured UI previews include `build/seeded-match.png`,
 software-renderer tests, not manual F5/F7 or real multi-computer acceptance tests.
 No VS Code shortcuts, board JSON/layout, sector catalog or BoardEditor features
 are changed by this milestone.
+
+
+## Multiplayer turns and production
+
+See [turn-flow documentation](docs/turn-flow.md) for the controller, finite resource
+accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF10 messages, controls,
+tests, and the explicit reserve-shortage clarification still needed.

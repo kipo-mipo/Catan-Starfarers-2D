@@ -11,6 +11,10 @@ Button::Button(SDL_FRect bounds, std::string text, ButtonColors colors)
 
 void Button::setBounds(SDL_FRect newBounds)
 {
+    // Layout may run every frame. An unchanged rectangle must preserve an
+    // in-progress mouse press until the release arrives in a later frame.
+    if (bounds.x == newBounds.x && bounds.y == newBounds.y
+        && bounds.w == newBounds.w && bounds.h == newBounds.h) return;
     bounds = newBounds;
     hovered = false;
     pressed = false;

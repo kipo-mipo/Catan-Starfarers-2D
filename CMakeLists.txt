@@ -32,11 +32,12 @@ add_executable(MyGame
     src/BoardRenderer.cpp
     src/BoardNodePicker.cpp
     src/StartingColonyPanel.cpp
+    src/TurnPanel.cpp
     src/BoardSelectionPanel.cpp
 )
 
 add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp src/BoardState.cpp
-    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp)
+    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp src/MatchTurnController.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
 target_include_directories(MyGame PRIVATE
@@ -88,6 +89,7 @@ add_library(MatchSetup src/SectorCatalog.cpp src/MatchSetup.cpp src/MatchSetupSe
 target_include_directories(MatchSetup PUBLIC include)
 target_include_directories(MatchSetup SYSTEM PRIVATE external/json)
 target_link_libraries(MatchSetup PUBLIC BoardCore)
+target_link_libraries(GameLogic PUBLIC MatchSetup)
 target_link_libraries(LanLobby PUBLIC MatchSetup)
 if(MSVC)
     target_compile_options(MatchSetup PRIVATE /W4 /permissive-)
@@ -132,6 +134,10 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(MatchTurnTests tests/MatchTurnTests.cpp)
+    target_link_libraries(MatchTurnTests PRIVATE GameLogic)
+    add_test(NAME MatchTurnTests COMMAND MatchTurnTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json")
     add_executable(StartingSetupTests tests/StartingSetupTests.cpp)
     target_link_libraries(StartingSetupTests PRIVATE GameLogic)
     add_test(NAME StartingSetupTests COMMAND StartingSetupTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json")
@@ -159,7 +165,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/seeded-board.png")
     add_executable(GameBoardIntegrationTests tests/GameBoardIntegrationTests.cpp
         src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
-        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp)
+        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp)
     target_link_libraries(GameBoardIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
     add_test(NAME GameBoardIntegrationTests COMMAND GameBoardIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards" "${CMAKE_CURRENT_BINARY_DIR}/seeded-match.png")
     set_tests_properties(GameBoardIntegrationTests PROPERTIES TIMEOUT 40)

@@ -128,6 +128,7 @@ void Game::handleEvents()
             boardRenderer.handleEvent(event, boardViewport);
             if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, boardViewport);
             colonyPanel.handleEvent(event, lobby, matchBoard.data()->topology, boardRenderer, boardViewport);
+            turnPanel.handleEvent(event, lobby);
         }
         if (!lobby.matchStarted())
         {
@@ -157,6 +158,7 @@ void Game::update(float /* deltaTime */)
     {
         initializedMatchId = lobby.matchId();
         colonyPanel.reset();
+        turnPanel.reset();
         // The same validated host snapshot initializes the host and every client.
         gameRules.emplace(lobby.settings());
         if (lobby.selectedBoard() && matchBoard.load(*lobby.selectedBoard()))
@@ -169,6 +171,7 @@ void Game::update(float /* deltaTime */)
         matchBoard.reset();
         boardRenderer.reset();
         colonyPanel.reset();
+        turnPanel.reset();
         fitButton.setBounds({80, 430, 400, 56});
     }
 
@@ -185,6 +188,15 @@ void Game::update(float /* deltaTime */)
     }
     if (lobby.matchStarted()) identityPanel.cancelInteraction(window);
     colonyPanel.update(lobby);
+    turnPanel.update(lobby);
+    if (lobby.turn())
+    {
+        fitButton.setBounds({80,650,125,40}); leaveButton.setBounds({215,650,125,40}); quitButton.setBounds({350,650,130,40});
+    }
+    else
+    {
+        fitButton.setBounds({80,430,400,56}); leaveButton.setBounds({80,510,400,64}); quitButton.setBounds({80,590,400,64});
+    }
 }
 
 void Game::render()
@@ -277,6 +289,7 @@ void Game::renderMatch()
         boardRenderer.render(renderer, data->definition, data->topology, boardViewport,
                              lobby.matchSetup() ? &*lobby.matchSetup() : nullptr);
         colonyPanel.render(renderer, lobby, boardRenderer, boardViewport);
+        turnPanel.render(renderer, lobby);
         fitButton.render(renderer);
     }
     else
@@ -299,6 +312,7 @@ void Game::shutdown()
     matchBoard.reset();
     boardRenderer.reset();
     colonyPanel.reset();
+    turnPanel.reset();
     gameRules.reset();
     identityPanel.cancelInteraction(window);
 

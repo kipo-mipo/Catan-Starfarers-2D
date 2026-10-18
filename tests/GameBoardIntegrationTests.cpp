@@ -359,6 +359,65 @@ struct GameBoardIntegrationTest
             }
         };
         playDraft();
+        const auto clickAcrossFrames = [&](Game& view, float x, float y) {
+            SDL_Event e{}; e.type = SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button = SDL_BUTTON_LEFT;
+            e.button.windowID = SDL_GetWindowID(view.window);
+            SDL_RenderCoordinatesToWindow(view.renderer,x,y,&e.button.x,&e.button.y);
+            SDL_PushEvent(&e); view.handleEvents(); view.update(0.016f);
+            e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e); view.handleEvents();
+        };
+        const auto frozenPieces = game.lobby.colonyDraft()->boardState();
+        for (int round = 1; round <= 4; ++round)
+        {
+            check(game.lobby.turn() && peer.turn(), "Both Game interfaces have turn state");
+            Game& actor = game.lobby.localPlayerId() == game.lobby.turn()->pilot1() ? game : otherGame;
+            const auto revision = game.lobby.colonyDraft()->revision();
+            clickAcrossFrames(actor,200,365);
+            pump([&] { return game.lobby.colonyDraft()->revision() > revision && peer.colonyDraft()->revision() > revision; });
+            check(game.lobby.turn()->die1() == peer.turn()->die1() && game.lobby.turn()->die2() == peer.turn()->die2(), "Both Game windows show identical dice");
+            while (!game.lobby.turn()->pendingDiscards().empty())
+            {
+                const auto [id, required] = *game.lobby.turn()->pendingDiscards().begin();
+                Game& discarder = id == game.lobby.localPlayerId() ? game : otherGame;
+                int left = required;
+                for (int type=0;type<5 && left;++type)
+                {
+                    const int n = std::min(left,discarder.lobby.colonyDraft()->privateHand(id)->at(type));
+                    for (int i=0;i<n;++i) clickAcrossFrames(discarder,450,230.0f+24*type);
+                    left -= n;
+                }
+                const auto before = game.lobby.colonyDraft()->revision();
+                clickAcrossFrames(discarder,200,365);
+                pump([&] { return game.lobby.colonyDraft()->revision()>before && peer.colonyDraft()->revision()>before; });
+            }
+            if (game.lobby.turn()->step()==ProductionStep::Steal)
+            {
+                const auto roster=actor.lobby.roster();
+                for (std::size_t i=0;i<roster.size();++i)
+                    if (roster[i].id != actor.lobby.localPlayerId() && actor.lobby.colonyDraft()->players().at(roster[i].id).resourceCount)
+                    { clickAcrossFrames(actor,200,226.0f+19*static_cast<float>(i)); break; }
+                pump([&] { return game.lobby.turn()->phase()==TurnPhase::TradeAndBuild && peer.turn()->phase()==TurnPhase::TradeAndBuild; });
+            }
+            check(game.lobby.turn()->phase()==TurnPhase::TradeAndBuild,"Production finishes in Game UI");
+            if (preview && round == 1)
+            {
+                actor.render(); auto* frame = SDL_RenderReadPixels(actor.renderer,nullptr);
+                check(frame && SDL_SavePNG(frame,(std::string(preview)+"-production.png").c_str()),"Save production UI"); SDL_DestroySurface(frame);
+            }
+            clickAcrossFrames(actor,200,365);
+            pump([&] { return game.lobby.turn()->phase()==TurnPhase::Flight && peer.turn()->phase()==TurnPhase::Flight; });
+            clickAcrossFrames(actor,200,365);
+            pump([&] { return game.lobby.turn()->turnNumber()==round+1 && peer.turn()->turnNumber()==round+1; });
+            check(game.lobby.colonyDraft()->boardState()==frozenPieces && peer.colonyDraft()->boardState()==frozenPieces,"Turn controls preserve all ship positions");
+        }
+        const auto origin = game.boardRenderer.toScreen({0,0},Game::boardViewport);
+        SDL_Event zoom{}; zoom.type=SDL_EVENT_MOUSE_WHEEL; zoom.wheel.mouse_x=700; zoom.wheel.mouse_y=300; zoom.wheel.y=2;
+        game.boardRenderer.handleEvent(zoom,Game::boardViewport);
+        clickAcrossFrames(game,140,670);
+        const auto fitted = game.boardRenderer.toScreen({0,0},Game::boardViewport);
+        check(std::abs(origin.x-fitted.x)<0.01 && std::abs(origin.y-fitted.y)<0.01,"Fit Board works across update frames during turns");
+        clickAcrossFrames(otherGame,410,670);
+        check(!otherGame.running,"Quit works across update frames during turns");
         game.render();
         otherGame.render();
         const SDL_Rect boardPixels{500, 110, 760, 590};
@@ -383,7 +442,8 @@ struct GameBoardIntegrationTest
         }
 
         // A peer departure ends the match and returns the remaining host to its lobby.
-        peer.leave();
+        clickAcrossFrames(otherGame,275,670);
+        check(peer.state()==LanLobby::State::Idle,"Leave Lobby works across update frames during turns");
         pump([&] { return !game.gameRules && game.lobby.roster().size() == 1; });
         check(game.settingsPanel.placementPreview()->playerCount == 1 && !game.settingsPanel.placementPreview()->valid,
             "Preview refreshes when a player leaves");
@@ -445,7 +505,7 @@ struct GameBoardIntegrationTest
         game.render();
 
         // Use the actual Leave Lobby button event path for the final departure.
-        click(100, 530);
+        clickAcrossFrames(game,275,670);
         game.update(0.005f);
         check(game.lobby.state() == LanLobby::State::Idle && !game.matchBoard.data() && !game.gameRules,
               "Leave button returns to idle lobby and unloads the board");

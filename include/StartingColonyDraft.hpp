@@ -63,6 +63,7 @@ public:
         const StartingPlacementResult& plan, const std::vector<int>& roster, const GameSettings& settings = {});
     bool extends(const StartingColonyDraft& previous) const;
 private:
+    friend class MatchTurnController; // Rules transact against this single authoritative owner.
     BoardState board_;
     MatchSetupPhase phase_ = MatchSetupPhase::StartingColonies;
     std::uint64_t revision_ = 0; // Accepted actions, not the number of occupied nodes.

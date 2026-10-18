@@ -152,7 +152,6 @@ void StartingColonyDraft::finishPublicGrants()
         player.resourceCount += 3;
         player.fameMedalPieces = plan_.playerCount <= 4 ? 1 : 3;
     }
-    // TODO: 5–6 player Pilot 1/Pilot 2 belongs to the future turn system.
     phase_ = MatchSetupPhase::ReadyForFirstTurn;
     ++revision_;
 }
@@ -169,6 +168,9 @@ bool StartingColonyDraft::dealStartingResources(HostResourceReserve& reserve, st
     try
     {
         next.finishPublicGrants();
+        auto configured = configuredHand();
+        for (int& count : configured) count *= plan_.playerCount;
+        remaining.takeSupply(configured);
         for (int id : order_)
         {
             auto hand = configuredHand();
@@ -190,8 +192,10 @@ bool StartingColonyDraft::applyPrivateHand(int playerId, const ResourceHand& han
 {
     if (phase_ != MatchSetupPhase::ReadyForFirstTurn || !players_.contains(playerId)) return false;
     const auto configured = configuredHand();
+    const bool initial = revision_ == static_cast<std::uint64_t>(plan_.totalPlacements + 3 * plan_.playerCount + 1);
     for (std::size_t type = 0; type < hand.size(); ++type)
-        if (hand[type] < configured[type] || hand[type] > configured[type] + 3) return false;
+        if (hand[type] < 0 || hand[type] > (plan_.playerCount <= 4 ? 20 : 28)
+            || (initial && (hand[type] < configured[type] || hand[type] > configured[type] + 3))) return false;
     if (handSize(hand) != players_.at(playerId).resourceCount) return false;
     if (const auto* old = privateHand(playerId); old && *old != hand) return false;
     privateHands_[playerId] = hand;

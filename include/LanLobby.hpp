@@ -6,6 +6,7 @@
 #include "MatchSetup.hpp"
 #include "StartingPlacement.hpp"
 #include "StartingColonyDraft.hpp"
+#include "MatchTurnController.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -60,6 +61,8 @@ public:
     bool requestStartingShip(ShipType type, board::VertexCoord node);
     bool requestStartingBonus(ShipUpgrade upgrade);
     bool requestSkipBonus();
+    const std::optional<MatchTurnController>& turn() const;
+    bool requestTurnAction(TurnAction action, int target = 0, const ResourceHand& discard = {});
     bool placementPending() const;
     const std::string& placementError() const;
     State state() const;
