@@ -4,6 +4,7 @@
 #include "StartingPlacement.hpp"
 #include "MatchPlayerState.hpp"
 #include "HostResourceReserve.hpp"
+#include "TradeAndBuildRules.hpp"
 #include "board/BoardTopology.hpp"
 #include <cstdint>
 #include <iosfwd>
@@ -43,6 +44,9 @@ public:
     std::string spaceportRejection(int playerId, board::VertexCoord node) const;
     bool upgradeStartingSpaceport(int playerId, board::VertexCoord node, std::string& error);
     std::vector<board::VertexCoord> legalLaunchSites(int playerId) const;
+    std::vector<board::VertexCoord> constructionSites(int playerId) const;
+    std::string constructionRejection(int playerId, ShipBuildRequest, const ResourceHand&) const;
+    int builtShipCount() const;
     std::string shipRejection(int playerId, ShipType type, board::VertexCoord node) const;
     bool deployStartingShip(int playerId, ShipType type, board::VertexCoord node, std::string& error);
     std::string bonusRejection(int playerId, std::optional<ShipUpgrade> upgrade) const;
@@ -65,6 +69,7 @@ public:
     bool extends(const StartingColonyDraft& previous) const;
 private:
     friend class MatchTurnController; // Rules transact against this single authoritative owner.
+    friend struct ShipConstructionTestAccess;
     BoardState board_;
     MatchSetupPhase phase_ = MatchSetupPhase::StartingColonies;
     std::uint64_t revision_ = 0; // Accepted actions, not the number of occupied nodes.
@@ -80,4 +85,5 @@ private:
     bool launchFeasible(std::optional<board::VertexCoord> extraPort = std::nullopt,
         std::optional<board::VertexCoord> blocked = std::nullopt, int deployingPlayer = 0) const;
     void finishPublicGrants();
+    void constructShip(int playerId, ShipBuildRequest, int turn, std::uint64_t revision);
 };

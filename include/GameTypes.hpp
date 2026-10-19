@@ -52,5 +52,9 @@ struct Ship
     int ownerPlayerId = 0;
     ShipType type = ShipType::Colony;
     board::VertexCoord position;
+    // Zero identifies frozen starting deployment. Gameplay construction records
+    // its authoritative turn/revision; this does not delay future flight eligibility.
+    int builtTurn = 0;
+    std::uint64_t builtRevision = 0;
     bool operator==(const Ship&) const = default;
 };

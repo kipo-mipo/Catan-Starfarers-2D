@@ -5,6 +5,8 @@
 #include "board/BoardTopology.hpp"
 
 // Ordinary outward neighbors of a planetary colony site. No wormhole edges.
+std::vector<board::VertexCoord> spaceportLaunchSites(const board::BoardDefinition& definition,
+    const board::BoardTopology& topology, board::VertexCoord spaceport);
 std::vector<board::VertexCoord> startingLaunchSites(const board::BoardDefinition& definition,
     const board::BoardTopology& topology, board::VertexCoord spaceport);
 

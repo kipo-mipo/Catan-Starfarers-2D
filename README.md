@@ -50,7 +50,7 @@ reloaded, never midway through a match.
 
 `LanLobby` owns the accepted definition without SDL dependencies. Only its host
 match-start path reads the sector catalog; board browsing stays in the UI.
-`BoardSelectionPanel` handles local browsing and errors. The `CSF11` protocol
+`BoardSelectionPanel` handles local browsing and errors. The `CSF12` protocol
 sends a bounded, hex-encoded JSON board packet only when the selection changes
 or a player joins, followed by a lobby snapshot identifying its revision.
 Clients validate the board and commit it with that snapshot before starting.
@@ -191,7 +191,7 @@ are outside the recommendation but still valid within the hard caps.
 Clients receive the settings with membership and the start flag in one validated
 snapshot. Leaving the lobby or losing the host resets settings to defaults.
 A departure during a match returns the remaining players to the lobby, retaining
-the host's choices for the next start. The wire version is now `CSF11`; all players
+the host's choices for the next start. The wire version is now `CSF12`; all players
 must use the updated executable.
 
 Starting colony placement defaults to **Classic**, with a saved Custom round
@@ -224,14 +224,14 @@ one spaceport, and rounds plus one victory points (plus one fame VP for 5�6 pl
 VP at or above the target show advisories without changing rules or blocking an
 otherwise valid plan. With no selected board the preview is unavailable.
 
-CSF11 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
+CSF12 appends explicit mode (0 Classic, 1 Fill Evenly, 2 Custom Rounds) and custom
 round count fields after the original nine numeric fields and before identities
 in STATE. Receivers reject malformed enums and out-of-range integers before
 committing a snapshot, and validate placement capacity for a started match using
 the transferred board. Incompatible lobby settings are accepted without dropping
 clients. Late joins receive the full settings; settings freeze during a match.
 The original numeric wire order remains stable; placement fields are separate
-from slider metadata. CSF5 peers are incompatible with CSF11 discovery/traffic.
+from slider metadata. CSF5 peers are incompatible with CSF12 discovery/traffic.
 
 No pieces, ownership, node picking, upgrades, or placement turns are created.
 The next milestone can consume `roundsPerPlayer` and `sites` to validate placement
@@ -359,7 +359,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The incompatible wire extension uses **CSF11** for discovery and TCP messages, so
+The incompatible wire extension uses **CSF12** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <resolved JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Resolved JSON is limited to 128 KiB, 64 sectors, three planets per
@@ -420,7 +420,7 @@ discovery, combat, player-to-player trading, and new victory rules remain unimpl
 | --- | --- |
 | New `include/SectorCatalog.hpp`, `src/SectorCatalog.cpp`, `src/SetupJson.hpp` | Typed catalog, physical discs, strict JSON helpers and loading. |
 | New `include/MatchSetup.hpp`, `src/MatchSetup.cpp`, `src/MatchSetupSerializer.cpp` | Resolved data, geometry, seeded generation, bounded serialization. |
-| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF11 transfer and lifecycle. |
+| `include/LanLobby.hpp`, `src/LanLobby.cpp` | Host generation, fixed seed, CSF12 transfer and lifecycle. |
 | `include/BoardRenderer.hpp`, `src/BoardRenderer.cpp`, `include/Game.hpp`, `src/Game.cpp` | Revealed sector graphics, legend, seed, setup errors, game integration. |
 | New `tests/MatchSetupTests.cpp`, `tests/LanMatchProtocolTests.cpp` | Setup/rendering checks and adversarial socket protocol checks. |
 | `tests/LanLobbyTests.cpp`, `tests/GameBoardIntegrationTests.cpp`, `tests/BoardTests.cpp` | Restart/synchronization coverage, two-window rendering, removal of dependencies on absent sample files. |
@@ -466,7 +466,7 @@ Only the host shuffles. Clients receive the actual order. A fixed seed repeats
 the order on the same standard-library implementation; cross-platform shuffle
 equivalence is unnecessary because the chosen order is transmitted.
 
-CSF11 uses these bounded TCP messages (all require the CSF11 prefix):
+CSF12 uses these bounded TCP messages (all require the CSF12 prefix):
 
 ```text
 PLACE <matchId> <expectedSetupRevision> <actionId> <vertexX> <vertexY>
@@ -621,12 +621,12 @@ ship type, equipment, own resource types/counts, public card counts, fame and VP
 A default two-player Classic setup has two colonies, one port, one ship, one
 bonus, three cards, one medal and four VP per player. Turn gameplay now follows
 setup, including dice, production and both pilots in five/six-player matches.
-Supply trading and paid mothership upgrades are now available during Trade & Build.
-Other construction, movement and victory evaluation remain out of scope.
+Supply trading, paid mothership upgrades and ship construction are available during Trade & Build.
+Settlement construction, movement and victory evaluation remain out of scope.
 
 Leaving/disconnecting clears ships, public/private player state, the reserve,
-pending ready snapshots and requests. Restart builds fresh state. CSF10 and older
-peers cannot join CSF11 discovery or TCP traffic.
+pending ready snapshots and requests. Restart builds fresh state. CSF11 and older
+peers cannot join CSF12 discovery or TCP traffic.
 
 Files added for this milestone:
 
@@ -663,7 +663,7 @@ are changed by this milestone.
 ## Multiplayer turns and production
 
 See [turn-flow documentation](docs/turn-flow.md) for the controller, finite resource
-accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF11 messages, controls,
+accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF12 messages, controls,
 tests, and the explicit reserve-shortage clarification still needed.
 
 
@@ -683,5 +683,27 @@ opponent counts/equipment and ordinary supply stay visible above the tabs.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF11**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF12**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
+
+## Building Colony Ships and Trade Ships
+
+Open **Ships** during your Trade & Build opportunity, choose a type, select a
+highlighted spaceport launch site and confirm. A Colony Ship costs 1 Ore, 1 Fuel,
+1 Carbon and 1 Food; a Trade Ship costs 1 Ore, 1 Fuel and 2 Goods. Payments return
+to ordinary supply. Construction uses the existing host-authoritative board and
+renderer, with stable host-assigned IDs and atomic public/private synchronization.
+
+The starting ship counts against three transport pieces. Colony cargo shares
+nine colony pieces with settlements; Trade Ship cargo uses the seven station
+pieces. Custom setups above normal stock remain valid but cannot buy more
+colony cargo. Only open outward sites at owned spaceports are legal.
+
+With one spaceport and no movement yet, the starting ship leaves only one open
+launch site: usually only one additional ship fits, even with a third transport
+available. Multiple purchases are supported whenever both stock and sites permit.
+Skip Flight preserves all positions. Movement, founding and new spaceports are
+not implemented here.
+
+See [ship construction documentation](docs/ship-construction.md) for the physical
+piece model, rules, serializer/protocol changes, file list, tests and limitations.

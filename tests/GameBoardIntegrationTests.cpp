@@ -161,6 +161,9 @@ struct GameBoardIntegrationTest
         std::filesystem::remove(mapFile);
         std::filesystem::remove(alternativeFile);
         std::filesystem::remove(invalidFile);
+        auto shipSettings=game.lobby.settings();
+        shipSettings.startingOre=shipSettings.startingFuel=shipSettings.startingCarbon=shipSettings.startingFood=shipSettings.startingGoods=2;
+        check(game.lobby.setSettings(shipSettings),"Configure construction UI resources");
         check(game.lobby.startMatch(42), "Start host match");
         pump([&] { return peer.matchStarted() && game.matchBoard.data().has_value(); });
         check(game.lobby.matchSetup() == peer.matchSetup() && peer.matchSetup()->seed == 42, "Match setup and seed agree");
@@ -366,8 +369,8 @@ struct GameBoardIntegrationTest
             SDL_PushEvent(&e); view.handleEvents(); view.update(0.016f);
             e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e); view.handleEvents();
         };
-        const auto frozenPieces = game.lobby.colonyDraft()->boardState();
-        int uiTrades = 0, uiPurchases = 0;
+        auto frozenPieces = game.lobby.colonyDraft()->boardState();
+        int uiTrades = 0, uiPurchases = 0, uiShips = 0;
         for (int round = 1; round <= 4; ++round)
         {
             check(game.lobby.turn() && peer.turn(), "Both Game interfaces have turn state");
@@ -383,7 +386,7 @@ struct GameBoardIntegrationTest
                 int left = required;
                 for (int type=0;type<5 && left;++type)
                 {
-                    const int n = std::min(left,discarder.lobby.colonyDraft()->privateHand(id)->at(type));
+                    const int n = std::min(left,std::max(0,discarder.lobby.colonyDraft()->privateHand(id)->at(type)-1));
                     for (int i=0;i<n;++i) clickAcrossFrames(discarder,450,230.0f+24*type);
                     left -= n;
                 }
@@ -402,6 +405,52 @@ struct GameBoardIntegrationTest
             check(game.lobby.turn()->phase()==TurnPhase::TradeAndBuild,"Production finishes in Game UI");
             const int id = actor.lobby.localPlayerId();
             const auto report = actor.lobby.turn()->report();
+            clickAcrossFrames(actor,325,433); // Ships tab.
+            check(actor.turnPanel.selectingShips(actor.lobby),"Ships tab activates board selection");
+            const auto beforeSelect=actor.lobby.colonyDraft()->revision();
+            clickAcrossFrames(actor,200,614);
+            check(actor.lobby.colonyDraft()->revision()==beforeSelect,"No-node confirmation disabled");
+            const auto launchSites=actor.lobby.colonyDraft()->constructionSites(id);
+            if (!launchSites.empty())
+            {
+                SDL_Event zoom{}; zoom.type=SDL_EVENT_MOUSE_WHEEL; zoom.wheel.mouse_x=850; zoom.wheel.mouse_y=350; zoom.wheel.y=1;
+                actor.boardRenderer.handleEvent(zoom,Game::boardViewport);
+                SDL_Event pan{}; pan.type=SDL_EVENT_MOUSE_BUTTON_DOWN; pan.button.button=SDL_BUTTON_MIDDLE; pan.button.x=850; pan.button.y=350;
+                actor.boardRenderer.handleEvent(pan,Game::boardViewport);
+                pan.type=SDL_EVENT_MOUSE_MOTION; pan.motion.x=865; pan.motion.y=360; pan.motion.xrel=15; pan.motion.yrel=10;
+                actor.boardRenderer.handleEvent(pan,Game::boardViewport);
+                pan.type=SDL_EVENT_MOUSE_BUTTON_UP; pan.button.button=SDL_BUTTON_MIDDLE; actor.boardRenderer.handleEvent(pan,Game::boardViewport);
+                const auto node=launchSites.front();
+                const auto point=actor.boardRenderer.toScreen(BoardRenderer::world(node),Game::boardViewport);
+                clickAcrossFrames(actor,static_cast<float>(point.x),static_cast<float>(point.y));
+                check(actor.lobby.colonyDraft()->revision()==beforeSelect,"Selecting construction node alone never purchases");
+                for (auto type : {ShipType::Trade,ShipType::Colony})
+                {
+                    clickAcrossFrames(actor,type==ShipType::Colony?160.0f:370.0f,495);
+                    const auto before=actor.lobby.colonyDraft()->revision();
+                    const bool allowed=actor.lobby.colonyDraft()->constructionRejection(id,{type,node},*actor.lobby.colonyDraft()->privateHand(id)).empty();
+                    if (preview && uiShips==0)
+                    {
+                        actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
+                        check(frame && SDL_SavePNG(frame,(std::string(preview)+"-ships.png").c_str()),"Save ship selection UI"); SDL_DestroySurface(frame);
+                    }
+                    clickAcrossFrames(actor,200,614);
+                    if (!allowed) { check(actor.lobby.colonyDraft()->revision()==before && !actor.lobby.placementPending(),"Illegal or unaffordable ship confirmation disabled"); continue; }
+                    if(actor.lobby.state()==LanLobby::State::Joined) clickAcrossFrames(actor,200,614);
+                    pump([&] { return game.lobby.colonyDraft()->revision()==before+1 && peer.colonyDraft()->revision()==before+1; });
+                    check(actor.lobby.colonyDraft()->boardState().shipAt(node)->type==type,"Selected ship type rendered from authoritative board");
+                    clickAcrossFrames(actor,200,614);
+                    check(actor.lobby.colonyDraft()->revision()==before+1 && !actor.lobby.placementPending(),"Accepted build clears selection");
+                    ++uiShips; frozenPieces=actor.lobby.colonyDraft()->boardState();
+                    if(preview)
+                    {
+                        actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
+                        check(frame && SDL_SavePNG(frame,(std::string(preview)+"-built-ship.png").c_str()),"Save ship feedback"); SDL_DestroySurface(frame);
+                    }
+                    break;
+                }
+                actor.boardRenderer.fit(actor.matchBoard.data()->topology,Game::boardViewport);
+            }
             const auto selectTrade = [&](int offered,int requested) {
                 clickAcrossFrames(actor,120,433); // Supply tab.
                 clickAcrossFrames(actor,110.0f + offered*81,485);
@@ -425,7 +474,7 @@ struct GameBoardIntegrationTest
                     check(actor.lobby.colonyDraft()->privateHand(id)->at(offered)==hand[offered]-supplyTradeRate(choice.offered),"UI uses correct exchange rate");
                     traded=true; ++uiTrades;
                 }
-            clickAcrossFrames(actor,270,433); // Upgrade tab.
+            clickAcrossFrames(actor,225,433); // Upgrade tab.
             for (int i=0;i<3;++i)
             {
                 const auto upgrade = static_cast<ShipUpgrade>(i); const auto before = actor.lobby.colonyDraft()->revision();
@@ -472,6 +521,7 @@ struct GameBoardIntegrationTest
             check(game.lobby.colonyDraft()->boardState()==frozenPieces && peer.colonyDraft()->boardState()==frozenPieces,"Turn controls preserve all ship positions");
         }
         check(uiTrades > 0 && uiPurchases > 0,"SDL exercised supply trading and paid upgrades");
+        check(uiShips > 0,"SDL exercised confirmed ship construction");
         const auto origin = game.boardRenderer.toScreen({0,0},Game::boardViewport);
         SDL_Event zoom{}; zoom.type=SDL_EVENT_MOUSE_WHEEL; zoom.wheel.mouse_x=700; zoom.wheel.mouse_y=300; zoom.wheel.y=2;
         game.boardRenderer.handleEvent(zoom,Game::boardViewport);

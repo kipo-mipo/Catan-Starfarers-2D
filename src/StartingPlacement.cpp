@@ -10,6 +10,12 @@
 std::vector<board::VertexCoord> startingLaunchSites(const board::BoardDefinition& definition,
     const board::BoardTopology& topology, board::VertexCoord spaceport)
 {
+    return spaceportLaunchSites(definition, topology, spaceport);
+}
+
+std::vector<board::VertexCoord> spaceportLaunchSites(const board::BoardDefinition& definition,
+    const board::BoardTopology& topology, board::VertexCoord spaceport)
+{
     const auto* port = topology.findNode(spaceport);
     if (!port) return {};
     std::set<board::VertexCoord> centers;
@@ -17,7 +23,6 @@ std::vector<board::VertexCoord> startingLaunchSites(const board::BoardDefinition
     for (const auto& sector : definition.sectors)
     {
         centers.insert(sector.node);
-        if (sector.type != board::SectorType::StartingPlanet) continue;
         const auto* center = topology.findNode(sector.node);
         if (!center || center->hexes.size() != 3
             || std::find(port->neighbors.begin(), port->neighbors.end(), center->id) == port->neighbors.end()) continue;

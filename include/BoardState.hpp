@@ -26,9 +26,13 @@ public:
     bool shipOccupied(board::VertexCoord node) const { return shipAt(node) != nullptr; }
     int shipCount(int playerId) const;
     int shipCount(int playerId, ShipType type) const;
+    std::uint32_t nextShipId() const { return nextShipId_; }
     bool operator==(const BoardState&) const = default;
 private:
     friend class StartingColonyDraft;
+    friend struct ShipConstructionTestAccess; // Tests for future stock release without adding gameplay actions.
     std::map<board::VertexCoord, Settlement> settlements_;
     std::map<std::uint32_t, Ship> ships_;
+    std::uint32_t nextShipId_ = 1; // Never derived from active occupancy, even after future removal.
+    void addShip(int owner, ShipType type, board::VertexCoord node, int turn = 0, std::uint64_t revision = 0);
 };

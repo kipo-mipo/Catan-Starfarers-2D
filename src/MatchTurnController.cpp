@@ -11,7 +11,7 @@ void require(bool condition, const char* message) { if (!condition) throw std::r
 std::string turnRequestRejection(const TurnRequest& request)
 {
     const int action = static_cast<int>(request.action);
-    if (action < 0 || action > static_cast<int>(TurnAction::BuyMothershipUpgrade)) return "Invalid turn action.";
+    if (action < 0 || action > static_cast<int>(TurnAction::BuildShip)) return "Invalid turn action.";
     if (request.target < 0 || request.target > 6 || (request.action != TurnAction::Steal && request.target)) return "Unexpected steal target.";
     for (int n : request.discard) if (n < 0 || n > 28) return "Invalid discard count.";
     if (request.action != TurnAction::Discard && request.discard != ResourceHand{}) return "Unexpected discard data.";
@@ -19,6 +19,11 @@ std::string turnRequestRejection(const TurnRequest& request)
     if (request.upgrade.has_value() != (request.action == TurnAction::BuyMothershipUpgrade)) return "Unexpected upgrade data.";
     if (request.trade && (!validResource(request.trade->offered) || !validResource(request.trade->requested))) return "Invalid resource type.";
     if (request.upgrade && !validUpgrade(*request.upgrade)) return "Invalid upgrade type.";
+    if (request.shipBuild.has_value() != (request.action == TurnAction::BuildShip)) return "Unexpected ship construction data.";
+    if (request.shipBuild && !validShipType(request.shipBuild->type)) return "Invalid ship type.";
+    constexpr int coordinateLimit = 3 * board::MaxHexCoordinate + 2;
+    if (request.shipBuild && (request.shipBuild->launchNode.x < -coordinateLimit || request.shipBuild->launchNode.x > coordinateLimit
+        || request.shipBuild->launchNode.y < -coordinateLimit || request.shipBuild->launchNode.y > coordinateLimit)) return "Invalid launch coordinate.";
     return {};
 }
 void writeTurnRequest(std::ostream& out, const TurnRequest& request)
@@ -27,7 +32,10 @@ void writeTurnRequest(std::ostream& out, const TurnRequest& request)
     for (int n : request.discard) out << ' ' << n;
     out << ' ' << (request.trade ? static_cast<int>(request.trade->offered) : -1)
         << ' ' << (request.trade ? static_cast<int>(request.trade->requested) : -1)
-        << ' ' << (request.upgrade ? static_cast<int>(*request.upgrade) : -1);
+        << ' ' << (request.upgrade ? static_cast<int>(*request.upgrade) : -1)
+        << ' ' << (request.shipBuild ? static_cast<int>(request.shipBuild->type) : -1)
+        << ' ' << (request.shipBuild ? request.shipBuild->launchNode.x : 0)
+        << ' ' << (request.shipBuild ? request.shipBuild->launchNode.y : 0);
 }
 TurnRequest readTurnRequest(std::istream& in)
 {
@@ -38,6 +46,10 @@ TurnRequest readTurnRequest(std::istream& in)
     require(static_cast<bool>(in >> offered >> requested >> upgrade), "Invalid transaction data.");
     if (offered != -1 || requested != -1) request.trade = SupplyTrade{static_cast<ResourceCard>(offered), static_cast<ResourceCard>(requested)};
     if (upgrade != -1) request.upgrade = static_cast<ShipUpgrade>(upgrade);
+    int shipType = -1; board::VertexCoord node;
+    require(static_cast<bool>(in >> shipType >> node.x >> node.y), "Invalid ship construction data.");
+    if (shipType != -1) request.shipBuild = ShipBuildRequest{static_cast<ShipType>(shipType), node};
+    else require(node.x == 0 && node.y == 0, "Unexpected launch coordinates.");
     const auto error = turnRequestRejection(request);
     if (!error.empty()) throw std::runtime_error(error);
     std::string extra; require(!(in >> extra), "Unexpected action data.");
@@ -171,7 +183,7 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
         --victim[type]; ++state.privateHands_.at(sender)[type]; report_.stolenFrom = target;
         finishProduction(state, reserve);
     }
-    else if (action == TurnAction::TradeWithSupply || action == TurnAction::BuyMothershipUpgrade)
+    else if (action == TurnAction::TradeWithSupply || action == TurnAction::BuyMothershipUpgrade || action == TurnAction::BuildShip)
     {
         require(phase_ == TurnPhase::TradeAndBuild, "Trade & Build is not active.");
         // Both SupplyOnly and SupplyAndPlayers permit these actions.
@@ -185,6 +197,13 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
             if (!error.empty()) throw std::runtime_error(error);
             payment[static_cast<int>(trade.offered)] = supplyTradeRate(trade.offered);
             received[static_cast<int>(trade.requested)] = 1;
+        }
+        else if (action == TurnAction::BuildShip)
+        {
+            const auto error = state.constructionRejection(sender, *request.shipBuild, hand);
+            if (!error.empty()) throw std::runtime_error(error);
+            payment = shipConstructionCost(request.shipBuild->type);
+            state.constructShip(sender, *request.shipBuild, number_, state.revision() + 1);
         }
         else
         {
@@ -342,8 +361,31 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     require(result.transactions_ >= result.turnTransactions_
         && result.turnTransactions_ <= cards * opportunities
         && result.transactions_ - result.turnTransactions_ <= cards * pilots * (result.number_ - 1), "Invalid transaction progression.");
-    require(state.paidUpgradeCount() >= 0 && static_cast<std::uint64_t>(state.paidUpgradeCount()) <= result.transactions_,
+    require(state.paidUpgradeCount() >= 0 && static_cast<std::uint64_t>(state.paidUpgradeCount() + state.builtShipCount()) <= result.transactions_,
         "Equipment exceeds accepted purchases.");
+    std::uint64_t buildsThisTurn = 0;
+    int lastBuildTurn = 0, lastPilotStage = 0;
+    for (const auto& [id, ship] : state.boardState().ships())
+    {
+        if (!ship.builtTurn) continue;
+        require(ship.builtTurn <= result.number_, "Ship built in a future turn.");
+        const int first = result.order_[(ship.builtTurn - 1) % result.order_.size()];
+        const int second = result.pilot2() ? result.order_[(ship.builtTurn + 2) % result.order_.size()] : 0;
+        require(ship.ownerPlayerId == first || ship.ownerPlayerId == second, "Construction by an inactive pilot.");
+        const int stage = ship.ownerPlayerId == first ? 0 : 1;
+        require(ship.builtTurn != lastBuildTurn || stage >= lastPilotStage, "Construction reverses pilot order.");
+        lastBuildTurn = ship.builtTurn; lastPilotStage = stage;
+        const auto earliest = initial + static_cast<std::uint64_t>(ship.builtTurn - 1) * (result.pilot2() ? 5 : 3) + 2;
+        require(ship.builtRevision >= earliest, "Construction revision precedes its turn.");
+        if (ship.builtTurn == result.number_)
+        {
+            ++buildsThisTurn;
+            require(opportunities && (ship.ownerPlayerId == first || opportunities == 2), "Construction before pilot opportunity.");
+        }
+    }
+    require(buildsThisTurn <= result.turnTransactions_
+        && static_cast<std::uint64_t>(state.builtShipCount()) - buildsThisTurn <= result.transactions_ - result.turnTransactions_,
+        "Ships exceed construction transactions.");
     require(state.revision() >= minimum + result.transactions_ && state.revision() <= maximum + result.transactions_,
         "Turn number exceeds accepted action history.");
     if (waiting)
@@ -407,8 +449,14 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     if (!extends(previous) || !state.extends(previousState)) return false;
     const auto transactions = transactions_ - previous.transactions_;
     const int purchases = state.paidUpgradeCount() - previousState.paidUpgradeCount();
+    const int builds = state.builtShipCount() - previousState.builtShipCount();
     if (transactions > state.revision() - previousState.revision() || purchases < 0
-        || static_cast<std::uint64_t>(purchases) > transactions) return false;
+        || builds < 0 || static_cast<std::uint64_t>(purchases + builds) > transactions) return false;
+    for (const auto& [id, ship] : state.boardState().ships())
+        if (!previousState.boardState().findShip(id)
+            && (ship.builtTurn < previous.number_ || (ship.builtTurn == previous.number_
+                && (previous.phase_ == TurnPhase::Flight || (previous.phase_ == TurnPhase::TradeAndBuild
+                    && previous.pilotStage_ == 1 && ship.ownerPlayerId == previous.pilot1()))))) return false;
     if (number_ != previous.number_) return true;
     const bool pilot1MayBuy = previous.phase_ < TurnPhase::TradeAndBuild
         || (previous.phase_ == TurnPhase::TradeAndBuild && previous.decisionPlayer() == pilot1());
@@ -418,11 +466,19 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     for (const auto& [id, player] : state.players())
     {
         const auto& old = previousState.players().at(id);
-        if (player.equipment != old.equipment
+        if ((player.equipment != old.equipment || state.boardState().shipCount(id) != previousState.boardState().shipCount(id))
             && ((id != pilot1() || !pilot1MayBuy) && (id != pilot2() || !pilot2MayBuy))) return false;
         oldHandCount += old.resourceCount; newHandCount += player.resourceCount;
         if (previous.step_ == ProductionStep::Complete && player.resourceCount != old.resourceCount
             && ((id != pilot1() || !pilot1MayBuy) && (id != pilot2() || !pilot2MayBuy))) return false;
+        if (previous.step_ == ProductionStep::Complete)
+        {
+            // No cards can enter a hand in this phase. Each pilot must pay for
+            // their own visible purchases, even when a snapshot skips both pilots.
+            int minimumPayment = 4 * (state.boardState().shipCount(id) - previousState.boardState().shipCount(id));
+            for (int i = 0; i < 3; ++i) minimumPayment += 2 * (player.equipment[i] - old.equipment[i]);
+            if (old.resourceCount - player.resourceCount < minimumPayment) return false;
+        }
     }
     if (previous.step_ == ProductionStep::Complete)
     {
@@ -430,12 +486,32 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
             return (t.phase_ == TurnPhase::Flight ? (t.pilot2() ? 2 : 1) : 0) + t.pilotStage_;
         };
         if (state.revision() - previousState.revision() != transactions + phasePosition(*this) - phasePosition(previous)) return false;
-        // Transactions reduce total hands by one (goods) or two cards; all of
-        // those cards return to supply. The reserve cannot change in this phase.
+        // Known builds cost four, equipment costs two, exchanges lose one or
+        // two cards. Preserve those exact bounds instead of allowing any loss.
         const int spent = oldHandCount - newHandCount;
-        if (spent < 0 || static_cast<std::uint64_t>(spent) < transactions
-            || static_cast<std::uint64_t>(spent) > 2 * transactions
+        if (spent < 0 || static_cast<std::uint64_t>(spent) < transactions + 3 * builds + purchases
+            || static_cast<std::uint64_t>(spent) > 2 * transactions + 2 * builds
             || handSize(supply_) - handSize(previous.supply_) != spent) return false;
+        ResourceHand knownPayment{};
+        for (const auto& [id, ship] : state.boardState().ships())
+            if (!previousState.boardState().findShip(id))
+            {
+                const auto cost = shipConstructionCost(ship.type);
+                for (int i = 0; i < 5; ++i) knownPayment[i] += cost[i];
+            }
+        for (const auto& [id, player] : state.players())
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto cost = upgradeCost(static_cast<ShipUpgrade>(i));
+                knownPayment[static_cast<int>(cost.resource)] += cost.count *
+                    (player.equipment[i] - previousState.players().at(id).equipment[i]);
+            }
+        const auto exchanges = static_cast<int>(transactions) - builds - purchases;
+        for (int i = 0; i < 5; ++i)
+        {
+            const int delta = supply_[i] - previous.supply_[i] - knownPayment[i];
+            if (delta < -exchanges || delta > supplyTradeRate(static_cast<ResourceCard>(i)) * exchanges) return false;
+        }
     }
     return true;
 }

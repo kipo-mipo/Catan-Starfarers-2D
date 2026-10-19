@@ -1,5 +1,7 @@
 #pragma once
 #include "MatchPlayerState.hpp"
+#include "BoardState.hpp"
+#include <vector>
 #include <string>
 
 struct SupplyTrade
@@ -20,3 +22,22 @@ int supplyTradeRate(ResourceCard); // Zero for an invalid enum.
 UpgradeCost upgradeCost(ShipUpgrade); // Throws for an invalid enum.
 std::string supplyTradeRejection(SupplyTrade, const ResourceHand&, const ResourceHand& supply);
 std::string upgradePurchaseRejection(ShipUpgrade, const ResourceHand&, const MatchPlayerState&);
+
+struct ShipBuildRequest
+{
+    ShipType type = ShipType::Colony;
+    board::VertexCoord launchNode;
+};
+inline constexpr int transportStock = 3, colonyStock = 9, tradeStationStock = 7;
+// Geometry is immutable; occupancy and ownership are always read from BoardState.
+using LaunchSiteMap = std::map<board::VertexCoord, std::vector<board::VertexCoord>>;
+bool validShipType(ShipType);
+const char* shipName(ShipType);
+ResourceHand shipConstructionCost(ShipType);
+std::string shipCostText(ShipType);
+int availableColonyPieces(const BoardState&, int playerId);
+int availableTradeStationPieces(const BoardState&, int playerId, int completedStations = 0);
+std::string shipStockRejection(ShipType, const BoardState&, int playerId, int completedStations = 0);
+std::vector<board::VertexCoord> legalShipConstructionSites(const BoardState&, int playerId, const LaunchSiteMap&);
+std::string shipConstructionRejection(ShipBuildRequest, int playerId, const BoardState&,
+    const ResourceHand&, const LaunchSiteMap&);

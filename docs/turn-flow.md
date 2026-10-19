@@ -63,7 +63,7 @@ four VP is the explicitly requested Custom Rounds house rule.
 Pending discards, stealing, or a blocked reserve cannot be bypassed by the
 phase buttons or supply/purchase actions.
 
-## Randomness and CSF11
+## Randomness and CSF12
 
 The persistent public dice generator is seeded with `publicSeed ^ 0x44494345`.
 It generates two independent values in 1-6 and does not affect sector generation
@@ -71,21 +71,25 @@ or draft-order randomness. The private reserve RNG handles shuffling and theft;
 it is separately seeded and never serialized. Fixing the public/private seeds
 reproduces their respective streams in the same supported build environment.
 
-This incompatible extension bumps discovery and TCP messages from CSF10 to
-**CSF11**. Setup messages retain their structure; ready-state public hand counts
-and revisions may now evolve. Turn actions have this bounded structure:
+Ship construction bumps discovery and TCP messages from CSF11 to **CSF12**.
+Public ship records now carry construction metadata and next-ID allocation;
+ready-state ships, public hand counts and revisions may evolve. Turn actions
+have this bounded structure:
 
 ```
-CSF11 TURN_ACTION matchId revision actionId action target ore fuel carbon food goods offered requested upgrade
+CSF12 TURN_ACTION matchId revision actionId action target ore fuel carbon food goods offered requested upgrade shipType launchX launchY
 ```
 
 Actions retain values 0 Roll, 1 Discard, 2 Steal, 3 Finish Trade & Build, 4 Skip
-Flight; 5 Trade With Supply and 6 Buy Mothership Upgrade are appended.
-`TurnRequest` uses optional typed `SupplyTrade` and `ShipUpgrade` choices.
+Flight; 5 Trade With Supply, 6 Buy Mothership Upgrade and 7 Build Ship are appended.
+`TurnRequest` uses optional typed `SupplyTrade`, `ShipUpgrade` and `ShipBuildRequest` choices.
 Offered/requested fields are resource enum values 0-4 only for action 5;
 upgrade is 0 Booster, 1 Freight Pod, 2 Cannon only for action 6. Unused choices
 must be -1. Quantities and prices are derived by the host, never supplied by
 clients. `readTurnRequest` and `turnRequestRejection` centralize shape checks.
+Ship type is 0 Colony or 1 Trade only for action 7; other actions use -1 and
+zero coordinates. See [ship construction](ship-construction.md) for stock,
+geometry, ID allocation and snapshot history details.
 Malformed packets follow the existing connection cleanup policy; well-formed
 but illegal requests receive a bounded `REJECT` response without changing revision.
 The target is nonzero only for stealing; resource fields are nonzero only for
@@ -112,7 +116,7 @@ The setup area becomes a turn panel with numeric dice, RGB player labels, public
 hand sizes/VP, the local hand, discard selectors and steal-target buttons. The
 production report remains accessible through Trade & Build and Flight; long reports
 scroll in the left panel. During Trade & Build, the lower area has Supply,
-Upgrades, and Production tabs. The upper area retains the local hand, all public
+Upgrades, Ships, and Production tabs. The upper area retains the local hand, all public
 hand counts, equipment (B: boosters, C: cannons, F: freight pods), pilot/actor,
 dice, Finish Trade & Build, and ordinary supply. The supply tab has five choices
 for each direction, an automatic rate, affordability/availability counts and a
@@ -131,8 +135,8 @@ the bottom left during turns. Reapplying unchanged button bounds preserves a
 mouse press across frames; actual layout changes cancel it.
 
 Disconnects and leaving clear the turn, reserve, private hands and pending
-snapshots. Reconnecting/restarting creates fresh match state. No host migration,
-construction, movement, victory handling, or editor features were added.
+snapshots. Reconnecting/restarting creates fresh match state. Ship construction
+is supported; host migration, movement, victory handling and editor changes remain out of scope.
 
 ## Supply trading and paid upgrades
 
@@ -164,7 +168,7 @@ never draw/refill/shuffle the reserve. Per-type inventory remains 20 cards in
 
 **TODO:** specify any finite communal equipment inventory and expansion-specific
 quantities before adding it. Only existing per-player caps apply now. Friendship
-benefits, player trading, construction and flight effects remain out of scope.
+benefits, player trading, settlement construction and flight effects remain out of scope.
 
 ## Snapshot progression
 
@@ -187,10 +191,12 @@ transport ceiling is enforced on host commits as well; overflow cannot wrap it.
 
 `extends` preserves production history while allowing supply changes alongside
 new transactions. With completed production in the same turn, it also validates
-exact revision progress, total hand reduction (1-2 per transaction), equal supply
+exact revision progress, total hand reduction (1-2 per exchange/upgrade, exactly
+4 per ship), equal supply
 growth, and unchanged inactive-player hand counts/equipment. Purchased equipment
-cannot regress. Ownership, ships, starting choices, fame, dice and production
-awards remain frozen. Complete snapshots may skip intermediate transactions or
+cannot regress. Existing ship identities/positions, starting choices, fame, dice
+and production awards remain frozen. New ships require validated construction
+records and transaction counts. Complete snapshots may skip intermediate transactions or
 entire turns, without requiring the client to reconstruct opponents' private
 hands or historical affordability. Affordability remains a host responsibility.
 
@@ -241,7 +247,7 @@ systems/discs, board data and editor code are unchanged.
 - Updated `include/MatchTurnController.hpp`, `src/MatchTurnController.cpp`,
   `include/StartingColonyDraft.hpp`, and `src/StartingColonyDraft.cpp` for typed
   transactions and evolving public equipment/snapshot validation.
-- Updated `include/LanLobby.hpp` and `src/LanLobby.cpp` for CSF11 request transport.
+- Updated `include/LanLobby.hpp` and `src/LanLobby.cpp` for CSF12 request transport.
 - Updated `include/TurnPanel.hpp` and `src/TurnPanel.cpp` for tabs and feedback.
 - Extended `tests/MatchTurnTests.cpp`, `tests/LanLobbyTests.cpp`,
   `tests/LanMatchProtocolTests.cpp`, and `tests/GameBoardIntegrationTests.cpp`.

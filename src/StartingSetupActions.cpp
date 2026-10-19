@@ -9,6 +9,30 @@ ResourceHand StartingColonyDraft::configuredHand() const
         settings_.startingFood, settings_.startingGoods};
 }
 
+std::vector<board::VertexCoord> StartingColonyDraft::constructionSites(int playerId) const
+{
+    return legalShipConstructionSites(board_, playerId, launchSites_);
+}
+std::string StartingColonyDraft::constructionRejection(int playerId, ShipBuildRequest request, const ResourceHand& hand) const
+{
+    if (!players_.contains(playerId)) return "Unknown match player.";
+    if (phase_ != MatchSetupPhase::ReadyForFirstTurn) return "Finish starting setup first.";
+    return shipConstructionRejection(request, playerId, board_, hand, launchSites_);
+}
+void StartingColonyDraft::constructShip(int playerId, ShipBuildRequest request, int turn, std::uint64_t revision)
+{
+    // Public replicas verify stock/geometry/history. Exact affordability is
+    // checked separately by the authoritative controller against its private hand.
+    const auto error = constructionRejection(playerId, request, shipConstructionCost(request.type));
+    if (!error.empty()) throw std::runtime_error(error);
+    board_.addShip(playerId, request.type, request.launchNode, turn, revision);
+}
+int StartingColonyDraft::builtShipCount() const
+{
+    return static_cast<int>(std::count_if(board_.ships().begin(), board_.ships().end(),
+        [](const auto& entry) { return entry.second.builtTurn != 0; }));
+}
+
 bool StartingColonyDraft::launchFeasible(std::optional<board::VertexCoord> extraPort,
     std::optional<board::VertexCoord> blocked, int deployingPlayer) const
 {
@@ -70,8 +94,7 @@ bool StartingColonyDraft::deployStartingShip(int playerId, ShipType type, board:
     error = shipRejection(playerId, type, node);
     if (!error.empty()) return false;
     // IDs are allocated by the authoritative action; coordinates never determine identity.
-    const auto id = static_cast<std::uint32_t>(board_.ships_.size() + 1);
-    board_.ships_.emplace(id, Ship{id, playerId, type, node});
+    board_.addShip(playerId, type, node);
     ++revision_;
     if (board_.ships_.size() == order_.size()) phase_ = MatchSetupPhase::StartingMothershipUpgrades;
     return true;

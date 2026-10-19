@@ -110,7 +110,7 @@ void StartingColonyPanel::reset()
     skipButton_.handleEvent(lost);
 }
 void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
-    const BoardRenderer& camera, SDL_FRect viewport) const
+    const BoardRenderer& camera, SDL_FRect viewport, bool showInspection) const
 {
     if (!lobby.colonyDraft()) return;
     const auto& draft = *lobby.colonyDraft();
@@ -260,8 +260,8 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
         for (auto& vertex : shape) { vertex.x = x + (vertex.x - x) * 1.18f; vertex.y = y + (vertex.y - y) * 1.18f; }
         SDL_SetRenderDrawColor(renderer, 245, 245, 250, 255); SDL_RenderLines(renderer, shape.data(), static_cast<int>(shape.size()));
     }
-    if (picker_.hovered()) ring(renderer, point(*picker_.hovered()), 10, {255, 255, 255, 255});
-    if (picker_.selected())
+    if (showInspection && picker_.hovered()) ring(renderer, point(*picker_.hovered()), 10, {255, 255, 255, 255});
+    if (showInspection && picker_.selected())
     {
         ring(renderer, point(*picker_.selected()), 13, {255, 210, 65, 255});
         ring(renderer, point(*picker_.selected()), 15, {255, 210, 65, 255});

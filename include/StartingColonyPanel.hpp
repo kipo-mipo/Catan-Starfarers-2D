@@ -11,7 +11,7 @@ public:
                      const BoardRenderer& camera, SDL_FRect viewport);
     void update(const LanLobby& lobby);
     void reset();
-    void render(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport) const;
+    void render(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport, bool showInspection = true) const;
     const BoardNodePicker& picker() const { return picker_; }
 private:
     bool canConfirm(const LanLobby& lobby) const;

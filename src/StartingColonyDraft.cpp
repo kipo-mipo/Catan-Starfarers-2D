@@ -5,6 +5,7 @@
 #include <ostream>
 #include <random>
 #include <stdexcept>
+#include <limits>
 
 std::vector<int> shuffledDraftOrder(std::vector<int> players, std::uint32_t seed)
 {
@@ -49,7 +50,11 @@ StartingColonyDraft::StartingColonyDraft(const board::BoardDefinition& definitio
     for (auto site : plan_.sites)
         if (!nodes_.contains(site) || centers_.contains(site) || !sites_.insert(site).second)
             throw std::invalid_argument("Invalid starting site.");
-    for (auto site : sites_) launchSites_[site] = startingLaunchSites(definition, topology, site);
+    for (auto node : nodes_)
+    {
+        auto launch = spaceportLaunchSites(definition, topology, node);
+        if (!launch.empty()) launchSites_.emplace(node, std::move(launch));
+    }
     if (sites_.size() < static_cast<std::size_t>(plan_.totalPlacements))
         throw std::invalid_argument("Insufficient starting sites.");
 }
@@ -136,7 +141,8 @@ void StartingColonyDraft::write(std::ostream& output) const
     output << ' ' << board_.ships().size();
     for (const auto& [id, ship] : board_.ships())
         output << ' ' << id << ' ' << ship.ownerPlayerId << ' ' << static_cast<int>(ship.type)
-               << ' ' << ship.position.x << ' ' << ship.position.y;
+               << ' ' << ship.position.x << ' ' << ship.position.y << ' ' << ship.builtTurn << ' ' << ship.builtRevision;
+    output << ' ' << board_.nextShipId();
     output << ' ' << resolvedBonuses();
     for (int id : order_) output << ' ' << static_cast<int>(players_.at(id).bonus);
     output << ' ' << (phase_ == MatchSetupPhase::ReadyForFirstTurn ? 1 : 0) << ' ' << startingPlayer();
@@ -191,15 +197,35 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     result.revision_ = static_cast<std::uint64_t>(occupied + upgrades);
     if (!result.launchFeasible()) throw std::runtime_error("Spaceports have no legal launch assignment.");
     int ships = -1;
-    if (!(input >> ships) || ships < 0 || ships > count) throw std::runtime_error("Invalid ship count.");
+    if (!(input >> ships) || ships < 0 || ships > count * transportStock) throw std::runtime_error("Invalid ship count.");
     std::string error;
+    std::vector<Ship> constructed;
+    std::uint64_t lastBuildRevision = 0;
+    int lastBuildTurn = 0;
     for (int i = 0; i < ships; ++i)
     {
-        int id = 0, owner = 0, type = -1; board::VertexCoord node;
-        if (!(input >> id >> owner >> type >> node.x >> node.y) || id != i + 1 || type < 0 || type > 1
-            || !result.deployStartingShip(owner, static_cast<ShipType>(type), node, error))
-            throw std::runtime_error("Invalid starting ship snapshot.");
+        std::int64_t id = 0, builtRevision = -1; int owner = 0, type = -1, builtTurn = -1; board::VertexCoord node;
+        if (!(input >> id >> owner >> type >> node.x >> node.y >> builtTurn >> builtRevision)
+            || id != i + 1 || type < 0 || type > 1 || !result.players_.contains(owner)
+            || builtTurn < 0 || builtTurn > 1000000 || builtRevision < 0 || builtRevision > revision)
+            throw std::runtime_error("Invalid ship snapshot.");
+        if (i < count)
+        {
+            if (builtTurn || builtRevision || !result.deployStartingShip(owner, static_cast<ShipType>(type), node, error))
+                throw std::runtime_error("Invalid starting ship snapshot.");
+        }
+        else
+        {
+            if (!builtTurn || builtTurn < lastBuildTurn || static_cast<std::uint64_t>(builtRevision) <= lastBuildRevision)
+                throw std::runtime_error("Invalid ship construction history.");
+            lastBuildTurn = builtTurn; lastBuildRevision = builtRevision;
+            constructed.push_back({static_cast<std::uint32_t>(id), owner, static_cast<ShipType>(type), node,
+                builtTurn, static_cast<std::uint64_t>(builtRevision)});
+        }
     }
+    std::int64_t nextId = 0;
+    if (!(input >> nextId) || nextId < 1 || nextId > std::numeric_limits<std::uint32_t>::max()
+        || nextId != ships + 1) throw std::runtime_error("Invalid next ship identity.");
     int bonuses = -1;
     if (!(input >> bonuses) || bonuses < 0 || bonuses > count) throw std::runtime_error("Invalid bonus count.");
     for (int i = 0; i < count; ++i)
@@ -220,6 +246,15 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
         int actual = -1;
         if (!(input >> actual) || actual != value) throw std::runtime_error("Invalid shared bonus pool.");
     }
+    // Replay only the frozen starting ships before grants. Later ships are
+    // validated against normal occupancy/stock, never setup assignment rules.
+    for (const auto& ship : constructed)
+    {
+        if (!granted || ship.builtRevision <= result.revision())
+            throw std::runtime_error("Construction before completed setup.");
+        result.constructShip(ship.ownerPlayerId, {ship.type, ship.position}, ship.builtTurn, ship.builtRevision);
+    }
+    if (result.board_.nextShipId() != static_cast<std::uint32_t>(nextId)) throw std::runtime_error("Ship identity mismatch.");
     for (int id : order)
     {
         auto& player = result.players_.at(id);
@@ -262,7 +297,7 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
     // to include several unseen placements/upgrades; no packet-by-packet log is needed.
     if (order_ != previous.order_ || settings_ != previous.settings_ || plan_ != previous.plan_ || nodes_ != previous.nodes_
         || centers_ != previous.centers_ || launchSites_ != previous.launchSites_
-        || revision() < previous.revision() || phase_ < previous.phase_)
+        || revision() < previous.revision() || phase_ < previous.phase_ || board_.nextShipId() < previous.board_.nextShipId())
         return false;
     for (const auto& [node, settlement] : previous.board_.settlements())
     {
@@ -273,6 +308,8 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
     }
     for (const auto& [id, ship] : previous.board_.ships())
         if (!board_.findShip(id) || *board_.findShip(id) != ship) return false;
+    for (const auto& [id, ship] : board_.ships())
+        if (!previous.board_.findShip(id) && ship.builtTurn && ship.builtRevision <= previous.revision()) return false;
     for (const auto& [id, player] : previous.players_)
     {
         if (player.bonus != StartingBonus::Pending && players_.at(id).bonus != player.bonus) return false;

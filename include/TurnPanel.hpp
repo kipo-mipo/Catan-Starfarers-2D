@@ -1,6 +1,7 @@
 #pragma once
 #include "LanLobby.hpp"
 #include "Button.hpp"
+#include "BoardNodePicker.hpp"
 
 class TurnPanel
 {
@@ -9,6 +10,9 @@ public:
     void update(const LanLobby&);
     void handleEvent(const SDL_Event&, LanLobby&);
     void render(SDL_Renderer*, const LanLobby&) const;
+    bool selectingShips(const LanLobby&) const;
+    void handleBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);
+    void renderConstructionSites(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
 private:
     ResourceHand discard_{};
     int reportScroll_ = 0;
@@ -16,7 +20,12 @@ private:
     Button action_{{80, 350, 400, 34}, "Roll Dice"};
     std::vector<Button> minus_, plus_, targets_;
     bool enabled_ = false;
-    int tradeView_ = 0; // Supply, upgrades, production report.
+    int tradeView_ = 0; // Supply, upgrades, ships, production report.
+    BoardNodePicker shipPicker_;
+    ShipType shipType_ = ShipType::Colony;
+    std::vector<Button> shipTypes_;
+    Button build_{{80, 601, 400, 28}, "Confirm Build Ship"};
+    std::string buildRejection(const LanLobby&) const;
     ResourceCard offered_ = ResourceCard::Ore, requested_ = ResourceCard::Food;
     std::vector<Button> tabs_, offers_, requests_, upgrades_;
     Button trade_{{80, 595, 400, 30}, "Confirm Trade"};

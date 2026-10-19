@@ -305,7 +305,9 @@ int main(int argc, char** argv)
             check(*l->colonyDraft()->privateHand(id) == *host.colonyDraft()->privateHand(id), "Revision-matched recipient hand");
             if (l != &host) for (int other : l->players()) if (id != other)
                 check(!l->colonyDraft()->privateHand(other), "Opponent hands stay private during turns");
-            check(l->colonyDraft()->boardState() == originalPieces, "No movement or construction during turns");
+            check(l->colonyDraft()->boardState() == host.colonyDraft()->boardState(), "Ships synchronize with public/private transaction");
+            for (const auto& [shipId,ship] : originalPieces.ships())
+                check(l->colonyDraft()->boardState().findShip(shipId) && *l->colonyDraft()->boardState().findShip(shipId)==ship,"Starting ships never move");
         }
     };
     const auto act = [&](int id, TurnAction action, int target = 0, ResourceHand discard = {}) {
@@ -314,10 +316,20 @@ int main(int argc, char** argv)
         check(actor->requestTurnAction(action,target,discard), "Authorized network turn action");
         synchronizeTurn(revision+1);
     };
-    int networkTrades = 0, networkPurchases = 0;
+    int networkTrades = 0, networkPurchases = 0, networkShips = 0;
     const auto transact = [&](int id) {
         auto* actor = *std::find_if(active.begin(),active.end(),[&](auto* l) { return l->localPlayerId()==id; });
         const auto report = host.turn()->report();
+        for (auto node : actor->colonyDraft()->constructionSites(id))
+            for (auto type : {ShipType::Colony,ShipType::Trade})
+            {
+                if (!actor->colonyDraft()->constructionRejection(id,{type,node},*actor->colonyDraft()->privateHand(id)).empty()) continue;
+                TurnRequest request{TurnAction::BuildShip}; request.shipBuild=ShipBuildRequest{type,node};
+                const auto revision=host.colonyDraft()->revision();
+                check(actor->requestTurnAction(request),"LAN ship request");
+                if(actor!=&host) check(!actor->requestTurnAction(request),"Pending ship request cannot repeat");
+                synchronizeTurn(revision+1); ++networkShips;
+            }
         for (int attempt=0;attempt<3;++attempt)
         {
             std::optional<TurnRequest> request;
@@ -372,6 +384,7 @@ int main(int argc, char** argv)
         act(host.turn()->pilot2(),TurnAction::SkipFlight);
     }
     check(networkTrades > 0 && networkPurchases > 0,"LAN exercised trades and purchases");
+    check(networkShips > 0,"LAN exercised construction");
     clients.back()->leave();
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
         && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");

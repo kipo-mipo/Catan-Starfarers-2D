@@ -1,5 +1,17 @@
 #include "BoardState.hpp"
 #include <algorithm>
+#include <limits>
+#include <stdexcept>
+
+void BoardState::addShip(int owner, ShipType type, board::VertexCoord node, int turn, std::uint64_t revision)
+{
+    if (nextShipId_ == std::numeric_limits<std::uint32_t>::max())
+        throw std::runtime_error("Ship identity limit reached.");
+    if (occupied(node) || shipOccupied(node)) throw std::runtime_error("That node is already occupied.");
+    if (!ships_.emplace(nextShipId_, Ship{nextShipId_, owner, type, node, turn, revision}).second)
+        throw std::runtime_error("Duplicate ship identity.");
+    ++nextShipId_;
+}
 
 const Ship* BoardState::findShip(std::uint32_t id) const
 {

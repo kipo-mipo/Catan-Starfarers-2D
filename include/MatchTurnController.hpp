@@ -5,7 +5,7 @@
 
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
 enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete };
-enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, SkipFlight, TradeWithSupply, BuyMothershipUpgrade };
+enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, SkipFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip };
 struct TurnRequest
 {
     TurnAction action = TurnAction::Roll;
@@ -13,6 +13,7 @@ struct TurnRequest
     ResourceHand discard{};
     std::optional<SupplyTrade> trade;
     std::optional<ShipUpgrade> upgrade;
+    std::optional<ShipBuildRequest> shipBuild;
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
 std::string turnRequestRejection(const TurnRequest&);

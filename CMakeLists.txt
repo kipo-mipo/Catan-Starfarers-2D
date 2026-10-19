@@ -134,6 +134,10 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(ShipConstructionTests tests/ShipConstructionTests.cpp)
+    target_link_libraries(ShipConstructionTests PRIVATE GameLogic)
+    add_test(NAME ShipConstructionTests COMMAND ShipConstructionTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json")
     add_executable(MatchTurnTests tests/MatchTurnTests.cpp)
     target_link_libraries(MatchTurnTests PRIVATE GameLogic)
     add_test(NAME MatchTurnTests COMMAND MatchTurnTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
