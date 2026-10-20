@@ -2,10 +2,12 @@
 #include "StartingColonyDraft.hpp"
 #include "MatchSetup.hpp"
 #include "TradeAndBuildRules.hpp"
+#include "FlightRules.hpp"
 
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
 enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete };
-enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, SkipFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip };
+enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, FinishFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip,
+    ShakeMothership, SkipEncounterForTesting, MoveShip };
 struct TurnRequest
 {
     TurnAction action = TurnAction::Roll;
@@ -14,6 +16,7 @@ struct TurnRequest
     std::optional<SupplyTrade> trade;
     std::optional<ShipUpgrade> upgrade;
     std::optional<ShipBuildRequest> shipBuild;
+    std::optional<ShipMoveRequest> shipMove;
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
 std::string turnRequestRejection(const TurnRequest&);
@@ -58,13 +61,32 @@ public:
     bool apply(const TurnRequest&, int sender, StartingColonyDraft&, HostResourceReserve&,
         const board::BoardTopology&, const ResolvedMatchSetup&, std::string& error);
     std::uint64_t transactionCount() const { return transactions_; }
+    const FlightState& flight() const { return flight_; }
+    int flightSpeed(int player) const;
+    bool shakeRequired(const StartingColonyDraft&) const;
+    bool mustVacate(std::uint32_t ship) const;
+    const std::map<std::uint32_t, int>& pendingFounding() const { return pendingFounding_; }
+    std::string moveRejection(const ShipMoveRequest&, int sender, const StartingColonyDraft&,
+        const board::BoardTopology&, const ResolvedMatchSetup&) const;
+    std::string finishFlightRejection(const StartingColonyDraft&, const board::BoardTopology&, const ResolvedMatchSetup&) const;
+    // Validate geometry and replay the bounded latest Flight against final occupancy.
+    bool validFlightSnapshot(const StartingColonyDraft&, const board::BoardTopology&, const ResolvedMatchSetup&) const;
     void write(std::ostream&) const;
     static MatchTurnController read(std::istream&, const StartingColonyDraft&);
     bool extends(const MatchTurnController&) const;
     bool extends(const MatchTurnController&, const StartingColonyDraft& state, const StartingColonyDraft& previousState) const;
 private:
+    friend struct FlightTestAccess;
     std::vector<int> order_;
     std::mt19937 dice_;
+    std::mt19937 flightRandom_;
+    FlightState flight_;
+    std::map<std::uint32_t, int> pendingFounding_; // Ship -> turn it arrived at its current colony site.
+    std::uint64_t flightActions_ = 0; // Shakes, encounter skips and moves; never paid transactions.
+    std::uint64_t currentFlightActions() const;
+    void applyFlight(const TurnRequest&, int, StartingColonyDraft&, const board::BoardTopology&, const ResolvedMatchSetup&);
+    void writeFlight(std::ostream&) const;
+    void readFlight(std::istream&, const StartingColonyDraft&);
     int number_ = 1, die1_ = 0, die2_ = 0, pilotStage_ = 0;
     TurnPhase phase_ = TurnPhase::AwaitingProductionRoll;
     ProductionStep step_ = ProductionStep::None;

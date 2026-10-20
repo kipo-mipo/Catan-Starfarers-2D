@@ -11,9 +11,27 @@ public:
     void handleEvent(const SDL_Event&, LanLobby&);
     void render(SDL_Renderer*, const LanLobby&) const;
     bool selectingShips(const LanLobby&) const;
+    bool selectingFlight(const LanLobby&) const;
     void handleBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);
     void renderConstructionSites(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
 private:
+    friend struct GameBoardIntegrationTest;
+    std::uint32_t selectedShip_ = 0;
+    std::vector<board::VertexCoord> route_;
+    std::optional<board::VertexCoord> pressedFlightNode_;
+    std::optional<board::VertexCoord> selectedPosition_;
+    std::uint64_t flightMatch_ = 0;
+    int flightTurn_ = 0, flightPilot_ = 0;
+    bool inFlight_ = false;
+    Button undo_{{80, 563, 125, 27}, "Undo Step"};
+    Button clear_{{215, 563, 125, 27}, "Clear Route"};
+    Button deselect_{{350, 563, 130, 27}, "Change Ship"};
+    Button confirmMove_{{80, 598, 400, 29}, "Confirm Movement"};
+    std::string moveRejection(const LanLobby&) const;
+    void updateFlight(const LanLobby&);
+    void handleFlightBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);
+    void renderFlight(SDL_Renderer*, const LanLobby&) const;
+    void renderRoute(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
     ResourceHand discard_{};
     int reportScroll_ = 0;
     std::uint64_t revision_ = 0;

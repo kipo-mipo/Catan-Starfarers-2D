@@ -46,7 +46,7 @@ sockaddr_in address(std::uint16_t port)
     a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     return a;
 }
-// A deliberately tiny test host sends malformed CSF12 traffic over real sockets.
+// A deliberately tiny test host sends malformed CSF13 traffic over real sockets.
 // It does not invoke LanLobby's host-side generator or message construction.
 class TestHost
 {
@@ -68,9 +68,9 @@ public:
     {
         char buffer[4096]; sockaddr_in from{}; AddressSize size = sizeof(from);
         const int n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
-        if (n > 0 && std::string(buffer, n) == "CSF12 DISCOVER")
+        if (n > 0 && std::string(buffer, n) == "CSF13 DISCOVER")
         {
-            const auto offer = "CSF12 OFFER 1 " + std::to_string(port);
+            const auto offer = "CSF13 OFFER 1 " + std::to_string(port);
             sendto(udp, offer.data(), static_cast<int>(offer.size()), 0, reinterpret_cast<sockaddr*>(&from), size);
         }
         if (peer == invalidSocket)
@@ -117,7 +117,7 @@ void settle(LanLobby& client, TestHost& host)
 }
 std::string state(bool playing, int matchRevision, int mode = 0, int rounds = 3)
 {
-    std::string message = "CSF12 STATE 2 " + std::to_string(playing ? 1 : 0) + " 3 1 " + std::to_string(matchRevision);
+    std::string message = "CSF13 STATE 2 " + std::to_string(playing ? 1 : 0) + " 3 1 " + std::to_string(matchRevision);
     const GameSettings settings;
     for (const auto& spec : gameSettingSpecs) message += " " + std::to_string(settings.*spec.value);
     message += " " + std::to_string(mode) + " " + std::to_string(rounds);
@@ -128,7 +128,7 @@ std::string boardMessage(const board::BoardDefinition& board)
     std::string encoded;
     constexpr char digits[] = "0123456789abcdef";
     for (unsigned char c : board::BoardSerializer::toJson(board)) { encoded += digits[c >> 4]; encoded += digits[c & 15]; }
-    return "CSF12 BOARD 1 " + encoded + "\n";
+    return "CSF13 BOARD 1 " + encoded + "\n";
 }
 
 std::string snapshot(const StartingColonyDraft& draft)
@@ -161,7 +161,7 @@ public:
         if (peer == invalidSocket)
         {
             const auto destination = address(discoveryPort);
-            const std::string query = "CSF12 DISCOVER";
+            const std::string query = "CSF13 DISCOVER";
             sendto(udp, query.data(), static_cast<int>(query.size()), 0, reinterpret_cast<const sockaddr*>(&destination), sizeof(destination));
             sockaddr_in from{}; AddressSize size = sizeof(from);
             const int n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
@@ -170,7 +170,7 @@ public:
             check(static_cast<bool>(offer >> magic >> kind >> session >> port), "Read offer");
             peer = socket(AF_INET, SOCK_STREAM, 0); auto target = address(static_cast<std::uint16_t>(port));
             check(connect(peer, reinterpret_cast<sockaddr*>(&target), sizeof(target)) == 0, "Connect raw peer");
-            nonblocking(peer); output = "CSF12 JOIN \"Raw peer\" 40 80 120\n";
+            nonblocking(peer); output = "CSF13 JOIN \"Raw peer\" 40 80 120\n";
         }
         if (!output.empty())
         {
@@ -205,12 +205,12 @@ void hostValidation(const board::BoardDefinition& board, const char* catalog)
     std::uint64_t action = 0;
     const auto send = [&](std::uint64_t match, std::uint64_t revision, std::uint64_t id, board::VertexCoord node, bool upgrade = false) {
         client->input.clear();
-        client->output += std::string(upgrade ? "CSF12 UPGRADE_PORT " : "CSF12 PLACE ") + std::to_string(match) + " " + std::to_string(revision) + " "
+        client->output += std::string(upgrade ? "CSF13 UPGRADE_PORT " : "CSF13 PLACE ") + std::to_string(match) + " " + std::to_string(revision) + " "
             + std::to_string(id) + " " + std::to_string(node.x) + " " + std::to_string(node.y) + "\n";
     };
     const auto rejected = [&] {
         const auto before = host.colonyDraft() ? host.colonyDraft()->revision() : 0;
-        wait([&] { return client->input.find("CSF12 REJECT") != std::string::npos; });
+        wait([&] { return client->input.find("CSF13 REJECT") != std::string::npos; });
         check(host.players().size() == 2, "Invalid action preserves connection");
         check((host.colonyDraft() ? host.colonyDraft()->revision() : 0) == before, "Rejection preserves occupancy and turn");
     };
@@ -269,7 +269,7 @@ void hostValidation(const board::BoardDefinition& board, const char* catalog)
     const auto sendSetup = [&](const char* command, std::uint64_t revision, std::uint64_t actionId, const std::string& values,
                                std::uint64_t matchId = 0) {
         client->input.clear();
-        client->output += std::string("CSF12 ") + command + " " + std::to_string(matchId ? matchId : match)
+        client->output += std::string("CSF13 ") + command + " " + std::to_string(matchId ? matchId : match)
             + " " + std::to_string(revision) + " " + std::to_string(actionId) + values + "\n";
     };
     const auto coordinates = [](board::VertexCoord node) { return " " + std::to_string(node.x) + " " + std::to_string(node.y); };
@@ -301,13 +301,13 @@ void hostValidation(const board::BoardDefinition& board, const char* catalog)
     sendSetup("BONUS", 11, ++action, " 0"); rejected();
     client->input.clear();
     check(host.requestStartingBonus(ShipUpgrade::Cannon), "Host completes bonuses and automatic grants");
-    wait([&] { return client->input.find("CSF12 HAND ") != std::string::npos; });
+    wait([&] { return client->input.find("CSF13 HAND ") != std::string::npos; });
     check(host.colonyDraft()->phase() == MatchSetupPhase::ReadyForFirstTurn && host.colonyDraft()->revision() == 13,
         "Final choice and single grant have monotonic revisions");
     std::istringstream packets(client->input); std::string line;
     while (std::getline(packets, line))
     {
-        if (!line.starts_with("CSF12 HAND ")) continue;
+        if (!line.starts_with("CSF13 HAND ")) continue;
         std::istringstream packet(line.substr(11));
         std::uint64_t handMatch = 0, revision = 0; int recipient = 0, size = 0; ResourceHand hand{};
         check(static_cast<bool>(packet >> handMatch >> revision >> recipient >> size), "Private packet header");
@@ -320,8 +320,8 @@ void hostValidation(const board::BoardDefinition& board, const char* catalog)
     sendSetup("DEPLOY_SHIP", 13, ++action, coordinates(launch) + " 1"); rejected();
     const auto sendTurn = [&](std::uint64_t matchId, std::uint64_t revision, std::uint64_t actionId, int kind, int target = 0) {
         client->input.clear();
-        client->output += "CSF12 TURN_ACTION " + std::to_string(matchId) + " " + std::to_string(revision) + " "
-            + std::to_string(actionId) + " " + std::to_string(kind) + " " + std::to_string(target) + " 0 0 0 0 0 -1 -1 -1 -1 0 0\n";
+        client->output += "CSF13 TURN_ACTION " + std::to_string(matchId) + " " + std::to_string(revision) + " "
+            + std::to_string(actionId) + " " + std::to_string(kind) + " " + std::to_string(target) + " 0 0 0 0 0 -1 -1 -1 -1 0 0 0 0\n";
     };
     sendTurn(match + 1, 13, ++action, 0); rejected();
     sendTurn(match, 12, ++action, 0); rejected();
@@ -334,9 +334,9 @@ void hostValidation(const board::BoardDefinition& board, const char* catalog)
     sendTurn(match, 14, ++action, 4); rejected(); // Cannot bypass production/trade.
     check(host.turn()->die1() == rolled1 && host.turn()->die2() == rolled2, "Rejected requests never reroll dice");
 
-    const auto sendTransaction = [&](const TurnRequest& request, std::uint64_t revision, std::uint64_t actionId) {
+    const auto sendTransaction = [&](const TurnRequest& request, std::uint64_t revision, std::uint64_t actionId, std::uint64_t matchOverride = 0) {
         client->input.clear(); std::ostringstream packet;
-        packet << "CSF12 TURN_ACTION " << match << ' ' << revision << ' ' << actionId << ' ';
+        packet << "CSF13 TURN_ACTION " << (matchOverride ? matchOverride : match) << ' ' << revision << ' ' << actionId << ' ';
         writeTurnRequest(packet,request); client->output += packet.str() + "\n";
     };
     check(host.turn()->phase()==TurnPhase::TradeAndBuild,"Raw transaction phase");
@@ -381,17 +381,51 @@ void hostValidation(const board::BoardDefinition& board, const char* catalog)
     {
         sendTurn(match,revision,++action,3); wait([&] { return host.colonyDraft()->revision()==revision+1; });
     }
-    wait([&] { return client->input.find("CSF12 HAND " + std::to_string(match) + " " + std::to_string(host.colonyDraft()->revision()) + " 2 ")!=std::string::npos; });
+    wait([&] { return client->input.find("CSF13 HAND " + std::to_string(match) + " " + std::to_string(host.colonyDraft()->revision()) + " 2 ")!=std::string::npos; });
     std::istringstream updates(client->input); bool matchedHand=false;
     while (std::getline(updates,line))
     {
-        if (!line.starts_with("CSF12 HAND ")) continue;
+        if (!line.starts_with("CSF13 HAND ")) continue;
         std::istringstream packet(line.substr(11)); std::uint64_t m=0,r=0; int recipient=0,size=0; ResourceHand hand{};
         packet >> m >> r >> recipient >> size; for(int& n:hand) packet >> n;
         check(recipient==2,"Transactions never send another owner's hand");
         if (r==host.colonyDraft()->revision()) { matchedHand=true; check(hand==*host.colonyDraft()->privateHand(2),"Transaction hand matches authoritative hand"); }
     }
     check(matchedHand,"Latest transaction delivered private hand");
+    if(host.turn()->phase()==TurnPhase::TradeAndBuild)
+    {
+        revision=host.colonyDraft()->revision(); sendTransaction({TurnAction::FinishTradeAndBuild},revision,++action);
+        wait([&] { return host.colonyDraft()->revision()==revision+1; });
+    }
+    TurnRequest movement{TurnAction::MoveShip}; movement.shipMove=ShipMoveRequest{newId,{{99999,99999}}};
+    sendTransaction(movement,host.colonyDraft()->revision(),++action); rejected(); // Before shake.
+    revision=host.colonyDraft()->revision(); sendTransaction({TurnAction::ShakeMothership},revision,++action);
+    wait([&] { return host.colonyDraft()->revision()==revision+1; });
+    if(host.turn()->flight().encounter==EncounterState::EncounterPending)
+    {
+        sendTransaction(movement,host.colonyDraft()->revision(),++action); rejected();
+        revision=host.colonyDraft()->revision(); sendTransaction({TurnAction::SkipEncounterForTesting},revision,++action);
+        wait([&] { return host.colonyDraft()->revision()==revision+1; });
+    }
+    const board::BoardTopology movementTopology(*host.selectedBoard()); const FlightRules movementRules(movementTopology,*host.matchSetup());
+    const auto movingShip=*host.colonyDraft()->boardState().findShip(newId);
+    bool foundRoute=false;
+    for(auto node:movementRules.nextSteps(movingShip.position))
+        if(movementRules.destinationRejection(movingShip,node,*host.colonyDraft()).empty()&&!movementRules.colonySite(node))
+        { movement.shipMove->path={node}; foundRoute=true; break; }
+    check(foundRoute,"Raw move has an actual displaced destination");
+    check(!host.requestTurnAction(movement),"Wrong socket/player cannot move another owner's ship");
+    revision=host.colonyDraft()->revision();
+    sendTransaction(movement,revision-1,++action); rejected();
+    sendTransaction(movement,revision,++action,match+1); rejected();
+    auto impossible=movement; impossible.shipMove->path={{99999,99999}};
+    sendTransaction(impossible,revision,++action); rejected();
+    sendTransaction(movement,revision,++action); wait([&] { return host.colonyDraft()->revision()==revision+1; });
+    check(host.colonyDraft()->boardState().findShip(newId)->position==movement.shipMove->path.back(),"Host applies complete route endpoint");
+    sendTransaction(movement,host.colonyDraft()->revision(),action); rejected(); // Duplicate action ID.
+    sendTransaction(movement,revision,++action); rejected(); // Stale action revision.
+    sendTransaction(movement,host.colonyDraft()->revision(),++action); rejected(); // Second route.
+    check(host.turn()->flight().moves.size()==1,"Only one movement accepted after replay attempts");
 
     client.reset();
     const auto end = std::chrono::steady_clock::now() + 5s;
@@ -403,6 +437,7 @@ void hostValidation(const board::BoardDefinition& board, const char* catalog)
     check(host.startMatch(seed), "Restart raw match");
     check(host.matchId() > match && host.colonyDraft()->revision() == 0, "New match identity and empty board");
     sendTurn(match, 0, ++action, 0); rejected();
+    sendTransaction(movement,0,++action); rejected(); // Old match movement cannot touch restarted setup.
     send(match, 0, ++action, sites[0]); rejected(); // Old match, even with valid action/turn/site.
     send(match, 0, ++action, sites[0], true); rejected(); // Old upgrade request after restart.
     sendSetup("DEPLOY_SHIP", 0, ++action, coordinates(launch) + " 0", match); rejected();
@@ -431,8 +466,8 @@ int main(int argc, char** argv)
         StartingColonyDraft draft(board, plan, {2, 1});
         std::ostringstream initial;
         draft.write(initial);
-        const auto draftMessage = "CSF12 DRAFT 1 " + initial.str() + "\n";
-        const auto matchOnly = "CSF12 MATCH 1 1 " + payload + "\n";
+        const auto draftMessage = "CSF13 DRAFT 1 " + initial.str() + "\n";
+        const auto matchOnly = "CSF13 MATCH 1 1 " + payload + "\n";
         const auto match = matchOnly + draftMessage;
         constexpr std::uint16_t port = 45876;
         // LanLobby initializes the platform socket runtime; this client has no catalog.
@@ -456,20 +491,20 @@ int main(int argc, char** argv)
         invalid(match + state(true, 1) + state(true, 1, 0, 4)); // Saved custom count also freezes.
         invalid(state(true, 1)); // Start without any setup.
         invalid(matchOnly + state(true, 1)); // Initial draft must participate in atomic start.
-        invalid(matchOnly + "CSF12 DRAFT 1 0 0 1 0 2 1 1 3 0\n" + state(true, 1)); // Duplicate owner IDs.
-        invalid(matchOnly + "CSF12 DRAFT 1 0 0 1 0 2 1 2 4 0\n" + state(true, 1)); // Wrong rounds.
+        invalid(matchOnly + "CSF13 DRAFT 1 0 0 1 0 2 1 1 3 0\n" + state(true, 1)); // Duplicate owner IDs.
+        invalid(matchOnly + "CSF13 DRAFT 1 0 0 1 0 2 1 2 4 0\n" + state(true, 1)); // Wrong rounds.
         invalid(matchOnly + draftMessage + draftMessage); // Duplicate pending draft.
-        invalid("CSF12 MATCH 2 1 " + payload + "\n" + state(true, 1)); // Wrong board revision.
-        invalid("CSF12 MATCH 1 0 " + payload + "\n"); // Invalid setup revision.
-        invalid("CSF12 MATCH 1 -1 " + payload + "\n"); // Unsigned parsing must reject negative text.
+        invalid("CSF13 MATCH 2 1 " + payload + "\n" + state(true, 1)); // Wrong board revision.
+        invalid("CSF13 MATCH 1 0 " + payload + "\n"); // Invalid setup revision.
+        invalid("CSF13 MATCH 1 -1 " + payload + "\n"); // Unsigned parsing must reject negative text.
         invalid(match + state(true, 2)); // State/setup revisions disagree.
         invalid(match + state(false, 0)); // Pending setup cannot silently join a lobby state.
         invalid(match + match); // Duplicate pending setup.
-        invalid("CSF12 MATCH 1 1 " + payload.substr(0, payload.size() / 2) + "\n");
-        invalid("CSF12 MATCH 1 1 " + std::string(MatchSetupSerializer::maxBytes + 1, 'x') + "\n");
+        invalid("CSF13 MATCH 1 1 " + payload.substr(0, payload.size() / 2) + "\n");
+        invalid("CSF13 MATCH 1 1 " + std::string(MatchSetupSerializer::maxBytes + 1, 'x') + "\n");
         // Valid JSON with incomplete sector content, bypassing host-side serialization checks.
         const std::string empty = "{\"version\":1,\"seed\":1,\"catalogId\":\"test\",\"sectors\":[]}";
-        invalid("CSF12 MATCH 1 1 " + empty + "\n" + state(true, 1));
+        invalid("CSF13 MATCH 1 1 " + empty + "\n" + state(true, 1));
 
         auto colonies = draft;
         std::string setupError;
@@ -479,7 +514,7 @@ int main(int argc, char** argv)
         check(onePort.upgradeStartingSpaceport(2, plan.sites[0], setupError), "Prepare first spaceport snapshot");
         auto allPorts = onePort;
         check(allPorts.upgradeStartingSpaceport(1, plan.sites[1], setupError), "Prepare finished snapshot");
-        const auto message = [](const std::string& data) { return "CSF12 DRAFT 1 " + data + "\n"; };
+        const auto message = [](const std::string& data) { return "CSF13 DRAFT 1 " + data + "\n"; };
         const auto starting = match + state(true, 1);
         // Header fields: revision, phase, active, upgrades, count, IDs, rounds, occupancy.
         invalid(starting + message(changeFields(snapshot(colonies), {{0, "7"}}))); // Revision without an action.
@@ -530,25 +565,25 @@ int main(int argc, char** argv)
         HostResourceReserve reserve(2, 123);
         check(ready.dealStartingResources(reserve, setupError), "Prepare ready and private hand");
         const auto handMessage = [&](const ResourceHand& hand, int recipient = 2, int revision = 13, int matchId = 1, int size = 3) {
-            std::ostringstream out; out << "CSF12 HAND " << matchId << ' ' << revision << ' ' << recipient << ' ' << size;
+            std::ostringstream out; out << "CSF13 HAND " << matchId << ' ' << revision << ' ' << recipient << ' ' << size;
             for (int cards : hand) out << ' ' << cards;
             return out.str() + "\n";
         };
         const int shipCountField = 9 + 4 * plan.totalPlacements;
         const int shipField = shipCountField + 1;
-        const int bonusField = shipField + 14 + 1; // Seven fields/ship plus next identity.
+        const int bonusField = shipField + 18 + 1; // Nine fields/ship plus next identity.
         const int grantField = bonusField + 3;
         const int poolField = grantField + 2;
         invalid(starting + message(changeFields(snapshot(allShips), {{1, "1"}}))); // Ships before ship phase.
         invalid(starting + message(changeFields(snapshot(allShips), {{shipField, "0"}}))); // Zero ID.
-        invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 7, "1"}}))); // Repeated ID.
-        invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 8, "2"}}))); // Second ship owned by first player.
+        invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 9, "1"}}))); // Repeated ID.
+        invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 10, "2"}}))); // Second ship owned by first player.
         invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 2, "7"}}))); // Invalid type.
         invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 3, "2147483647"}})));
         invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 3, std::to_string(plan.sites[0].x)},
             {shipField + 4, std::to_string(plan.sites[0].y)}}))); // Ship on settlement.
-        invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 10, std::to_string(allShips.boardState().findShip(1)->position.x)},
-            {shipField + 11, std::to_string(allShips.boardState().findShip(1)->position.y)}}))); // Duplicate occupancy.
+        invalid(starting + message(changeFields(snapshot(allShips), {{shipField + 12, std::to_string(allShips.boardState().findShip(1)->position.x)},
+            {shipField + 13, std::to_string(allShips.boardState().findShip(1)->position.y)}}))); // Duplicate occupancy.
         invalid(starting + message(changeFields(snapshot(allBonuses), {{bonusField + 1, "1"}}))); // Illegal skip.
         invalid(starting + message(changeFields(snapshot(ready), {{poolField, "2"}}))); // Invented bonus pool.
         invalid(starting + message(changeFields(snapshot(ready), {{poolField + 3, "7"}}))); // Over-cap equipment.
@@ -566,18 +601,18 @@ int main(int argc, char** argv)
         invalid(starting + message(snapshot(allBonuses)) + message(snapshot(changedBonus))); // Rewrite accepted bonus.
         MatchTurnController initialTurn(ready, 42, reserve.supply());
         std::ostringstream turnWire; initialTurn.write(turnWire);
-        const auto turnMessage = "CSF12 TURN 1 13 " + turnWire.str() + "\n";
+        const auto turnMessage = "CSF13 TURN 1 13 " + turnWire.str() + "\n";
         const auto publicReady = starting + message(snapshot(ready)) + turnMessage;
-        invalid(starting + message(snapshot(ready)) + "CSF12 TURN 1 13 " + changeFields(turnWire.str(),{{4,"7"}}) + "\n");
-        invalid(starting + message(snapshot(ready)) + "CSF12 TURN 1 13 " + changeFields(turnWire.str(),{{0,"2"}}) + "\n");
-        invalid(starting + message(snapshot(ready)) + "CSF12 TURN 1 13 " + changeFields(turnWire.str(),{{8,"29"}}) + "\n");
-        invalid(starting + message(snapshot(ready)) + "CSF12 TURN 1 13 "
+        invalid(starting + message(snapshot(ready)) + "CSF13 TURN 1 13 " + changeFields(turnWire.str(),{{4,"7"}}) + "\n");
+        invalid(starting + message(snapshot(ready)) + "CSF13 TURN 1 13 " + changeFields(turnWire.str(),{{0,"2"}}) + "\n");
+        invalid(starting + message(snapshot(ready)) + "CSF13 TURN 1 13 " + changeFields(turnWire.str(),{{8,"29"}}) + "\n");
+        invalid(starting + message(snapshot(ready)) + "CSF13 TURN 1 13 "
             + changeFields(turnWire.str(),{{8,"20"},{9,"20"},{10,"20"},{11,"20"},{12,"20"}}) + "\n"); // Public supply plus hands exceeds inventory.
         auto impossibleSupply = turnWire.str();
         const auto& ownHand=*ready.privateHand(2);
         const int heldType=static_cast<int>(std::find_if(ownHand.begin(),ownHand.end(),[](int n) { return n>0; })-ownHand.begin());
         impossibleSupply=changeFields(impossibleSupply,{{8+heldType,"20"}});
-        invalid(starting + message(snapshot(ready)) + "CSF12 TURN 1 13 " + impossibleSupply + "\n" + handMessage(ownHand));
+        invalid(starting + message(snapshot(ready)) + "CSF13 TURN 1 13 " + impossibleSupply + "\n" + handMessage(ownHand));
         invalid(publicReady + handMessage(*ready.privateHand(2), 1));
         invalid(publicReady + handMessage(*ready.privateHand(2), 2, 12));
         invalid(publicReady + handMessage(*ready.privateHand(2), 2, 13, 2));
@@ -586,7 +621,7 @@ int main(int argc, char** argv)
         invalid(publicReady + handMessage(badHand));
         badHand = *ready.privateHand(2); badHand[0] = -1;
         invalid(publicReady + handMessage(badHand));
-        invalid(publicReady + "CSF12 HAND 1 13 2 3 1 1\n");
+        invalid(publicReady + "CSF13 HAND 1 13 2 3 1 1\n");
         invalid(publicReady + message(snapshot(allShips))); // Regression while waiting on private hand.
         {
             // Recover a later turn without receiving the intermediate roll/phase snapshots.
@@ -615,7 +650,7 @@ int main(int argc, char** argv)
             }
             check(turns.transactionCount()>0,"Recovery fixture includes paid transactions");
             const auto completeMessage = [&](const StartingColonyDraft& state,const MatchTurnController& turn,bool includeHand) {
-                std::ostringstream out; out << message(snapshot(state)) << "CSF12 TURN 1 " << state.revision() << ' '; turn.write(out); out << '\n';
+                std::ostringstream out; out << message(snapshot(state)) << "CSF13 TURN 1 " << state.revision() << ' '; turn.write(out); out << '\n';
                 if(includeHand) out << handMessage(*state.privateHand(2),2,static_cast<int>(state.revision()),1,state.players().at(2).resourceCount);
                 return out.str();
             };
@@ -634,9 +669,39 @@ int main(int argc, char** argv)
                 client.leave();
             }
             check(turns.apply(TurnAction::FinishTradeAndBuild,turns.pilot1(),0,{},later,inventory,board::BoardTopology(board),setup,error)
-                && turns.apply(TurnAction::SkipFlight,turns.pilot1(),0,{},later,inventory,board::BoardTopology(board),setup,error), "Prepare skipped phases");
+                && turns.apply(TurnAction::ShakeMothership,turns.pilot1(),0,{},later,inventory,board::BoardTopology(board),setup,error), "Prepare skipped phases");
+            if(turns.flight().encounter==EncounterState::EncounterPending)
+                check(turns.apply(TurnAction::SkipEncounterForTesting,turns.pilot1(),0,{},later,inventory,board::BoardTopology(board),setup,error),"Skip test encounter");
+            const board::BoardTopology flightTopology(board); const FlightRules flightRules(flightTopology,setup);
+            bool moved=false;
+            for(const auto& [shipId,ship]:later.boardState().ships()) if(ship.ownerPlayerId==turns.pilot1())
+            {
+                for(auto node:flightRules.nextSteps(ship.position))
+                    if(flightRules.destinationRejection(ship,node,later).empty()&&!flightRules.colonySite(node))
+                    {
+                        TurnRequest movement{TurnAction::MoveShip}; movement.shipMove=ShipMoveRequest{shipId,{node}};
+                        check(turns.apply(movement,turns.pilot1(),later,inventory,flightTopology,setup,error),"Prepare skipped movement");
+                        moved=true; break;
+                    }
+                if(moved) break;
+            }
+            check(moved,"Recovery includes actual displacement");
+            {
+                TestHost host(port); client.begin();
+                host.output=boardMessage(board)+state(false,0)+publicReady+handMessage(*ready.privateHand(2))
+                    +completeMessage(productionState,productionTurn,true);
+                pump(client,host,[&] { return client.turn()&&client.turn()->phase()==TurnPhase::TradeAndBuild; });
+                host.output+=completeMessage(later,turns,false); settle(client,host);
+                check(client.colonyDraft()->boardState()==productionState.boardState(),"Movement stays staged until matching hand");
+                host.output+=handMessage(*later.privateHand(2),2,static_cast<int>(later.revision()),1,later.players().at(2).resourceCount);
+                pump(client,host,[&] { return client.colonyDraft()->revision()==later.revision(); });
+                check(client.colonyDraft()->boardState()==later.boardState()&&client.turn()->flight()==turns.flight()
+                    &&!client.colonyDraft()->privateHand(1),"Skipped Flight actions reconstruct movement and preserve privacy");
+                client.leave();
+            }
+            check(turns.apply(TurnAction::FinishFlight,turns.pilot1(),0,{},later,inventory,board::BoardTopology(board),setup,error), "Finish skipped Flight");
             std::ostringstream latestTurn; turns.write(latestTurn);
-            const auto latest = message(snapshot(later)) + "CSF12 TURN 1 " + std::to_string(later.revision()) + " " + latestTurn.str() + "\n";
+            const auto latest = message(snapshot(later)) + "CSF13 TURN 1 " + std::to_string(later.revision()) + " " + latestTurn.str() + "\n";
             TestHost host(port); client.begin();
             host.output = boardMessage(board)+state(false,0)+publicReady+handMessage(*ready.privateHand(2));
             pump(client,host,[&] { return client.turn().has_value(); });
@@ -646,6 +711,7 @@ int main(int argc, char** argv)
             host.output += handMessage(*later.privateHand(2),2,static_cast<int>(later.revision()),1,later.players().at(2).resourceCount);
             pump(client,host,[&] { return client.turn() && client.turn()->turnNumber()==2; });
             check(*client.colonyDraft()->privateHand(2)==*later.privateHand(2),"Skipped intermediate turns recover own hand");
+            check(client.colonyDraft()->boardState()==later.boardState(),"Completed Flight positions survive delayed snapshot");
             client.leave();
         }
         {
@@ -689,7 +755,7 @@ int main(int argc, char** argv)
             check(client.colonyDraft()->order() == std::vector<int>({2, 1}), "Client uses transmitted order");
             check(client.requestColony(plan.sites[0]) && client.placementPending(), "Client tracks pending request");
             check(!client.requestColony(plan.sites[1]), "Only one client request in flight");
-            host.output += "CSF12 REJECT 1 1 \"Test rejection\"\n";
+            host.output += "CSF13 REJECT 1 1 \"Test rejection\"\n";
             pump(client, host, [&] { return !client.placementPending(); });
             check(client.placementError() == "Test rejection" && client.colonyDraft()->revision() == 0,
                 "Controlled rejection gives feedback without speculative occupancy");
@@ -697,12 +763,12 @@ int main(int argc, char** argv)
             std::string error;
             check(draft.place(2, plan.sites[0], error), "Prepare authoritative placement");
             std::ostringstream placed; draft.write(placed);
-            host.output += "CSF12 DRAFT 1 " + placed.str() + "\n";
+            host.output += "CSF13 DRAFT 1 " + placed.str() + "\n";
             pump(client, host, [&] { return client.colonyDraft()->revision() == 1; });
             check(!client.placementPending(), "Authoritative snapshot resolves accepted request");
             host.output += draftMessage; settle(client, host);
             check(client.colonyDraft()->revision() == 1, "Older snapshot cannot overwrite new occupancy");
-            host.output += "CSF12 DRAFT 1 " + placed.str() + "\n"; settle(client, host);
+            host.output += "CSF13 DRAFT 1 " + placed.str() + "\n"; settle(client, host);
             check(client.colonyDraft()->boardState() == draft.boardState(), "Duplicate snapshot is idempotent");
             host.output += message(snapshot(colonies)); // Skip all remaining individual placements.
             pump(client, host, [&] { return client.colonyDraft()->phase() == MatchSetupPhase::StartingSpaceports; });
@@ -710,7 +776,7 @@ int main(int argc, char** argv)
             check(client.requestStartingSpaceport(plan.sites[0]) && client.placementPending(), "Upgrade request pending");
             check(!client.requestStartingSpaceport(plan.sites[3])
                 && client.colonyDraft()->completedSpaceports() == 0, "No duplicate request or speculative upgrade");
-            host.output += "CSF12 REJECT 1 3 \"Choose again\"\n";
+            host.output += "CSF13 REJECT 1 3 \"Choose again\"\n";
             pump(client, host, [&] { return !client.placementPending(); });
             check(client.placementError() == "Choose again" && client.colonyDraft()->revision() == 6, "Upgrade rejection preserves snapshot");
             check(client.requestStartingSpaceport(plan.sites[0]), "Retry upgrade after rejection");
@@ -735,7 +801,7 @@ int main(int argc, char** argv)
             TestHost host(port); client.begin();
             host.output = boardMessage(board) + match + state(true, 1);
             pump(client, host, [&] { return client.matchStarted(); });
-            host.output += "CSF12 MATCH 1 2 " + payload + "\n";
+            host.output += "CSF13 MATCH 1 2 " + payload + "\n";
             pump(client, host, [&] { return client.state() == LanLobby::State::Error; });
             check(!client.matchSetup(), "Live match setup cannot be replaced");
             client.leave();

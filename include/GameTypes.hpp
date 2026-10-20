@@ -56,5 +56,6 @@ struct Ship
     // its authoritative turn/revision; this does not delay future flight eligibility.
     int builtTurn = 0;
     std::uint64_t builtRevision = 0;
+    board::VertexCoord launchPosition; // Immutable setup/construction origin for full-snapshot validation.
     bool operator==(const Ship&) const = default;
 };

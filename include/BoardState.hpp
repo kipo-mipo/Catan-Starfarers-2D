@@ -30,7 +30,9 @@ public:
     bool operator==(const BoardState&) const = default;
 private:
     friend class StartingColonyDraft;
+    friend class MatchTurnController;
     friend struct ShipConstructionTestAccess; // Tests for future stock release without adding gameplay actions.
+    friend struct FlightTestAccess;
     std::map<board::VertexCoord, Settlement> settlements_;
     std::map<std::uint32_t, Ship> ships_;
     std::uint32_t nextShipId_ = 1; // Never derived from active occupancy, even after future removal.

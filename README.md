@@ -1,5 +1,10 @@
 # Catan Starfarers 2D
 
+Current multiplayer protocol: **CSF13**. The latest gameplay milestone adds
+[host-authoritative Flight](docs/flight.md), including mothership shaking,
+route planning and synchronized ship movement. Older milestone descriptions
+below retain their historical protocol details.
+
 ## Standalone hex board editor
 
 Build with `cmake --build build --config Debug`, then run
@@ -683,7 +688,7 @@ opponent counts/equipment and ordinary supply stay visible above the tabs.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF12**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF13**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Building Colony Ships and Trade Ships
@@ -699,11 +704,26 @@ nine colony pieces with settlements; Trade Ship cargo uses the seven station
 pieces. Custom setups above normal stock remain valid but cannot buy more
 colony cargo. Only open outward sites at owned spaceports are legal.
 
-With one spaceport and no movement yet, the starting ship leaves only one open
-launch site: usually only one additional ship fits, even with a third transport
-available. Multiple purchases are supported whenever both stock and sites permit.
-Skip Flight preserves all positions. Movement, founding and new spaceports are
-not implemented here.
+Each spaceport has two outward launch sites. Flight can free them for later
+construction. Multiple purchases are supported whenever stock and sites permit.
+Founding and new spaceports remain unimplemented.
 
 See [ship construction documentation](docs/ship-construction.md) for the physical
 piece model, rules, serializer/protocol changes, file list, tests and limitations.
+
+## Spaceship Flight
+
+Choose **Shake Mothership** after Trade & Build. Both pilots share the base result
+in 5–6-player games and add their own Boosters. Black requires the explicit
+**Skip Encounter - Testing Only** acknowledgment. Select an owned ship, click
+adjacent nodes, edit with **Undo Step** / **Clear Route**, and **Confirm Movement**.
+Each ship has its own full allowance and one accepted route. **Finish Flight**
+advances to the next pilot or normal Production.
+
+Movement is host-authoritative and synchronized using **CSF13**. Occupied nodes
+can be passed through, but endpoints must satisfy occupancy and No Blockade
+rules. Colony-site landings carry a visible next-opportunity departure obligation;
+actual founding, exploration, encounters and animations remain unimplemented.
+See [Flight documentation](docs/flight.md) for controls, state design, RNG,
+snapshot validation, protocol changes, file list and tests. Earlier milestone
+sections mentioning CSF12 or unmoving ships are historical.

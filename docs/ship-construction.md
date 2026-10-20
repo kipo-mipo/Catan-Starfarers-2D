@@ -1,5 +1,11 @@
 # Ship construction
 
+Flight is now implemented in [flight.md](flight.md). All peers use **CSF13**.
+Ship positions may change through validated Flight records; launch origins,
+IDs, owners, cargo types and construction turn/revision remain immutable.
+Costs and stock rules below still apply. The CSF12 protocol discussion and
+dated verification notes describe the preceding construction milestone.
+
 During the active pilot's Trade & Build opportunity, open **Ships**, choose a
 Colony Ship or Trade Ship, select a highlighted outward spaceport site, and
 press **Confirm Build Ship**. Selecting a type or node does not spend resources.
@@ -53,10 +59,9 @@ deduplicates them and excludes ships and settlements.
 Starting deployment still uses its one-ship limit and assignment feasibility
 check. Normal construction does not use either setup restriction.
 
-**One starting spaceport normally permits only one additional ship right now.**
-Its two sites already hold the starting ship on one of them. After the second
-ship fills the other site, a third transport remains available but has nowhere
-to launch. Movement and additional spaceports are deliberately out of scope.
+One starting spaceport has two launch sites. After ships fly away, those sites
+can be reused for further construction, subject to transport/cargo stock.
+Additional spaceports remain outside this milestone.
 The rules support repeated purchases when sites exist; a test fixture with a
 second owned port verifies two purchases in one opportunity and rejection of a
 fourth active ship. No alternate placement or automatic relocation is performed.
@@ -80,12 +85,12 @@ starting ships. The public reader first reconstructs frozen starting deployment
 and grants, then validates post-setup ships against stock, occupancy and launch
 geometry. It does not replay purchased ships through starting deployment.
 Turn validation checks transaction counts, construction turns, revisions and
-pilot order. Existing identities, owners, types and positions cannot be rewritten.
+pilot order. Existing identities, owners, types and launch origins cannot be
+rewritten. Position changes require the separate Flight validation.
 
-Ships cannot move or disappear in this milestone, so complete snapshots require
-the contiguous issued IDs and their matching next ID. When flight/founding is
-implemented, the active-set/position checks will need explicit legal transition
-rules; the independent allocator and immutable construction metadata remain.
+Ships can move but cannot disappear in this milestone, so complete snapshots
+require contiguous issued IDs and their matching next ID. The independent
+allocator and immutable construction metadata remain unchanged.
 
 Clients can skip intermediate accepted snapshots. New construction records must
 postdate the previously accepted revision. Current-turn counters distinguish
@@ -124,8 +129,8 @@ resize, Leave Lobby and Quit retain their existing paths. The setup panel's
 shared ship renderer draws both starting and purchased ships with their existing
 type shapes and synchronized owner colors.
 
-Skip Flight advances the turn while every ship stays in place. Construction turn
-metadata imposes no next-turn movement delay. Movement, encounters, founding,
+Finish Flight now follows the rules in [flight.md](flight.md). Construction turn
+metadata imposes no next-turn movement delay. Real encounters, founding,
 trade stations and new spaceports remain unimplemented. Board JSON, sector
 catalog, editor features and VS Code F5/F6/F7 configuration are unchanged.
 

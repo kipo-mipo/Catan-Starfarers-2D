@@ -15,6 +15,8 @@ void text(SDL_Renderer* r, float y, const std::string& s) { SDL_RenderDebugText(
 void TurnPanel::reset()
 {
     discard_ = {}; revision_ = 0; reportScroll_ = 0;
+    selectedShip_ = 0; route_.clear(); pressedFlightNode_.reset(); selectedPosition_.reset();
+    flightMatch_ = 0; flightTurn_ = flightPilot_ = 0; inFlight_ = false;
     tradeView_ = 0; offered_ = ResourceCard::Ore; requested_ = ResourceCard::Food;
     shipPicker_.reset(); shipType_ = ShipType::Colony; shipTypes_.clear();
     for (int i = 0; i < 2; ++i)
@@ -47,7 +49,8 @@ void TurnPanel::update(const LanLobby& lobby)
     if (!lobby.turn()) return;
     if (plus_.empty()) reset();
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
-    if (!selectingShips(lobby)) shipPicker_.reset();
+    if (!selectingShips(lobby) && !selectingFlight(lobby)) shipPicker_.reset();
+    updateFlight(lobby);
     if (revision_ != lobby.colonyDraft()->revision())
     {
         revision_ = lobby.colonyDraft()->revision();
@@ -58,7 +61,14 @@ void TurnPanel::update(const LanLobby& lobby)
         && (t.phase() == TurnPhase::AwaitingProductionRoll || t.mayAdvance());
     std::string label = t.phase() == TurnPhase::AwaitingProductionRoll ? "Roll Dice"
         : t.phase() == TurnPhase::TradeAndBuild ? "Finish Trade & Build"
-        : t.phase() == TurnPhase::Flight ? "Skip Flight / End Turn (test)" : "Production pending";
+        : t.phase() == TurnPhase::Flight ? "Finish Flight" : "Production pending";
+    if (t.phase() == TurnPhase::Flight)
+    {
+        if (t.shakeRequired(*lobby.colonyDraft())) label = "Shake Mothership";
+        else if (t.flight().encounter == EncounterState::EncounterPending) label = "Skip Encounter - Testing Only";
+        else enabled_ = enabled_ && t.finishFlightRejection(*lobby.colonyDraft(),
+            board::BoardTopology(*lobby.selectedBoard()), *lobby.matchSetup()).empty();
+    }
     if (t.pendingDiscards().contains(local))
     {
         enabled_ = !lobby.placementPending() && handSize(discard_) == t.pendingDiscards().at(local);
@@ -116,7 +126,12 @@ void TurnPanel::update(const LanLobby& lobby)
                     shipPicker_.clearSelection();
                 }
             }
-            else
+            else if (feedbackRequest_->shipMove)
+            {
+                feedback_ = "Ship #" + std::to_string(feedbackRequest_->shipMove->shipId) + " movement accepted.";
+                route_.clear();
+            }
+            else if (feedbackRequest_->upgrade)
             {
                 const auto choice = *feedbackRequest_->upgrade; const int i = static_cast<int>(choice);
                 const auto cost = upgradeCost(choice);
@@ -139,6 +154,18 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
         && (lobby.turn()->phase() != TurnPhase::TradeAndBuild || tradeView_ == 3))
     { reportScroll_ -= static_cast<int>(event.wheel.y * 3); update(lobby); }
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
+    if (t.phase() == TurnPhase::Flight)
+    {
+        if (undo_.handleEvent(event) && !lobby.placementPending() && !route_.empty()) { route_.pop_back(); return; }
+        if (clear_.handleEvent(event) && !lobby.placementPending()) { route_.clear(); return; }
+        if (deselect_.handleEvent(event) && !lobby.placementPending())
+        { selectedShip_ = 0; selectedPosition_.reset(); route_.clear(); return; }
+        if (confirmMove_.handleEvent(event) && moveRejection(lobby).empty())
+        {
+            TurnRequest request{TurnAction::MoveShip}; request.shipMove = ShipMoveRequest{selectedShip_, route_};
+            submit(request, lobby); return;
+        }
+    }
     if (t.phase() == TurnPhase::TradeAndBuild)
     {
         for (int i = 0; i < 4; ++i)
@@ -189,7 +216,9 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
     {
         const auto action = t.pendingDiscards().contains(local) ? TurnAction::Discard
             : t.phase() == TurnPhase::AwaitingProductionRoll ? TurnAction::Roll
-            : t.phase() == TurnPhase::TradeAndBuild ? TurnAction::FinishTradeAndBuild : TurnAction::SkipFlight;
+            : t.phase() == TurnPhase::TradeAndBuild ? TurnAction::FinishTradeAndBuild
+            : t.shakeRequired(*lobby.colonyDraft()) ? TurnAction::ShakeMothership
+            : t.flight().encounter == EncounterState::EncounterPending ? TurnAction::SkipEncounterForTesting : TurnAction::FinishFlight;
         lobby.requestTurnAction(action, 0, action == TurnAction::Discard ? discard_ : ResourceHand{});
     }
     update(lobby);
@@ -265,7 +294,7 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     if (t.step() == ProductionStep::Discards)
         text(r,207,"Waiting for " + std::to_string(t.pendingDiscards().size()) + " players to discard");
     else if (t.phase() == TurnPhase::TradeAndBuild) text(r,207,"Trade and buy below; finish when ready.");
-    else if (t.phase() == TurnPhase::Flight) text(r,207,"Spaceship movement is not implemented yet.");
+    else if (t.phase() == TurnPhase::Flight) text(r,207,"FLIGHT - plan a route, then confirm.");
     if (t.phase() == TurnPhase::TradeAndBuild)
         for (std::size_t i = 0; i < roster.size(); ++i)
         {
@@ -281,6 +310,7 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     text(r,391,supply);
     SDL_SetRenderDrawColor(r,255,180,150,255); text(r,405,lobby.placementError().substr(0,50));
     SDL_SetRenderDrawColor(r,210,220,235,255);
+    if (t.phase() == TurnPhase::Flight) { renderFlight(r, lobby); return; }
     if (t.phase() == TurnPhase::TradeAndBuild)
     {
         renderTradeAndBuild(r,lobby);
@@ -296,6 +326,8 @@ void TurnPanel::cancelPresses()
     SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     action_.handleEvent(lost); trade_.handleEvent(lost);
     build_.handleEvent(lost);
+    undo_.handleEvent(lost); clear_.handleEvent(lost); deselect_.handleEvent(lost); confirmMove_.handleEvent(lost);
+    pressedFlightNode_.reset();
     for (auto* buttons : {&minus_, &plus_, &targets_, &tabs_, &offers_, &requests_, &upgrades_, &shipTypes_})
         for (auto& button : *buttons) button.handleEvent(lost);
 }
@@ -396,10 +428,13 @@ std::string TurnPanel::buildRejection(const LanLobby& lobby) const
 void TurnPanel::handleBoardEvent(const SDL_Event& event, const LanLobby& lobby, const board::BoardTopology& topology,
     const BoardRenderer& camera, SDL_FRect viewport)
 {
+    update(lobby);
+    if (selectingFlight(lobby)) { handleFlightBoardEvent(event, lobby, topology, camera, viewport); return; }
     if (selectingShips(lobby) && !lobby.placementPending()) shipPicker_.handleEvent(event,topology,camera,viewport);
 }
 void TurnPanel::renderConstructionSites(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport) const
 {
+    if (selectingFlight(lobby)) { renderRoute(renderer, lobby, camera, viewport); return; }
     if (!selectingShips(lobby)) return;
     SDL_Rect previous; const bool clipped = SDL_RenderClipEnabled(renderer); SDL_GetRenderClipRect(renderer,&previous);
     const SDL_Rect clip{static_cast<int>(viewport.x),static_cast<int>(viewport.y),static_cast<int>(viewport.w),static_cast<int>(viewport.h)};

@@ -129,8 +129,11 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
                 check(turn.apply(TurnAction::FinishTradeAndBuild, pilot2, 0, {}, state, reserve, topology, setup, error), "Pilot 2 trade finish");
             }
             check(turn.phase() == TurnPhase::Flight && turn.decisionPlayer() == pilot1, "Flight starts with pilot 1");
-            check(turn.apply(TurnAction::SkipFlight, pilot1, 0, {}, state, reserve, topology, setup, error), "Skip pilot 1 flight");
-            if (pilot2) check(turn.apply(TurnAction::SkipFlight, pilot2, 0, {}, state, reserve, topology, setup, error), "Skip pilot 2 flight");
+            check(turn.apply(TurnAction::ShakeMothership,pilot1,0,{},state,reserve,topology,setup,error), "Determine flight speed");
+            if (turn.flight().encounter == EncounterState::EncounterPending)
+                check(turn.apply(TurnAction::SkipEncounterForTesting,pilot1,0,{},state,reserve,topology,setup,error), "Acknowledge encounter");
+            check(turn.apply(TurnAction::FinishFlight, pilot1, 0, {}, state, reserve, topology, setup, error), "Skip pilot 1 flight");
+            if (pilot2) check(turn.apply(TurnAction::FinishFlight, pilot2, 0, {}, state, reserve, topology, setup, error), "Skip pilot 2 flight");
             check(turn.turnNumber() == round + 1 && turn.total() == 0 && turn.phase() == TurnPhase::AwaitingProductionRoll, "New turn clears dice");
             check(state.players() == handsBefore && state.boardState() == pieces, "Placeholders never mutate gameplay objects");
             if (round == 3) break;
@@ -233,8 +236,11 @@ void transactions(const board::BoardDefinition& board, ResolvedMatchSetup setup)
         std::istringstream publicTurn(wire(turn)); auto replicaTurn = MatchTurnController::read(publicTurn,replica);
         check(replica.players()==state.players() && replicaTurn.extends(oldTurn), "Skipped transactions recover in a full snapshot");
         check(!oldState.extends(state) && !oldTurn.extends(turn), "Cannot revert purchases or transaction count");
-        check(apply(TurnRequest{TurnAction::SkipFlight},turn.pilot1()), "Flight after purchases");
-        if (turn.pilot2()) check(apply(TurnRequest{TurnAction::SkipFlight},turn.pilot2()), "Pilot 2 flight after purchases");
+        check(apply(TurnRequest{TurnAction::ShakeMothership},turn.pilot1()), "Shake after purchases");
+        if (turn.flight().encounter == EncounterState::EncounterPending)
+            check(apply(TurnRequest{TurnAction::SkipEncounterForTesting},turn.pilot1()), "Acknowledge after purchases");
+        check(apply(TurnRequest{TurnAction::FinishFlight},turn.pilot1()), "Flight after purchases");
+        if (turn.pilot2()) check(apply(TurnRequest{TurnAction::FinishFlight},turn.pilot2()), "Pilot 2 flight after purchases");
         check(apply(TurnRequest{TurnAction::Roll},turn.pilot1()), "Production next turn after purchases"); conserved(state,reserve);
     }
     // Each ordinary rate, repeated purchases up to every cap, and no payment at cap.

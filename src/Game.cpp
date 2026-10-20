@@ -127,7 +127,7 @@ void Game::handleEvents()
         {
             boardRenderer.handleEvent(event, boardViewport);
             if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, boardViewport);
-            if (!turnPanel.selectingShips(lobby)) colonyPanel.handleEvent(event, lobby, matchBoard.data()->topology, boardRenderer, boardViewport);
+            if (!turnPanel.selectingShips(lobby) && !turnPanel.selectingFlight(lobby)) colonyPanel.handleEvent(event, lobby, matchBoard.data()->topology, boardRenderer, boardViewport);
             turnPanel.handleBoardEvent(event, lobby, matchBoard.data()->topology, boardRenderer, boardViewport);
             turnPanel.handleEvent(event, lobby);
         }
@@ -289,7 +289,7 @@ void Game::renderMatch()
         SDL_RenderDebugText(renderer, 520, 85, "Middle drag: pan | Wheel: zoom | Fit Board: reset view");
         boardRenderer.render(renderer, data->definition, data->topology, boardViewport,
                              lobby.matchSetup() ? &*lobby.matchSetup() : nullptr);
-        colonyPanel.render(renderer, lobby, boardRenderer, boardViewport, !turnPanel.selectingShips(lobby));
+        colonyPanel.render(renderer, lobby, boardRenderer, boardViewport, !turnPanel.selectingShips(lobby) && !turnPanel.selectingFlight(lobby));
         turnPanel.render(renderer, lobby);
         turnPanel.renderConstructionSites(renderer, lobby, boardRenderer, boardViewport);
         fitButton.render(renderer);

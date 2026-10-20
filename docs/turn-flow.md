@@ -1,5 +1,10 @@
 # Multiplayer turn flow
 
+Flight is implemented in [flight.md](flight.md), including the current **CSF13**
+wire format, movement history and revision accounting. Production and Trade &
+Build behavior below is preserved. The CSF12 protocol description records the
+previous construction milestone; CSF13 appends route fields and Flight state.
+
 `MatchTurnController` is SDL-independent. `StartingColonyDraft` retains the single
 committed board, public player records, and private hands after setup. The host
 initializes the turn controller once when setup finishes; inventories are not
@@ -127,16 +132,16 @@ Selections never spend cards. Inactive, pending, unaffordable, identical-resourc
 empty-supply and capped actions are disabled. Focus loss, resize, tab changes and
 authoritative updates cancel held presses. Requests disable controls until acknowledged.
 
-Finish Trade & Build ends the current pilot's opportunity. Skip Flight / End Turn
-remains a temporary testing action; it never moves ships, rolls speed, or triggers
-encounters. The board
-still supports inspection, pan and zoom. Fit Board, Leave Lobby and Quit move to
+Finish Trade & Build ends the current pilot's opportunity. Flight offers Shake
+Mothership, an explicit encounter skip when black appears, local route planning,
+Confirm Movement and Finish Flight. The board still supports inspection, pan
+and zoom. Fit Board, Leave Lobby and Quit move to
 the bottom left during turns. Reapplying unchanged button bounds preserves a
 mouse press across frames; actual layout changes cancel it.
 
 Disconnects and leaving clear the turn, reserve, private hands and pending
 snapshots. Reconnecting/restarting creates fresh match state. Ship construction
-is supported; host migration, movement, victory handling and editor changes remain out of scope.
+is supported alongside Flight; host migration, victory handling and editor changes remain out of scope.
 
 ## Supply trading and paid upgrades
 
@@ -194,8 +199,9 @@ new transactions. With completed production in the same turn, it also validates
 exact revision progress, total hand reduction (1-2 per exchange/upgrade, exactly
 4 per ship), equal supply
 growth, and unchanged inactive-player hand counts/equipment. Purchased equipment
-cannot regress. Existing ship identities/positions, starting choices, fame, dice
-and production awards remain frozen. New ships require validated construction
+cannot regress. Existing ship identities, starting choices, fame, dice
+and production awards remain frozen. Positions change only through validated
+Flight records (see `flight.md`). New ships require validated construction
 records and transaction counts. Complete snapshots may skip intermediate transactions or
 entire turns, without requiring the client to reconstruct opponents' private
 hands or historical affordability. Affordability remains a host responsibility.

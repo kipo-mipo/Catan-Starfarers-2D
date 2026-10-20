@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <source_location>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -52,7 +53,7 @@ struct GameBoardIntegrationTest
         auto& peer = otherGame.lobby;
         check(game.lobby.setIdentity("Host", {240, 80, 90}) && peer.setIdentity("Client", {70, 180, 255}), "Choose distinct owner colors");
         check(game.init() && otherGame.init(), "Initialize two actual Games with headless SDL windows");
-        const auto pump = [&](auto done)
+        const auto pump = [&](auto done, std::source_location location = std::source_location::current())
         {
             const auto deadline = std::chrono::steady_clock::now() + 8s;
             do
@@ -63,6 +64,7 @@ struct GameBoardIntegrationTest
                 std::this_thread::sleep_for(5ms);
             } while (std::chrono::steady_clock::now() < deadline);
             std::cerr << game.lobby.status() << '\n' << peer.status() << '\n';
+            std::cerr << "Waiting at line " << location.line() << '\n';
             check(false, "LAN transition timed out");
         };
         const auto click = [&](float x, float y) {
@@ -370,7 +372,7 @@ struct GameBoardIntegrationTest
             e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e); view.handleEvents();
         };
         auto frozenPieces = game.lobby.colonyDraft()->boardState();
-        int uiTrades = 0, uiPurchases = 0, uiShips = 0;
+        int uiTrades = 0, uiPurchases = 0, uiShips = 0, uiMoves = 0;
         for (int round = 1; round <= 4; ++round)
         {
             check(game.lobby.turn() && peer.turn(), "Both Game interfaces have turn state");
@@ -420,9 +422,19 @@ struct GameBoardIntegrationTest
                 pan.type=SDL_EVENT_MOUSE_MOTION; pan.motion.x=865; pan.motion.y=360; pan.motion.xrel=15; pan.motion.yrel=10;
                 actor.boardRenderer.handleEvent(pan,Game::boardViewport);
                 pan.type=SDL_EVENT_MOUSE_BUTTON_UP; pan.button.button=SDL_BUTTON_MIDDLE; actor.boardRenderer.handleEvent(pan,Game::boardViewport);
-                const auto node=launchSites.front();
+                auto visible=std::find_if(launchSites.begin(),launchSites.end(),[&](auto site) {
+                    const auto p=actor.boardRenderer.toScreen(BoardRenderer::world(site),Game::boardViewport);
+                    return BoardNodePicker::pick(actor.matchBoard.data()->topology,actor.boardRenderer,Game::boardViewport,p)==site;
+                });
+                if(visible==launchSites.end())
+                {
+                    actor.boardRenderer.fit(actor.matchBoard.data()->topology,Game::boardViewport);
+                    visible=launchSites.begin();
+                }
+                const auto node=*visible;
                 const auto point=actor.boardRenderer.toScreen(BoardRenderer::world(node),Game::boardViewport);
                 clickAcrossFrames(actor,static_cast<float>(point.x),static_cast<float>(point.y));
+                check(actor.turnPanel.shipPicker_.selected()==node,"Construction click selects visible launch site after pan/zoom");
                 check(actor.lobby.colonyDraft()->revision()==beforeSelect,"Selecting construction node alone never purchases");
                 for (auto type : {ShipType::Trade,ShipType::Colony})
                 {
@@ -517,11 +529,88 @@ struct GameBoardIntegrationTest
             clickAcrossFrames(actor,200,365);
             pump([&] { return game.lobby.turn()->phase()==TurnPhase::Flight && peer.turn()->phase()==TurnPhase::Flight; });
             clickAcrossFrames(actor,200,365);
+            pump([&] { return game.lobby.turn()->flight().result && peer.turn()->flight().result; });
+            check(game.lobby.turn()->flight().result==peer.turn()->flight().result,"Both SDL windows see shared balls and base speed");
+            if(actor.lobby.turn()->flight().encounter==EncounterState::EncounterPending)
+            {
+                if(preview && round==1)
+                {
+                    actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
+                    check(frame && SDL_SavePNG(frame,(std::string(preview)+"-encounter.png").c_str()),"Save encounter placeholder"); SDL_DestroySurface(frame);
+                }
+                clickAcrossFrames(actor,200,365);
+                pump([&] { return game.lobby.turn()->flight().encounter==EncounterState::SkippedForTesting
+                    && peer.turn()->flight().encounter==EncounterState::SkippedForTesting; });
+            }
+            const auto& topology=actor.matchBoard.data()->topology;
+            const FlightRules flightRules(topology,*actor.lobby.matchSetup());
+            const auto clickNode=[&](board::VertexCoord node) {
+                const auto p=actor.boardRenderer.toScreen(BoardRenderer::world(node),Game::boardViewport);
+                clickAcrossFrames(actor,static_cast<float>(p.x),static_cast<float>(p.y));
+            };
+            const auto shipsBeforeFlight=actor.lobby.colonyDraft()->boardState().ships();
+            for(const auto& [shipId,ship]:shipsBeforeFlight) if(ship.ownerPlayerId==id)
+            {
+                clickAcrossFrames(actor,400,577); // Explicitly select another ship.
+                clickNode(ship.position);
+                check(actor.turnPanel.selectedShip_==shipId && actor.turnPanel.route_.empty(),"Select owned stable ship ID");
+                for(auto next:flightRules.nextSteps(ship.position))
+                {
+                    if(!flightRules.destinationRejection(ship,next,*actor.lobby.colonyDraft()).empty()||flightRules.colonySite(next)) continue;
+                    const auto before=actor.lobby.colonyDraft()->revision();
+                    clickNode(next);
+                    check(actor.turnPanel.route_==std::vector<board::VertexCoord>{next}
+                        && actor.lobby.colonyDraft()->boardState().findShip(shipId)->position==ship.position,"Preview does not move authoritative ship");
+                    clickNode(ship.position); clickNode(next);
+                    check(actor.turnPanel.route_.size()==3,"Preview permits backtracking and counts steps");
+                    clickAcrossFrames(actor,130,577);
+                    check(actor.turnPanel.route_.size()==2,"Undo last route step");
+                    clickAcrossFrames(actor,275,577);
+                    check(actor.turnPanel.route_.empty(),"Clear route");
+                    // Held board click is canceled by focus/resize.
+                    auto screen=actor.boardRenderer.toScreen(BoardRenderer::world(next),Game::boardViewport);
+                    SDL_Event heldRoute{}; heldRoute.type=SDL_EVENT_MOUSE_BUTTON_DOWN; heldRoute.button.button=SDL_BUTTON_LEFT;
+                    heldRoute.button.x=static_cast<float>(screen.x); heldRoute.button.y=static_cast<float>(screen.y);
+                    actor.turnPanel.handleBoardEvent(heldRoute,actor.lobby,topology,actor.boardRenderer,Game::boardViewport);
+                    SDL_Event cancel{}; cancel.type=SDL_EVENT_WINDOW_FOCUS_LOST;
+                    actor.turnPanel.handleEvent(cancel,actor.lobby); cancel.type=SDL_EVENT_WINDOW_RESIZED;
+                    actor.turnPanel.handleEvent(cancel,actor.lobby); heldRoute.type=SDL_EVENT_MOUSE_BUTTON_UP;
+                    actor.turnPanel.handleBoardEvent(heldRoute,actor.lobby,topology,actor.boardRenderer,Game::boardViewport);
+                    check(actor.turnPanel.route_.empty(),"Focus and layout changes cancel held board steps");
+                    // Illegal endpoints remain previewable so a route can pass through them.
+                    for(auto occupied:flightRules.nextSteps(ship.position))
+                        if(!flightRules.destinationRejection(ship,occupied,*actor.lobby.colonyDraft()).empty())
+                        {
+                            clickNode(occupied); check(!actor.turnPanel.moveRejection(actor.lobby).empty(),"Illegal endpoint marked/disabled");
+                            clickAcrossFrames(actor,200,612);
+                            check(actor.lobby.colonyDraft()->revision()==before && !actor.lobby.placementPending(),"Illegal confirm cannot submit");
+                            clickAcrossFrames(actor,275,577); break;
+                        }
+                    clickNode(next);
+                    if(preview && uiMoves==0)
+                    {
+                        actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
+                        check(frame && SDL_SavePNG(frame,(std::string(preview)+"-flight-route.png").c_str()),"Save Flight route UI"); SDL_DestroySurface(frame);
+                    }
+                    clickAcrossFrames(actor,200,612);
+                    if(actor.lobby.state()==LanLobby::State::Joined) clickAcrossFrames(actor,200,612);
+                    pump([&] { return game.lobby.colonyDraft()->revision()==before+1 && peer.colonyDraft()->revision()==before+1; });
+                    check(actor.lobby.colonyDraft()->boardState().findShip(shipId)->position==next
+                        && actor.lobby.turn()->flight().moved(shipId) && actor.turnPanel.route_.empty(),"Accepted movement synchronizes and clears route");
+                    clickNode(ship.position); clickAcrossFrames(actor,200,612);
+                    check(actor.lobby.colonyDraft()->revision()==before+1,"Moved ship cannot get another allowance");
+                    ++uiMoves; break;
+                }
+            }
+            frozenPieces=actor.lobby.colonyDraft()->boardState();
+            clickAcrossFrames(actor,200,365);
             pump([&] { return game.lobby.turn()->turnNumber()==round+1 && peer.turn()->turnNumber()==round+1; });
-            check(game.lobby.colonyDraft()->boardState()==frozenPieces && peer.colonyDraft()->boardState()==frozenPieces,"Turn controls preserve all ship positions");
+            check(game.lobby.colonyDraft()->boardState()==frozenPieces && peer.colonyDraft()->boardState()==frozenPieces,"Moved positions persist into next turn");
+            check(!actor.turnPanel.selectedShip_&&actor.turnPanel.route_.empty(),"Phase changes clear local route");
         }
         check(uiTrades > 0 && uiPurchases > 0,"SDL exercised supply trading and paid upgrades");
         check(uiShips > 0,"SDL exercised confirmed ship construction");
+        check(uiMoves > 1,"SDL exercised confirmed movement for multiple ships");
         const auto origin = game.boardRenderer.toScreen({0,0},Game::boardViewport);
         SDL_Event zoom{}; zoom.type=SDL_EVENT_MOUSE_WHEEL; zoom.wheel.mouse_x=700; zoom.wheel.mouse_y=300; zoom.wheel.y=2;
         game.boardRenderer.handleEvent(zoom,Game::boardViewport);

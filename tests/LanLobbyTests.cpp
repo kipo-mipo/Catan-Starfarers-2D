@@ -307,7 +307,12 @@ int main(int argc, char** argv)
                 check(!l->colonyDraft()->privateHand(other), "Opponent hands stay private during turns");
             check(l->colonyDraft()->boardState() == host.colonyDraft()->boardState(), "Ships synchronize with public/private transaction");
             for (const auto& [shipId,ship] : originalPieces.ships())
-                check(l->colonyDraft()->boardState().findShip(shipId) && *l->colonyDraft()->boardState().findShip(shipId)==ship,"Starting ships never move");
+            {
+                const auto* current=l->colonyDraft()->boardState().findShip(shipId);
+                check(current!=nullptr,"Starting ship persists");
+                auto identity=*current; identity.position=ship.position;
+                check(identity==ship,"Starting identities remain immutable after movement");
+            }
         }
     };
     const auto act = [&](int id, TurnAction action, int target = 0, ResourceHand discard = {}) {
@@ -316,7 +321,7 @@ int main(int argc, char** argv)
         check(actor->requestTurnAction(action,target,discard), "Authorized network turn action");
         synchronizeTurn(revision+1);
     };
-    int networkTrades = 0, networkPurchases = 0, networkShips = 0;
+    int networkTrades = 0, networkPurchases = 0, networkShips = 0, networkMoves = 0;
     const auto transact = [&](int id) {
         auto* actor = *std::find_if(active.begin(),active.end(),[&](auto* l) { return l->localPlayerId()==id; });
         const auto report = host.turn()->report();
@@ -380,11 +385,36 @@ int main(int argc, char** argv)
         act(host.turn()->pilot1(),TurnAction::FinishTradeAndBuild);
         transact(host.turn()->pilot2());
         act(host.turn()->pilot2(),TurnAction::FinishTradeAndBuild);
-        act(host.turn()->pilot1(),TurnAction::SkipFlight);
-        act(host.turn()->pilot2(),TurnAction::SkipFlight);
+        act(host.turn()->pilot1(),TurnAction::ShakeMothership);
+        if(host.turn()->flight().encounter==EncounterState::EncounterPending)
+            act(host.turn()->pilot1(),TurnAction::SkipEncounterForTesting);
+        const auto shared=host.turn()->flight().result;
+        for(int stage=0;stage<2;++stage)
+        {
+            const int id=host.turn()->decisionPlayer();
+            auto* actor=*std::find_if(active.begin(),active.end(),[&](auto* l) { return l->localPlayerId()==id; });
+            const board::BoardTopology topology(*host.selectedBoard()); const FlightRules rules(topology,*host.matchSetup());
+            const auto ships=host.colonyDraft()->boardState().ships();
+            for(const auto& [shipId,ship]:ships) if(ship.ownerPlayerId==id)
+                for(auto node:rules.nextSteps(ship.position))
+                {
+                    TurnRequest request{TurnAction::MoveShip}; request.shipMove=ShipMoveRequest{shipId,{node}};
+                    if(!host.turn()->moveRejection(*request.shipMove,id,*host.colonyDraft(),topology,*host.matchSetup()).empty()
+                        || rules.colonySite(node)) continue;
+                    const auto revision=host.colonyDraft()->revision();
+                    check(actor->requestTurnAction(request),"LAN move request");
+                    if(actor!=&host) check(!actor->requestTurnAction(request),"Pending movement cannot repeat");
+                    synchronizeTurn(revision+1); ++networkMoves;
+                    check(host.colonyDraft()->boardState().findShip(shipId)->position==node,"All replicas receive new position");
+                    break;
+                }
+            check(host.turn()->flight().result==shared,"Both pilots share synchronized balls and speed");
+            act(id,TurnAction::FinishFlight);
+        }
     }
     check(networkTrades > 0 && networkPurchases > 0,"LAN exercised trades and purchases");
     check(networkShips > 0,"LAN exercised construction");
+    check(networkMoves > 0,"LAN exercised actual displacement for both pilots");
     clients.back()->leave();
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
         && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");

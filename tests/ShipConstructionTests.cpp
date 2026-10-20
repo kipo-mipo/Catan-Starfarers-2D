@@ -187,13 +187,13 @@ void transactions(const board::BoardDefinition& definition, const ResolvedMatchS
             std::istringstream input(data); return StartingColonyDraft::read(input,definition,state.plan(),order,config);
         };
         const std::size_t firstShip=8+order.size()+4*state.boardState().settlements().size();
-        const std::size_t built=firstShip+7*order.size();
+        const std::size_t built=firstShip+9*order.size();
         const auto data=wire(state);
         // Forge a transfer between active pilots while keeping the global hand
         // total unchanged. Construction must charge its owner's public count.
         if(order.size()>=5)
         {
-            const std::size_t playersField=firstShip+7*state.boardState().ships().size()+1+1+order.size()+2+3;
+            const std::size_t playersField=firstShip+9*state.boardState().ships().size()+1+1+order.size()+2+3;
             auto unpaid=changeField(data,playersField+3,std::to_string(previous.players().at(order[0]).resourceCount));
             const int added=previous.players().at(order[0]).resourceCount-state.players().at(order[0]).resourceCount;
             const int secondCount=state.players().at(order[3]).resourceCount-added;
@@ -217,14 +217,20 @@ void transactions(const board::BoardDefinition& definition, const ResolvedMatchS
         check(!changed.extends(replica),"Previously accepted ship type cannot change");
         auto futureData=data;
         for(std::size_t i=order.size();i<state.boardState().ships().size();++i)
-            futureData=changeField(futureData,firstShip+7*i+5,"1000000");
+            futureData=changeField(futureData,firstShip+9*i+5,"1000000");
         auto future=decode(futureData);
         rejects([&] { std::istringstream in(wire(turn)); MatchTurnController::read(in,future); },"Turn validates construction time");
-        auto freeShips=wire(turn); freeShips=freeShips.substr(0,freeShips.rfind(' ',freeShips.rfind(' ')-1))+" 0 0";
+        auto freeShips=wire(turn);
+        const auto counters=freeShips.rfind('"')+2;
+        const auto afterCounters=freeShips.find(' ',freeShips.find(' ',counters)+1);
+        freeShips.replace(counters,afterCounters-counters,"0 0");
         rejects([&] { std::istringstream in(freeShips); MatchTurnController::read(in,replica); },"No ships without construction transactions");
         check(replica.applyPrivateHand(order.front(),*state.privateHand(order.front())) && !replica.privateHand(order.back()),"Only recipient has exact hand");
         const auto frozen=state.boardState();
-        for(int p=0;p<pilots;++p) check(apply({TurnAction::SkipFlight},turn.decisionPlayer()),"Skip flight");
+        check(apply({TurnAction::ShakeMothership},turn.pilot1()),"Shake flight");
+        if(turn.flight().encounter==EncounterState::EncounterPending)
+            check(apply({TurnAction::SkipEncounterForTesting},turn.pilot1()),"Acknowledge flight encounter");
+        for(int p=0;p<pilots;++p) check(apply({TurnAction::FinishFlight},turn.decisionPlayer()),"Skip flight");
         check(state.boardState()==frozen,"No movement across turns");
         conservation(state,reserve);
     }

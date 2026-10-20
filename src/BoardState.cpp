@@ -8,7 +8,7 @@ void BoardState::addShip(int owner, ShipType type, board::VertexCoord node, int 
     if (nextShipId_ == std::numeric_limits<std::uint32_t>::max())
         throw std::runtime_error("Ship identity limit reached.");
     if (occupied(node) || shipOccupied(node)) throw std::runtime_error("That node is already occupied.");
-    if (!ships_.emplace(nextShipId_, Ship{nextShipId_, owner, type, node, turn, revision}).second)
+    if (!ships_.emplace(nextShipId_, Ship{nextShipId_, owner, type, node, turn, revision, node}).second)
         throw std::runtime_error("Duplicate ship identity.");
     ++nextShipId_;
 }

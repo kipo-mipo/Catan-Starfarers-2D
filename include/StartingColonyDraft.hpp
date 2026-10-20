@@ -26,6 +26,7 @@ public:
     StartingColonyDraft(const board::BoardDefinition& board, StartingPlacementResult plan,
                         std::vector<int> order, const GameSettings& settings = {});
     const BoardState& boardState() const { return board_; }
+    const LaunchSiteMap& launchGeometry() const { return launchSites_; }
     const StartingPlacementResult& plan() const { return plan_; }
     const std::vector<int>& order() const { return order_; }
     int completedPlacements() const { return static_cast<int>(board_.settlements().size()); }
@@ -70,6 +71,7 @@ public:
 private:
     friend class MatchTurnController; // Rules transact against this single authoritative owner.
     friend struct ShipConstructionTestAccess;
+    friend struct FlightTestAccess;
     BoardState board_;
     MatchSetupPhase phase_ = MatchSetupPhase::StartingColonies;
     std::uint64_t revision_ = 0; // Accepted actions, not the number of occupied nodes.

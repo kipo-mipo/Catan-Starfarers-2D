@@ -1,0 +1,180 @@
+# Host-authoritative Flight
+
+Finish Trade & Build, then **Shake Mothership**. Pilot 1 performs the single
+shared shake. In 5–6-player matches, Pilot 1 moves and finishes before Pilot 2
+moves with the same base result plus their own Boosters. After the last pilot
+finishes, the next turn starts with Production.
+
+Select a ship on the board, click adjacent highlighted intersections, then
+**Confirm Movement**. Selection and route editing never move the actual piece.
+**Undo Step** removes one intersection; **Clear Route** keeps the selection;
+**Change Ship** clears the selection so an adjacent ship can be selected instead
+of adding its occupied node to a route. Green next-step squares are legal
+endpoints; orange squares can be traversed but cannot be final destinations.
+The selected ship has a gold outline, the route has numbered gold lines, and
+the endpoint is green or red. The panel shows ID, type, owner, node, used steps,
+remaining speed and moved status. Opponent ships can be inspected.
+
+Pan, zoom, Fit Board and resize use the same camera and logical coordinates as
+`BoardNodePicker`. Route clicks commit on release over the pressed node. Focus
+loss, resize, wheel zoom, leaving the viewport and middle-button presses cancel
+held clicks. Construction controls only handle Trade & Build; Flight controls
+only handle Flight. Panel clicks cannot become board steps. Match, turn, pilot
+or ship selection changes clear previews; rejections retain editable routes.
+
+## State and authority
+
+`FlightRules` is SDL-independent. `MatchFlight.cpp` implements the Flight methods
+of the existing `MatchTurnController`; it does not introduce another controller
+or authoritative board. `BoardState` remains the sole ship owner.
+
+`FlightState` contains the Flight turn, optional ball result, a separate
+`EncounterState` (None, EncounterPending, SkippedForTesting), shake/acknowledgment
+revisions, each pilot's speed, and ordered accepted movement records. Each
+record stores ship ID, start, destination-only path, turn, pilot and revision.
+Cost is path length; final position is the last node. The moved set is derived
+from these records.
+
+There are at most three records for one pilot or six for two. The latest Flight
+survives into the next Production/Trade & Build phase to validate snapshots
+that skipped movement and Finish Flight packets. It resets when the next Flight
+begins. A separate bounded map stores ship IDs and arrival turns for pending
+colony-site obligations.
+
+The host validates on the existing scratch copies of controller, match and
+reserve, then commits once. Movement changes only the selected ship's position
+and Flight bookkeeping. It does not allocate IDs, alter owner/type/construction
+metadata, charge cards, change equipment, reveal sectors, award fame/VP or create
+settlements. Each ship gets one accepted route per opportunity, including ships
+built that turn. Unmoved ships may be left alone.
+
+## Mothership
+
+The persistent host RNG is seeded once with `publicSeed ^ 0x464c5954`,
+independently of production dice, sectors, player order and private reserve/theft
+randomness. Rejected actions discard scratch RNG state. Restarting recreates the
+stream; fixed seeds reproduce results in the supported build environment.
+Clients receive results and never shake locally.
+
+Select one of four balls uniformly, then one of the remaining three:
+Black, Blue (1), Yellow (2), Red (3). Non-black values sum to 3, 4 or 5.
+Black always means base speed 3 and `EncounterPending`. Movement and Finish
+Flight are blocked until Pilot 1 chooses **Skip Encounter - Testing Only**.
+The encounter remains recorded; skipping awards nothing.
+
+Effective speed is base speed plus authoritative `equipment[Booster]`.
+Cannons and Freight Pods contribute nothing. `effectiveShipSpeed` has a TODO
+for future Scientist friendship bonuses. The six-Booster cap gives a maximum
+route length of 11. Pilot 1 still shakes if only Pilot 2 has ships. If neither
+pilot has ships, their opportunities can finish without shaking.
+
+## Routes and No Blockade
+
+`A -> B -> C` is sent as `[B,C]`, costs two and follows ordinary `BoardTopology`
+edges. Repeated intersections count again. Special connections, including
+wormholes, are excluded. Planetary centers are filtered from traversable
+topology without changing editor geometry. Colony sites are ordinary neighbors
+of resolved planetary centers sharing two system hexes. Docking points use
+actual resolved outpost centers present in topology; they can be traversed.
+
+Intermediate ships, colonies and spaceports do not block traversal and are
+never overwritten. Final destinations reject other pieces, another player's
+outward spaceport sites (using construction geometry), closed unused starting
+sites, colony sites for Trade Ships, and docking points for both ship types.
+A loop can return to its own origin unless that ship owes a colony-site departure.
+
+A Colony Ship can end at an otherwise legal planetary colony site. It records
+pending founding without creating a colony. On the owner's next Flight
+opportunity in either pilot role, it must vacate that particular node if a legal
+endpoint is reachable within speed. Landing at another colony site creates a
+new obligation there. Bounded reachability is only used to check the obligation,
+never to plan a player route. If no legal endpoint exists, Finish Flight is
+permitted and the obligation remains. No colony, removal or relocation is
+fabricated. Pirate/ice/three-player founding restrictions remain deferred.
+
+Rules were checked against the included 2019 rulebook pages 6–8, the almanac's
+Colony Sites / Flight Rules / Spaceport Sites entries, and the extension's
+Flight Phase / No Blockade entries. Encounter skipping, one-route confirmation
+and unavailable founding interactions are explicit milestone limitations.
+
+## CSF13 and snapshots
+
+All discovery and TCP consumers now use **CSF13**, incompatible with CSF12.
+After the existing construction fields, `TURN_ACTION` appends `shipId stepCount`
+and `x y` pairs. Other actions send `0 0`. No speed, price, owner, board
+replacement or random result is accepted from clients.
+
+| Value | Action |
+| --- | --- |
+| 0–3 | Roll, Discard, Steal, Finish Trade & Build |
+| 4 | Finish Flight with rule checks |
+| 5–7 | Supply trade, equipment purchase, ship construction |
+| 8 | Shake Mothership |
+| 9 | Skip Encounter for Testing |
+| 10 | Move Ship |
+
+Signed bounded parsing validates counts before allocation, limits paths to 11,
+checks coordinates, unused payloads and trailing fields. Existing match ID,
+expected revision, socket authentication, monotonic action ID, duplicate/stale
+rejection and one-pending-request rules remain.
+
+Each accepted action increments match revision exactly once. Shakes/skips/moves
+have a separate cumulative `flightActions` counter; Finish Flight is a phase
+advance. Paid transaction counters remain exclusive to Trade & Build. Revision
+bounds account for both counters, while exact same-turn revision differences and
+public supply/hand-payment invariants remain checked.
+
+Ship records append immutable `launchPosition`. Starting deployment is replayed
+at these origins, preserving setup validation. Current positions are installed
+together after grants. Later construction validates origin geometry, stock,
+owner and metadata; current occupancy is independent. This permits reusing a
+launch node after an earlier ship leaves.
+
+Clients check immutable identity, monotonic turns/phases/counters, ball
+interpretation, Booster speeds, pilot order, decision revisions, unique moved
+IDs and route limits. `validFlightSnapshot` reverses the bounded records into a
+scratch board and replays ordinary paths and endpoint rules. Ships built after
+the retained Flight are excluded from historical replay. Within that Flight,
+`extends` requires every displacement to match an unseen authorized record
+starting at the previously accepted position. Accepted records cannot change.
+First-Flight and current-build origins must match immutable launch coordinates.
+
+Complete snapshots may skip actions and completed turns. Beyond the retained
+Flight, identity, occupancy, geometry and monotonic history are checked; clients
+cannot reconstruct every omitted old action without an event log. This limit is
+deliberate. `DRAFT`, `TURN` and recipient-only `HAND` still become visible
+atomically. Flight introduces no private data.
+
+## Files and verification
+
+New: `include/FlightRules.hpp`, `src/FlightRules.cpp`, `src/MatchFlight.cpp`,
+`src/FlightPanel.cpp`, `tests/FlightTests.cpp`, this document.
+
+Updated: CMake; BoardState, GameTypes, MatchTurnController, StartingColonyDraft,
+TurnPanel headers/implementations; Game and LanLobby implementations;
+ShipConstructionTests, MatchTurnTests, LanLobbyTests, LanMatchProtocolTests and
+GameBoardIntegrationTests; README and turn/construction documentation.
+
+```
+cmake --build build --config Debug -- /m:1 /nr:false
+ctest --test-dir build -C Debug --output-on-failure
+```
+
+The Flight suite covers ball combinations, independent persistent RNG, geometry,
+limits/backtracking/occupancy, same-turn new ships, both pilots, encounters,
+snapshot corruption/recovery, per-ship budgets, colony obligations and blocked/
+no-ship fallbacks. Socket tests cover displacement, stale/replayed/old-match
+requests, six-player shared speed, delayed snapshots and hand privacy. The
+two-Game SDL test covers selection/editing/confirmation, disabled endpoints,
+held-click cancellation, camera mapping, persistent positions and rendering.
+Existing suites remain enabled.
+
+Verification on 2026-10-20: the full Debug build succeeded and all 16 CTest
+suites passed (139.81 seconds). The SDL integration suite also passed separately.
+Route-preview and encounter-placeholder screenshots were visually inspected.
+These checks used the dummy SDL driver and local socket clients.
+
+Live F5/F7 windows and separate LAN computers still need manual acceptance.
+Exploration, real encounters, founding, stations, animations and friendship
+effects remain unimplemented. Board/catalog data, BoardEditor, settings and
+F5/F6/F7 shortcuts are unchanged.
