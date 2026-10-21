@@ -3,12 +3,25 @@
 #include "board/HexCoord.hpp"
 #include "GameTypes.hpp"
 #include <map>
+#include <optional>
+#include <vector>
+
+// Permanent, bounded provenance: each record belongs to a physical colony piece.
+struct ColonyFounding
+{
+    Ship ship;
+    int turn = 0;
+    int arrivalTurn = 0;
+    std::uint64_t revision = 0;
+    bool operator==(const ColonyFounding&) const = default;
+};
 
 enum class SettlementType { Colony, Spaceport };
 struct Settlement
 {
     int ownerPlayerId = 0; // Stable LAN roster ID, never a vector index.
     SettlementType type = SettlementType::Colony;
+    std::optional<ColonyFounding> founding;
     bool operator==(const Settlement&) const = default;
 };
 
@@ -27,6 +40,10 @@ public:
     int shipCount(int playerId) const;
     int shipCount(int playerId, ShipType type) const;
     std::uint32_t nextShipId() const { return nextShipId_; }
+    const ColonyFounding* founding(std::uint32_t shipId) const;
+    const Ship* historicalShip(std::uint32_t id) const;
+    std::vector<Ship> shipHistory() const;
+    int foundedCount(int playerId = 0) const;
     bool operator==(const BoardState&) const = default;
 private:
     friend class StartingColonyDraft;

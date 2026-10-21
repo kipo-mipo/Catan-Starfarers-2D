@@ -3,7 +3,6 @@
 
 namespace
 {
-const ButtonColors disabled{{48,48,58,255},{48,48,58,255},{150,150,160,255}};
 void text(SDL_Renderer* r, float y, const std::string& value) { SDL_RenderDebugText(r, 80, y, value.c_str()); }
 }
 bool TurnPanel::selectingFlight(const LanLobby& lobby) const
@@ -16,27 +15,44 @@ void TurnPanel::updateFlight(const LanLobby& lobby)
         || flightPilot_ != turn.decisionPlayer())
     {
         selectedShip_ = 0; selectedPosition_.reset(); route_.clear(); pressedFlightNode_.reset();
+        flightReport_ = false;
         if (selectingFlight(lobby)) shipPicker_.reset();
         flightMatch_ = lobby.matchId(); flightTurn_ = turn.turnNumber(); flightPilot_ = turn.decisionPlayer();
     }
     if (entering) feedback_.clear();
     inFlight_ = selectingFlight(lobby);
-    if (!selectingFlight(lobby)) return;
+    if (!selectingFlight(lobby))
+    {
+        for (auto* button : {&undo_, &clear_, &deselect_, &confirmMove_, &found_}) button->setVisible(false);
+        return;
+    }
     const auto* ship = lobby.colonyDraft()->boardState().findShip(selectedShip_);
     if (!ship) { selectedShip_ = 0; selectedPosition_.reset(); route_.clear(); }
     else if (selectedPosition_ != ship->position || turn.flight().moved(ship->id))
     { selectedPosition_ = ship->position; route_.clear(); }
-    undo_.setColors(!route_.empty() && !lobby.placementPending() ? ButtonColors{} : disabled);
-    clear_.setColors(!route_.empty() && !lobby.placementPending() ? ButtonColors{} : disabled);
-    confirmMove_.setColors(moveRejection(lobby).empty() ? ButtonColors{} : disabled);
+    const auto actions = context(lobby);
+    undo_.setVisible(actions.movement && !route_.empty());
+    clear_.setVisible(actions.movement && !route_.empty());
+    deselect_.setVisible(selectedShip_ && !lobby.placementPending()); // Inspection utility.
+    confirmMove_.setVisible(moveRejection(lobby).empty());
+    found_.setVisible(route_.empty() && foundingRejection(lobby).empty());
+    if (flightReport_)
+        for (auto* button : {&undo_, &clear_, &deselect_, &confirmMove_, &found_}) button->setVisible(false);
     confirmMove_.setText(lobby.placementPending() ? "Waiting for host..." : "Confirm Movement");
+}
+std::string TurnPanel::foundingRejection(const LanLobby& lobby) const
+{
+    if (lobby.placementPending()) return "Waiting for host confirmation...";
+    if (!selectedShip_) return "Select a Colony Ship to inspect founding.";
+    return lobby.turn()->foundingRejection(selectedShip_, lobby.localPlayerId(), *lobby.colonyDraft(),
+        topology(lobby), *lobby.matchSetup());
 }
 std::string TurnPanel::moveRejection(const LanLobby& lobby) const
 {
     if (lobby.placementPending()) return "Waiting for host...";
     if (!selectedShip_) return "Click a ship on the board to select it.";
     return lobby.turn()->moveRejection({selectedShip_, route_}, lobby.localPlayerId(), *lobby.colonyDraft(),
-        board::BoardTopology(*lobby.selectedBoard()), *lobby.matchSetup());
+        topology(lobby), *lobby.matchSetup());
 }
 void TurnPanel::handleFlightBoardEvent(const SDL_Event& event, const LanLobby& lobby,
     const board::BoardTopology& topology, const BoardRenderer& camera, SDL_FRect viewport)
@@ -56,8 +72,7 @@ void TurnPanel::handleFlightBoardEvent(const SDL_Event& event, const LanLobby& l
     const auto& state = *lobby.colonyDraft(); const auto& turn = *lobby.turn();
     const auto* selected = state.boardState().findShip(selectedShip_);
     const FlightRules rules(topology, *lobby.matchSetup());
-    if (selected && selected->ownerPlayerId == lobby.localPlayerId() && turn.decisionPlayer() == lobby.localPlayerId()
-        && turn.flight().result && turn.flight().encounter != EncounterState::EncounterPending && !turn.flight().moved(selectedShip_)
+    if (selected && selected->ownerPlayerId == lobby.localPlayerId() && context(lobby).movement && !turn.flight().moved(selectedShip_)
         && route_.size() < static_cast<std::size_t>(turn.flightSpeed(selected->ownerPlayerId))
         && rules.adjacent(route_.empty() ? selected->position : route_.back(), *pressed))
     {
@@ -103,20 +118,26 @@ void TurnPanel::renderFlight(SDL_Renderer* renderer, const LanLobby& lobby) cons
         text(renderer, 474, std::string(shipName(selected->type)) + " #" + std::to_string(selected->id)
             + " | Owner #" + std::to_string(selected->ownerPlayerId) + (flight.moved(selected->id) ? " | Moved" : ""));
         text(renderer, 489, "Current node: (" + std::to_string(selected->position.x) + ", " + std::to_string(selected->position.y) + ")");
-        text(renderer, 504, "Route: " + std::to_string(route_.size()) + " steps | Remaining: "
+        if (route_.empty() && turn.pendingFounding().contains(selectedShip_))
+        {
+            const auto* system = FlightRules(topology(lobby), *lobby.matchSetup()).colonySystem(selected->position);
+            text(renderer, 504, "Planetary system: " + (system ? system->catalogId : std::string("Unknown")));
+        }
+        else text(renderer, 504, "Route: " + std::to_string(route_.size()) + " steps | Remaining: "
             + std::to_string(std::max(0, turn.flightSpeed(selected->ownerPlayerId) - static_cast<int>(route_.size()))));
     }
-    const auto reason = moveRejection(lobby);
+    const bool arrived = selected && turn.pendingFounding().contains(selectedShip_);
+    const auto reason = arrived && route_.empty() ? foundingRejection(lobby) : moveRejection(lobby);
     SDL_SetRenderDrawColor(renderer, reason.empty() ? 135 : 255, reason.empty() ? 240 : 185, 150, 255);
-    text(renderer, 521, reason.empty() ? "Legal destination - ready to confirm." : reason.substr(0, 50));
+    text(renderer, 521, reason.empty() ? (arrived ? "You may establish a colony here (free)." : "Legal destination - ready to confirm.") : reason.substr(0, 50));
     if (reason.size() > 50) text(renderer, 536, reason.substr(50, 50));
-    const auto finishReason = turn.finishFlightRejection(state, board::BoardTopology(*lobby.selectedBoard()), *lobby.matchSetup());
+    const auto finishReason = turn.finishFlightRejection(state, topology(lobby), *lobby.matchSetup());
     if (selected && state.boardState().findShip(selectedShip_) && turn.pendingFounding().contains(selectedShip_))
-        text(renderer, 550, turn.mustVacate(selectedShip_) ? "Must vacate if possible; founding unavailable." : "Pending founding: must leave next Flight.");
+        text(renderer, 550, turn.mustVacate(selectedShip_) ? "Found a colony or vacate if possible." : "If you wait: found or vacate next Flight.");
     else if (!finishReason.empty()) text(renderer, 550, finishReason.substr(0, 50));
-    else if (selected && !route_.empty() && FlightRules(board::BoardTopology(*lobby.selectedBoard()), *lobby.matchSetup()).colonySite(route_.back()))
-        text(renderer, 550, "Founding unavailable: leave on next Flight.");
-    undo_.render(renderer); clear_.render(renderer); deselect_.render(renderer); confirmMove_.render(renderer);
+    else if (selected && !route_.empty() && FlightRules(topology(lobby), *lobby.matchSetup()).colonySite(route_.back()))
+        text(renderer, 550, "Confirm arrival to check colony founding.");
+    undo_.render(renderer); clear_.render(renderer); deselect_.render(renderer); confirmMove_.render(renderer); found_.render(renderer);
     SDL_SetRenderDrawColor(renderer, 160, 230, 190, 255); text(renderer, 638, feedback_.substr(0, 50));
 }
 void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport) const
@@ -132,7 +153,7 @@ void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const
         const SDL_FRect box{static_cast<float>(p.x) - radius, static_cast<float>(p.y) - radius, radius * 2, radius * 2};
         SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a); SDL_RenderRect(renderer, &box);
     };
-    const board::BoardTopology topology(*lobby.selectedBoard()); const FlightRules rules(topology, *lobby.matchSetup());
+    const FlightRules rules(topology(lobby), *lobby.matchSetup());
     const auto& turn = *lobby.turn();
     mark(ship->position, 17, {255, 220, 80, 255});
     if (turn.decisionPlayer() == lobby.localPlayerId() && ship->ownerPlayerId == lobby.localPlayerId()

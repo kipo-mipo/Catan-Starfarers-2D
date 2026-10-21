@@ -121,6 +121,17 @@ int main()
             if (r == 255 && g == 255 && b == 255) ++clippedTextPixels;
         }
     check(clippedTextPixels > 0, "Partially clipped text still draws inside the viewport");
+    SDL_SetRenderClipRect(renderer, nullptr);
+    button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, 41, 51));
+    button.setVisible(false);
+    check(!button.isVisible() && !button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_UP, 41, 51)),
+        "Hidden controls cannot receive a stale release");
+    button.setVisible(true);
+    check(!button.handleEvent(mouseEvent(SDL_EVENT_MOUSE_BUTTON_UP, 41, 51)), "Showing a control cancels old presses");
+    button.setVisible(false);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255); SDL_RenderClear(renderer); button.render(renderer); SDL_RenderPresent(renderer);
+    SDL_ReadSurfacePixel(surface, 41, 51, &r, &g, &b, &a);
+    check(!r && !g && !b, "Hidden controls draw no grey placeholder");
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
     SDL_Quit();

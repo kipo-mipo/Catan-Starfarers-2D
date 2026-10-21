@@ -54,6 +54,8 @@ public:
     bool adjacent(board::VertexCoord from, board::VertexCoord to) const;
     std::vector<board::VertexCoord> nextSteps(board::VertexCoord) const;
     bool colonySite(board::VertexCoord node) const { return colonySites_.contains(node); }
+    std::string foundingRejection(const Ship&, const StartingColonyDraft&) const;
+    const ResolvedSector* colonySystem(board::VertexCoord) const;
     std::string destinationRejection(const Ship&, board::VertexCoord, const StartingColonyDraft&) const;
     std::string routeRejection(const Ship&, const std::vector<board::VertexCoord>&, int speed,
         const StartingColonyDraft&, bool mustVacate = false) const;
@@ -61,5 +63,6 @@ public:
     bool canVacate(const Ship&, int speed, const StartingColonyDraft&) const;
 private:
     const board::BoardTopology& topology_;
+    const ResolvedMatchSetup& setup_;
     std::set<board::VertexCoord> blocked_, colonySites_, docks_;
 };

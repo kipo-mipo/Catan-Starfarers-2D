@@ -36,7 +36,7 @@ int effectiveShipSpeed(int base, const MatchPlayerState& player)
     // TODO: add Scientist friendship speed here when friendship cards exist.
     return base + player.equipment[static_cast<int>(ShipUpgrade::Booster)];
 }
-FlightRules::FlightRules(const board::BoardTopology& topology, const ResolvedMatchSetup& setup) : topology_(topology)
+FlightRules::FlightRules(const board::BoardTopology& topology, const ResolvedMatchSetup& setup) : topology_(topology), setup_(setup)
 {
     for (const auto& sector : setup.sectors)
     {
@@ -54,6 +54,48 @@ FlightRules::FlightRules(const board::BoardTopology& topology, const ResolvedMat
             if (shared == 2) colonySites_.insert(node.coord);
         }
     }
+}
+const ResolvedSector* FlightRules::colonySystem(board::VertexCoord node) const
+{
+    if (!colonySite(node)) return nullptr;
+    for (const auto& sector : setup_.sectors)
+        if (sector.type == SectorContentType::PlanetarySystem || sector.type == SectorContentType::StartingSystem)
+        {
+            const auto* center = topology_.findNode(sector.node);
+            if (center) for (auto id : center->neighbors)
+                if (topology_.nodes()[id].coord == node) return &sector;
+        }
+    return nullptr;
+}
+std::string FlightRules::foundingRejection(const Ship& ship, const StartingColonyDraft& state) const
+{
+    if (ship.type != ShipType::Colony) return "Only a Colony Ship can establish a colony.";
+    const auto reason = destinationRejection(ship, ship.position, state);
+    if (!reason.empty()) return reason;
+    const auto* system = colonySystem(ship.position);
+    if (!system) return "Not a physical colony site between two planets.";
+    if (system->type == SectorContentType::StartingSystem || state.isSite(ship.position))
+        return "Starting planetary systems are closed to new colonies.";
+    const auto* node = topology_.findNode(ship.position);
+    int adjacent = 0;
+    for (const auto& planet : system->planets)
+        if (std::find(node->hexes.begin(), node->hexes.end(), planet.hex) != node->hexes.end())
+        {
+            ++adjacent;
+            if (std::holds_alternative<PirateBaseDisc>(planet.disc.content))
+                return "Cannot found: an adjacent planet has a pirate base.";
+            if (std::holds_alternative<IcePlanetDisc>(planet.disc.content))
+                return "Cannot found: an adjacent planet is an ice planet.";
+        }
+    if (adjacent != 2) return "Colony site must touch two planets of the same system.";
+    if (state.order().size() == 3)
+    {
+        int colonies = 0;
+        for (const auto& [position, settlement] : state.boardState().settlements())
+            if (colonySystem(position) == system) ++colonies;
+        if (colonies >= 2) return "Three-player limit: two colonies per planetary system.";
+    }
+    return {};
 }
 bool FlightRules::traversable(board::VertexCoord node) const
 { return topology_.findNode(node) && !blocked_.contains(node); }

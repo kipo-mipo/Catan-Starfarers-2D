@@ -22,6 +22,8 @@ public:
     void setColors(ButtonColors colors);
     // Single-line ASCII text, drawn with SDL's built-in bitmap font.
     void setText(std::string text);
+    void setVisible(bool visible);
+    bool isVisible() const { return visible; }
 
     bool isHovered() const;
     // Mouse coordinates must be in renderer coordinates. Returns true only
@@ -37,4 +39,5 @@ private:
     ButtonColors colors;
     bool hovered = false;
     bool pressed = false;
+    bool visible = true;
 };

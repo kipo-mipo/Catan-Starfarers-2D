@@ -1,6 +1,6 @@
 # Ship construction
 
-Flight is now implemented in [flight.md](flight.md). All peers use **CSF13**.
+Flight is implemented in [flight.md](flight.md). All peers use **CSF14**.
 Ship positions may change through validated Flight records; launch origins,
 IDs, owners, cargo types and construction turn/revision remain immutable.
 Costs and stock rules below still apply. The CSF12 protocol discussion and
@@ -43,9 +43,9 @@ purchases when nine or more colony pieces are already in use. A future house
 rule could make stock configurable; this change adds no settings.
 
 A **transport piece** is the reusable carrier. A **Colony Ship or Trade Ship**
-is that carrier plus its cargo currently occupying a board node. In a future
-founding milestone, the cargo becomes a colony or trade station and the carrier
-returns to personal supply. None of that founding/removal behavior exists yet.
+is that carrier plus its cargo currently occupying a board node. Explicit
+[colony founding](colony-founding-and-ui.md) leaves the colony on its site and
+returns transport capacity. Trade-station founding remains unimplemented.
 
 ## Launch sites and the current practical limit
 
@@ -76,7 +76,7 @@ Any failure leaves resources, supply, board and next ship ID untouched.
 `BoardState` retains the sole ship map and a monotonically increasing
 `nextShipId`. IDs are nonzero, independent of position, and allocated only by
 the host. Starting IDs remain unchanged. The allocator never derives its next
-value from the number of active ships; even a future removal cannot reuse an
+value from the number of active ships; founding cannot reuse an
 issued identity. It rejects exhaustion before unsigned overflow. New match
 initialization creates a fresh allocator.
 
@@ -88,9 +88,10 @@ Turn validation checks transaction counts, construction turns, revisions and
 pilot order. Existing identities, owners, types and launch origins cannot be
 rewritten. Position changes require the separate Flight validation.
 
-Ships can move but cannot disappear in this milestone, so complete snapshots
-require contiguous issued IDs and their matching next ID. The independent
-allocator and immutable construction metadata remain unchanged.
+Active ships can retire through colony founding. Complete snapshots retain those
+ships in permanent settlement provenance, so combined active/retired history
+still has contiguous issued IDs and the matching next ID. The allocator and
+immutable construction metadata remain unchanged.
 
 Clients can skip intermediate accepted snapshots. New construction records must
 postdate the previously accepted revision. Current-turn counters distinguish
@@ -130,7 +131,7 @@ shared ship renderer draws both starting and purchased ships with their existing
 type shapes and synchronized owner colors.
 
 Finish Flight now follows the rules in [flight.md](flight.md). Construction turn
-metadata imposes no next-turn movement delay. Real encounters, founding,
+metadata imposes no next-turn movement delay. Real encounters,
 trade stations and new spaceports remain unimplemented. Board JSON, sector
 catalog, editor features and VS Code F5/F6/F7 configuration are unchanged.
 

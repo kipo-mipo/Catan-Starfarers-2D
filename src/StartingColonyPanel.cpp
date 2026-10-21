@@ -1,5 +1,6 @@
 #include "StartingColonyPanel.hpp"
 #include "GameRules.hpp"
+#include "LocalActionContext.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -46,6 +47,7 @@ void StartingColonyPanel::handleEvent(const SDL_Event& event, LanLobby& lobby,
     const board::BoardTopology& topology, const BoardRenderer& camera, SDL_FRect viewport)
 {
     if (!lobby.colonyDraft()) return;
+    update(lobby);
     picker_.handleEvent(event, topology, camera, viewport);
     const auto phase = lobby.colonyDraft()->phase();
     if (phase == MatchSetupPhase::StartingShips)
@@ -82,24 +84,24 @@ void StartingColonyPanel::update(const LanLobby& lobby)
         { if (picker_.selected() == submitted_) picker_.clearSelection(); submitted_.reset(); }
         else if (!lobby.placementPending()) submitted_.reset();
     }
-    const ButtonColors disabled{{48, 48, 58, 255}, {48, 48, 58, 255}, {150, 150, 160, 255}};
-    placeButton_.setColors(canConfirm(lobby) ? ButtonColors{} : disabled);
+    const auto actions = LocalActionContext::query(draft, lobby.turn() ? &*lobby.turn() : nullptr,
+        lobby.localPlayerId(), lobby.placementPending());
+    placeButton_.setVisible(actions.setupPlacement && canConfirm(lobby));
     placeButton_.setText(lobby.placementPending() ? "Waiting for host..."
         : draft.phase() == MatchSetupPhase::StartingSpaceports ? "Upgrade to Spaceport"
         : draft.phase() == MatchSetupPhase::StartingShips ? "Deploy Starting Ship" : "Place Colony");
     colonyShipButton_.setText(shipType_ == ShipType::Colony ? "[Colony Ship]" : "Colony Ship");
     tradeShipButton_.setText(shipType_ == ShipType::Trade ? "[Trade Ship]" : "Trade Ship");
-    colonyShipButton_.setColors(lobby.placementPending() ? disabled : ButtonColors{});
-    tradeShipButton_.setColors(lobby.placementPending() ? disabled : ButtonColors{});
+    colonyShipButton_.setVisible(actions.setupShips && shipStockRejection(ShipType::Colony, draft.boardState(), lobby.localPlayerId()).empty());
+    tradeShipButton_.setVisible(actions.setupShips && shipStockRejection(ShipType::Trade, draft.boardState(), lobby.localPlayerId()).empty());
     const char* names[]{"Booster", "Freight Pod", "Cannon"};
     for (int type = 0; type < 3; ++type)
     {
         bonusButtons_[type].setText(std::string("Choose ") + names[type] + " (" + std::to_string(draft.bonusPool()[type]) + " left)");
-        bonusButtons_[type].setColors(!lobby.placementPending()
-            && draft.bonusRejection(lobby.localPlayerId(), static_cast<ShipUpgrade>(type)).empty() ? ButtonColors{} : disabled);
+        bonusButtons_[type].setVisible(actions.setupBonus
+            && draft.bonusRejection(lobby.localPlayerId(), static_cast<ShipUpgrade>(type)).empty());
     }
-    skipButton_.setColors(!lobby.placementPending() && draft.bonusRejection(lobby.localPlayerId(), std::nullopt).empty()
-        ? ButtonColors{} : disabled);
+    skipButton_.setVisible(actions.setupBonus && draft.bonusRejection(lobby.localPlayerId(), std::nullopt).empty());
 }
 void StartingColonyPanel::reset()
 {
@@ -177,8 +179,8 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
             SDL_SetRenderDrawColor(renderer, 255, 210, 150, 255);
             text(renderer, 396, lobby.placementPending() ? "Waiting for host..."
                 : draft.bonusRejection(local, std::nullopt).empty() ? "Skip allowed: no remaining bonus fits your caps."
-                : draft.activePlayer() != local ? "Waiting for the current player."
-                : "Grey choices are exhausted or at equipment cap.");
+                : draft.activePlayer() != local ? ""
+                : "Only available bonuses are shown.");
         }
         else
         {
@@ -207,6 +209,14 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
             if (reason.size() > 50) text(renderer, 330, reason.substr(50, 50));
             text(renderer, 345, lobby.placementError().substr(0, 50));
             placeButton_.render(renderer);
+        }
+        if (draft.activePlayer() != local || lobby.placementPending())
+        {
+            SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
+            const auto actions = LocalActionContext::query(draft, nullptr, local, lobby.placementPending());
+            const auto message = actions.message(name(actions.decisionPlayer), local);
+            text(renderer, 366, message.substr(0, 50));
+            if (message.size() > 50) text(renderer, 380, message.substr(50, 50));
         }
     }
 

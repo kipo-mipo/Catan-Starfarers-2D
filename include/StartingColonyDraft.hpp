@@ -29,7 +29,7 @@ public:
     const LaunchSiteMap& launchGeometry() const { return launchSites_; }
     const StartingPlacementResult& plan() const { return plan_; }
     const std::vector<int>& order() const { return order_; }
-    int completedPlacements() const { return static_cast<int>(board_.settlements().size()); }
+    int completedPlacements() const { return static_cast<int>(board_.settlements().size()) - board_.foundedCount(); }
     std::uint64_t revision() const { return revision_; }
     MatchSetupPhase phase() const { return phase_; }
     int completedSpaceports() const;

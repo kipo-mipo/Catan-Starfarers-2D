@@ -1,8 +1,8 @@
 # Catan Starfarers 2D
 
-Current multiplayer protocol: **CSF13**. The latest gameplay milestone adds
-[host-authoritative Flight](docs/flight.md), including mothership shaking,
-route planning and synchronized ship movement. Older milestone descriptions
+Current multiplayer protocol: **CSF14**. The latest gameplay milestone adds
+[context-aware actions, resource notifications and colony founding](docs/colony-founding-and-ui.md)
+on top of [host-authoritative Flight](docs/flight.md). Older milestone descriptions
 below retain their historical protocol details.
 
 ## Standalone hex board editor
@@ -688,7 +688,7 @@ opponent counts/equipment and ordinary supply stay visible above the tabs.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF13**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF14**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Building Colony Ships and Trade Ships
@@ -720,10 +720,10 @@ adjacent nodes, edit with **Undo Step** / **Clear Route**, and **Confirm Movemen
 Each ship has its own full allowance and one accepted route. **Finish Flight**
 advances to the next pilot or normal Production.
 
-Movement is host-authoritative and synchronized using **CSF13**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF14**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
 rules. Colony-site landings carry a visible next-opportunity departure obligation;
-actual founding, exploration, encounters and animations remain unimplemented.
+colony founding is now explicit; exploration, encounters and animations remain unimplemented.
 See [Flight documentation](docs/flight.md) for controls, state design, RNG,
 snapshot validation, protocol changes, file list and tests. Earlier milestone
 sections mentioning CSF12 or unmoving ships are historical.

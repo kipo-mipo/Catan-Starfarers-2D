@@ -310,7 +310,7 @@ int main(int argc, char** argv)
             {
                 const auto* current=l->colonyDraft()->boardState().findShip(shipId);
                 check(current!=nullptr,"Starting ship persists");
-                auto identity=*current; identity.position=ship.position;
+                auto identity=*current; identity.position=ship.position; identity.lastFlight=ship.lastFlight;
                 check(identity==ship,"Starting identities remain immutable after movement");
             }
         }

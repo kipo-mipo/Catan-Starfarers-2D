@@ -84,24 +84,27 @@ sites, colony sites for Trade Ships, and docking points for both ship types.
 A loop can return to its own origin unless that ship owes a colony-site departure.
 
 A Colony Ship can end at an otherwise legal planetary colony site. It records
-pending founding without creating a colony. On the owner's next Flight
-opportunity in either pilot role, it must vacate that particular node if a legal
+pending founding without automatically creating a colony. The owner may use
+**Establish Colony** when the founding rules permit it. On the owner's next Flight
+opportunity in either pilot role, it must found there or vacate that node if a legal
 endpoint is reachable within speed. Landing at another colony site creates a
 new obligation there. Bounded reachability is only used to check the obligation,
 never to plan a player route. If no legal endpoint exists, Finish Flight is
 permitted and the obligation remains. No colony, removal or relocation is
-fabricated. Pirate/ice/three-player founding restrictions remain deferred.
+fabricated. Pirate/ice/three-player restrictions are enforced by the explicit
+[founding action](colony-founding-and-ui.md).
 
 Rules were checked against the included 2019 rulebook pages 6–8, the almanac's
 Colony Sites / Flight Rules / Spaceport Sites entries, and the extension's
 Flight Phase / No Blockade entries. Encounter skipping, one-route confirmation
-and unavailable founding interactions are explicit milestone limitations.
+remain explicit testing limitations.
 
-## CSF13 and snapshots
+## CSF14 and snapshots
 
-All discovery and TCP consumers now use **CSF13**, incompatible with CSF12.
+All discovery and TCP consumers now use **CSF14**, incompatible with older builds.
 After the existing construction fields, `TURN_ACTION` appends `shipId stepCount`
-and `x y` pairs. Other actions send `0 0`. No speed, price, owner, board
+and `x y` pairs, followed by a founding ship ID (zero for other actions).
+Non-movement actions send `0 0` for the route. No speed, price, owner, board
 replacement or random result is accepted from clients.
 
 | Value | Action |
@@ -112,6 +115,7 @@ replacement or random result is accepted from clients.
 | 8 | Shake Mothership |
 | 9 | Skip Encounter for Testing |
 | 10 | Move Ship |
+| 11 | Found Colony (ship ID only) |
 
 Signed bounded parsing validates counts before allocation, limits paths to 11,
 checks coordinates, unused payloads and trailing fields. Existing match ID,
@@ -121,7 +125,7 @@ rejection and one-pending-request rules remain.
 Each accepted action increments match revision exactly once. Shakes/skips/moves
 have a separate cumulative `flightActions` counter; Finish Flight is a phase
 advance. Paid transaction counters remain exclusive to Trade & Build. Revision
-bounds account for both counters, while exact same-turn revision differences and
+bounds also include permanent founding records, while exact same-turn revision differences and
 public supply/hand-payment invariants remain checked.
 
 Ship records append immutable `launchPosition`. Starting deployment is replayed
@@ -169,12 +173,14 @@ two-Game SDL test covers selection/editing/confirmation, disabled endpoints,
 held-click cancellation, camera mapping, persistent positions and rendering.
 Existing suites remain enabled.
 
-Verification on 2026-10-20: the full Debug build succeeded and all 16 CTest
+Earlier Flight milestone verification on 2026-10-20: the full Debug build succeeded and all 16 CTest
 suites passed (139.81 seconds). The SDL integration suite also passed separately.
 Route-preview and encounter-placeholder screenshots were visually inspected.
 These checks used the dummy SDL driver and local socket clients.
+For the subsequent colony-founding milestone's results, see
+[colony founding and multiplayer presentation](colony-founding-and-ui.md#code-and-verification).
 
 Live F5/F7 windows and separate LAN computers still need manual acceptance.
-Exploration, real encounters, founding, stations, animations and friendship
+Exploration, real encounters, trade stations, animations and friendship
 effects remain unimplemented. Board/catalog data, BoardEditor, settings and
 F5/F6/F7 shortcuts are unchanged.

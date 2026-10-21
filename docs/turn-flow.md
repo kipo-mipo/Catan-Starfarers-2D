@@ -1,9 +1,9 @@
 # Multiplayer turn flow
 
-Flight is implemented in [flight.md](flight.md), including the current **CSF13**
+Flight is implemented in [flight.md](flight.md), with colony founding and the current **CSF14**
 wire format, movement history and revision accounting. Production and Trade &
 Build behavior below is preserved. The CSF12 protocol description records the
-previous construction milestone; CSF13 appends route fields and Flight state.
+previous construction milestone; CSF14 also carries arrival and founding provenance.
 
 `MatchTurnController` is SDL-independent. `StartingColonyDraft` retains the single
 committed board, public player records, and private hands after setup. The host

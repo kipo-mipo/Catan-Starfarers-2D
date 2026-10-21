@@ -38,7 +38,8 @@ add_executable(MyGame
 )
 
 add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp src/BoardState.cpp
-    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp src/MatchTurnController.cpp src/TradeAndBuildRules.cpp src/FlightRules.cpp src/MatchFlight.cpp)
+    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp src/MatchTurnController.cpp src/TradeAndBuildRules.cpp src/FlightRules.cpp src/MatchFlight.cpp
+    src/LocalActionContext.cpp src/MatchStateObserver.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
 target_include_directories(MyGame PRIVATE

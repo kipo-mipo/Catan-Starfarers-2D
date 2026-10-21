@@ -7,7 +7,7 @@
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
 enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete };
 enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, FinishFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip,
-    ShakeMothership, SkipEncounterForTesting, MoveShip };
+    ShakeMothership, SkipEncounterForTesting, MoveShip, FoundColony };
 struct TurnRequest
 {
     TurnAction action = TurnAction::Roll;
@@ -17,6 +17,7 @@ struct TurnRequest
     std::optional<ShipUpgrade> upgrade;
     std::optional<ShipBuildRequest> shipBuild;
     std::optional<ShipMoveRequest> shipMove;
+    std::optional<std::uint32_t> foundingShip;
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
 std::string turnRequestRejection(const TurnRequest&);
@@ -32,7 +33,8 @@ struct ProductionReport
     bool stealSkipped = false;
     bool operator==(const ProductionReport&) const = default;
 };
-ProductionReport calculateProduction(const board::BoardTopology&, const ResolvedMatchSetup&, const BoardState&, int total);
+ProductionReport calculateProduction(const board::BoardTopology&, const ResolvedMatchSetup&, const BoardState&, int total,
+    int productionTurn = 1000001);
 int reserveEntitlement(int victoryPoints);
 
 // Contains turn decisions and public results, never a second inventory or board.
@@ -69,6 +71,8 @@ public:
     std::string moveRejection(const ShipMoveRequest&, int sender, const StartingColonyDraft&,
         const board::BoardTopology&, const ResolvedMatchSetup&) const;
     std::string finishFlightRejection(const StartingColonyDraft&, const board::BoardTopology&, const ResolvedMatchSetup&) const;
+    std::string foundingRejection(std::uint32_t ship, int sender, const StartingColonyDraft&,
+        const board::BoardTopology&, const ResolvedMatchSetup&) const;
     // Validate geometry and replay the bounded latest Flight against final occupancy.
     bool validFlightSnapshot(const StartingColonyDraft&, const board::BoardTopology&, const ResolvedMatchSetup&) const;
     void write(std::ostream&) const;

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <queue>
 #include <source_location>
 #include <thread>
 
@@ -377,14 +378,33 @@ struct GameBoardIntegrationTest
         {
             check(game.lobby.turn() && peer.turn(), "Both Game interfaces have turn state");
             Game& actor = game.lobby.localPlayerId() == game.lobby.turn()->pilot1() ? game : otherGame;
+            Game& waiting = &actor == &game ? otherGame : game;
+            actor.turnPanel.update(actor.lobby); waiting.turnPanel.update(waiting.lobby);
+            check(actor.turnPanel.action_.isVisible() && !waiting.turnPanel.action_.isVisible(),
+                "Only the synchronized roller sees Roll Dice");
+            const auto waitingRevision = waiting.lobby.colonyDraft()->revision();
+            clickAcrossFrames(waiting, 200, 365);
+            check(waiting.lobby.colonyDraft()->revision() == waitingRevision && !waiting.lobby.placementPending(),
+                "Hidden Roll Dice cannot submit through former bounds");
+            const auto waitingHand = *waiting.lobby.colonyDraft()->privateHand(waiting.lobby.localPlayerId());
             const auto revision = game.lobby.colonyDraft()->revision();
             clickAcrossFrames(actor,200,365);
             pump([&] { return game.lobby.colonyDraft()->revision() > revision && peer.colonyDraft()->revision() > revision; });
             check(game.lobby.turn()->die1() == peer.turn()->die1() && game.lobby.turn()->die2() == peer.turn()->die2(), "Both Game windows show identical dice");
+            const auto afterHand = *waiting.lobby.colonyDraft()->privateHand(waiting.lobby.localPlayerId());
+            if (waitingHand != afterHand)
+            {
+                check(!waiting.observer.resources().empty(), "Waiting Game shows a committed hand-change notification");
+                for (int i = 0; i < 5; ++i)
+                    check(waiting.observer.resources().front().delta[i] == afterHand[i] - waitingHand[i],
+                        "Waiting window notification reports exact private resource delta");
+            }
             while (!game.lobby.turn()->pendingDiscards().empty())
             {
                 const auto [id, required] = *game.lobby.turn()->pendingDiscards().begin();
                 Game& discarder = id == game.lobby.localPlayerId() ? game : otherGame;
+                check(discarder.turnPanel.context(discarder.lobby).discard, "Required off-turn discard controls remain available");
+                check(!actor.turnPanel.context(actor.lobby).steal, "Roller cannot steal before all discards complete");
                 int left = required;
                 for (int type=0;type<5 && left;++type)
                 {
@@ -405,6 +425,8 @@ struct GameBoardIntegrationTest
                 pump([&] { return game.lobby.turn()->phase()==TurnPhase::TradeAndBuild && peer.turn()->phase()==TurnPhase::TradeAndBuild; });
             }
             check(game.lobby.turn()->phase()==TurnPhase::TradeAndBuild,"Production finishes in Game UI");
+            check(!waiting.turnPanel.action_.isVisible() && !waiting.turnPanel.trade_.isVisible()
+                && !waiting.turnPanel.build_.isVisible(), "Waiting player has no Trade & Build actions");
             const int id = actor.lobby.localPlayerId();
             const auto report = actor.lobby.turn()->report();
             clickAcrossFrames(actor,325,433); // Ships tab.
@@ -528,6 +550,9 @@ struct GameBoardIntegrationTest
             }
             clickAcrossFrames(actor,200,365);
             pump([&] { return game.lobby.turn()->phase()==TurnPhase::Flight && peer.turn()->phase()==TurnPhase::Flight; });
+            check(!actor.turnPanel.trade_.isVisible() && !actor.turnPanel.build_.isVisible()
+                && !waiting.turnPanel.action_.isVisible() && !waiting.turnPanel.confirmMove_.isVisible()
+                && !waiting.turnPanel.found_.isVisible(), "Phase transition hides old actions on both Game instances");
             clickAcrossFrames(actor,200,365);
             pump([&] { return game.lobby.turn()->flight().result && peer.turn()->flight().result; });
             check(game.lobby.turn()->flight().result==peer.turn()->flight().result,"Both SDL windows see shared balls and base speed");
@@ -611,6 +636,131 @@ struct GameBoardIntegrationTest
         check(uiTrades > 0 && uiPurchases > 0,"SDL exercised supply trading and paid upgrades");
         check(uiShips > 0,"SDL exercised confirmed ship construction");
         check(uiMoves > 1,"SDL exercised confirmed movement for multiple ships");
+        int uiFoundings = 0;
+        const auto startingPlacements = game.lobby.colonyDraft()->completedPlacements();
+        const auto synchronizedAction = [&](Game& actor, const TurnRequest& request) {
+            const auto revision = actor.lobby.colonyDraft()->revision();
+            check(actor.lobby.requestTurnAction(request), "Submit authoritative integration action");
+            pump([&] { return game.lobby.colonyDraft()->revision() == revision + 1 && peer.colonyDraft()->revision() == revision + 1; });
+        };
+        for (int opportunity = 0; opportunity < 16 && uiFoundings < 2; ++opportunity)
+        {
+            Game& actor = game.lobby.turn()->pilot1() == game.lobby.localPlayerId() ? game : otherGame;
+            Game& waiting = &actor == &game ? otherGame : game;
+            synchronizedAction(actor, {TurnAction::Roll});
+            while (!game.lobby.turn()->pendingDiscards().empty())
+            {
+                const auto [id, required] = *game.lobby.turn()->pendingDiscards().begin();
+                Game& discarder = id == game.lobby.localPlayerId() ? game : otherGame;
+                TurnRequest request{TurnAction::Discard}; int left = required;
+                for (int i = 0; i < 5; ++i)
+                { request.discard[i] = std::min(left, discarder.lobby.colonyDraft()->privateHand(id)->at(i)); left -= request.discard[i]; }
+                synchronizedAction(discarder, request);
+            }
+            if (game.lobby.turn()->step() == ProductionStep::Steal)
+                for (int id : game.lobby.colonyDraft()->order())
+                    if (id != actor.lobby.localPlayerId() && game.lobby.colonyDraft()->players().at(id).resourceCount)
+                    { TurnRequest request{TurnAction::Steal}; request.target = id; synchronizedAction(actor, request); break; }
+            check(game.lobby.turn()->phase() == TurnPhase::TradeAndBuild, "Founding integration production resolves");
+            // Purchase another colony carrier after retirement, using real trades
+            // when necessary. This also exercises monotonic IDs after stock release.
+            const int actorId = actor.lobby.localPlayerId();
+            if (!actor.lobby.colonyDraft()->boardState().shipCount(actorId, ShipType::Colony)
+                && actor.lobby.colonyDraft()->boardState().shipCount(actorId) < transportStock)
+            {
+                const auto cost = shipConstructionCost(ShipType::Colony);
+                for (int resource = 0; resource < 4; ++resource)
+                    if (!actor.lobby.colonyDraft()->privateHand(actorId)->at(resource))
+                        for (int offered = 0; offered < 5; ++offered)
+                        {
+                            const SupplyTrade exchange{static_cast<ResourceCard>(offered), static_cast<ResourceCard>(resource)};
+                            const auto& hand = *actor.lobby.colonyDraft()->privateHand(actorId);
+                            if (hand[offered] - cost[offered] < supplyTradeRate(exchange.offered)
+                                || !supplyTradeRejection(exchange, hand, actor.lobby.turn()->supply()).empty()) continue;
+                            TurnRequest request{TurnAction::TradeWithSupply}; request.trade = exchange;
+                            synchronizedAction(actor, request); break;
+                        }
+                const auto sites = actor.lobby.colonyDraft()->constructionSites(actorId);
+                if (!sites.empty() && actor.lobby.colonyDraft()->constructionRejection(actorId,
+                    {ShipType::Colony, sites.front()}, *actor.lobby.colonyDraft()->privateHand(actorId)).empty())
+                {
+                    const auto nextId = actor.lobby.colonyDraft()->boardState().nextShipId();
+                    TurnRequest request{TurnAction::BuildShip}; request.shipBuild = ShipBuildRequest{ShipType::Colony, sites.front()};
+                    synchronizedAction(actor, request);
+                    check(actor.lobby.colonyDraft()->boardState().findShip(nextId), "Replacement carrier gets a fresh ship identity");
+                }
+            }
+            synchronizedAction(actor, {TurnAction::FinishTradeAndBuild});
+            if (actor.lobby.turn()->shakeRequired(*actor.lobby.colonyDraft()))
+                synchronizedAction(actor, {TurnAction::ShakeMothership});
+            if (actor.lobby.turn()->flight().encounter == EncounterState::EncounterPending)
+                synchronizedAction(actor, {TurnAction::SkipEncounterForTesting});
+            const auto& topology = actor.matchBoard.data()->topology;
+            const FlightRules rules(topology, *actor.lobby.matchSetup());
+            const auto ships = actor.lobby.colonyDraft()->boardState().ships();
+            for (const auto& [id, ship] : ships)
+            {
+                if (ship.ownerPlayerId != actor.lobby.localPlayerId() || ship.type != ShipType::Colony) continue;
+                std::queue<std::vector<board::VertexCoord>> paths;
+                paths.push({ship.position}); std::set<board::VertexCoord> seen{ship.position};
+                std::vector<board::VertexCoord> route;
+                while (!paths.empty())
+                {
+                    auto path = paths.front(); paths.pop();
+                    auto destination = ship; destination.position = path.back();
+                    if (rules.foundingRejection(destination, *actor.lobby.colonyDraft()).empty())
+                    { path.erase(path.begin()); route = std::move(path); break; }
+                    for (auto next : rules.nextSteps(path.back())) if (seen.insert(next).second)
+                    { auto nextPath = path; nextPath.push_back(next); paths.push(std::move(nextPath)); }
+                }
+                if (route.empty()) continue;
+                route.resize(std::min(route.size(), static_cast<std::size_t>(actor.lobby.turn()->flightSpeed(ship.ownerPlayerId))));
+                while (!route.empty() && !rules.routeRejection(ship, route, actor.lobby.turn()->flightSpeed(ship.ownerPlayerId),
+                    *actor.lobby.colonyDraft(), actor.lobby.turn()->mustVacate(id)).empty()) route.pop_back();
+                if (route.empty()) continue;
+                TurnRequest movement{TurnAction::MoveShip}; movement.shipMove = ShipMoveRequest{id, route};
+                synchronizedAction(actor, movement);
+                if (!actor.lobby.turn()->foundingRejection(id, ship.ownerPlayerId, *actor.lobby.colonyDraft(),
+                    topology, *actor.lobby.matchSetup()).empty()) continue;
+                actor.boardRenderer.fit(topology, Game::boardViewport);
+                clickAcrossFrames(actor, 400, 577);
+                const auto p = actor.boardRenderer.toScreen(BoardRenderer::world(route.back()), Game::boardViewport);
+                clickAcrossFrames(actor, static_cast<float>(p.x), static_cast<float>(p.y));
+                actor.turnPanel.update(actor.lobby); waiting.turnPanel.update(waiting.lobby);
+                check(actor.turnPanel.found_.isVisible() && !waiting.turnPanel.found_.isVisible(), "Only arrived Colony Ship owner sees Establish Colony");
+                const auto revision = actor.lobby.colonyDraft()->revision();
+                const auto hand = *actor.lobby.colonyDraft()->privateHand(ship.ownerPlayerId);
+                const int vp = actor.lobby.colonyDraft()->setupVictoryPoints(ship.ownerPlayerId);
+                clickAcrossFrames(waiting, 200, 612);
+                check(!waiting.lobby.placementPending() && waiting.lobby.colonyDraft()->revision() == revision, "Hidden founding cannot be clicked");
+                if (preview)
+                {
+                    actor.render(); auto* frame = SDL_RenderReadPixels(actor.renderer, nullptr);
+                    check(frame && SDL_SavePNG(frame, (std::string(preview) + "-founding.png").c_str()), "Save founding UI"); SDL_DestroySurface(frame);
+                }
+                clickAcrossFrames(actor, 200, 612);
+                if (actor.lobby.state() == LanLobby::State::Joined)
+                {
+                    check(!actor.turnPanel.found_.isVisible(), "Pending founding hides confirmation");
+                    clickAcrossFrames(actor, 200, 612);
+                }
+                pump([&] { return game.lobby.colonyDraft()->revision() == revision + 1 && peer.colonyDraft()->revision() == revision + 1; });
+                check(!actor.lobby.colonyDraft()->boardState().findShip(id)
+                    && game.lobby.colonyDraft()->boardState() == peer.colonyDraft()->boardState()
+                    && actor.lobby.colonyDraft()->setupVictoryPoints(ship.ownerPlayerId) == vp + 1
+                    && *actor.lobby.colonyDraft()->privateHand(ship.ownerPlayerId) == hand,
+                    "Both windows synchronize free founding, transport retirement and VP");
+                check(actor.lobby.colonyDraft()->completedPlacements() == startingPlacements
+                    && actor.lobby.colonyDraft()->complete(), "Multiple foundings preserve setup completion");
+                ++uiFoundings;
+                if (uiFoundings >= 2) break;
+            }
+            synchronizedAction(actor, {TurnAction::FinishFlight});
+        }
+        if (uiFoundings < 2) std::cerr << "Actual founding confirmations: " << uiFoundings << '\n';
+        check(uiFoundings >= 2, "Two actual SDL/LAN colony founding confirmations");
+        game.boardRenderer.fit(game.matchBoard.data()->topology, Game::boardViewport);
+        otherGame.boardRenderer.fit(otherGame.matchBoard.data()->topology, Game::boardViewport);
         const auto origin = game.boardRenderer.toScreen({0,0},Game::boardViewport);
         SDL_Event zoom{}; zoom.type=SDL_EVENT_MOUSE_WHEEL; zoom.wheel.mouse_x=700; zoom.wheel.mouse_y=300; zoom.wheel.y=2;
         game.boardRenderer.handleEvent(zoom,Game::boardViewport);
@@ -621,7 +771,7 @@ struct GameBoardIntegrationTest
         check(!otherGame.running,"Quit works across update frames during turns");
         game.render();
         otherGame.render();
-        const SDL_Rect boardPixels{500, 110, 760, 590};
+        const SDL_Rect boardPixels{500, 110, 760, 390};
         SDL_Surface* hostFrame = SDL_RenderReadPixels(game.renderer, &boardPixels);
         SDL_Surface* clientFrame = SDL_RenderReadPixels(otherGame.renderer, &boardPixels);
         check(hostFrame && clientFrame && hostFrame->format == clientFrame->format

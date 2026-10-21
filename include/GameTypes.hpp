@@ -5,6 +5,8 @@ Stores data types for game features and pieces
 #pragma once
 #include "board/HexCoord.hpp"
 #include <cstdint>
+#include <optional>
+#include <vector>
 using namespace std;
 
 
@@ -46,6 +48,14 @@ enum class ShipType
     Trade
 };
 
+struct ShipFlight
+{
+    board::VertexCoord start;
+    std::vector<board::VertexCoord> path;
+    int turn = 0, speed = 0;
+    std::uint64_t revision = 0;
+    bool operator==(const ShipFlight&) const = default;
+};
 struct Ship
 {
     std::uint32_t id = 0;
@@ -57,5 +67,6 @@ struct Ship
     int builtTurn = 0;
     std::uint64_t builtRevision = 0;
     board::VertexCoord launchPosition; // Immutable setup/construction origin for full-snapshot validation.
+    std::optional<ShipFlight> lastFlight; // Bounded arrival proof, retained when the transport is retired.
     bool operator==(const Ship&) const = default;
 };

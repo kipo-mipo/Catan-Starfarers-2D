@@ -2,6 +2,7 @@
 #include "LanLobby.hpp"
 #include "Button.hpp"
 #include "BoardNodePicker.hpp"
+#include "LocalActionContext.hpp"
 
 class TurnPanel
 {
@@ -23,10 +24,18 @@ private:
     std::uint64_t flightMatch_ = 0;
     int flightTurn_ = 0, flightPilot_ = 0;
     bool inFlight_ = false;
+    bool flightReport_ = false;
+    Button reportButton_{{350, 389, 130, 24}, "Production"};
     Button undo_{{80, 563, 125, 27}, "Undo Step"};
     Button clear_{{215, 563, 125, 27}, "Clear Route"};
     Button deselect_{{350, 563, 130, 27}, "Change Ship"};
     Button confirmMove_{{80, 598, 400, 29}, "Confirm Movement"};
+    Button found_{{80, 598, 400, 29}, "Establish Colony"};
+    LocalActionContext context(const LanLobby&) const;
+    const board::BoardTopology& topology(const LanLobby&) const;
+    mutable std::optional<board::BoardTopology> topology_;
+    mutable std::uint64_t topologyMatch_ = 0;
+    std::string foundingRejection(const LanLobby&) const;
     std::string moveRejection(const LanLobby&) const;
     void updateFlight(const LanLobby&);
     void handleFlightBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);

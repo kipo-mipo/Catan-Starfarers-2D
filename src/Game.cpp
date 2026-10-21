@@ -100,6 +100,8 @@ void Game::handleEvents()
         if (!SDL_ConvertEventToRenderCoordinates(renderer, &event)) continue;
         const auto state = lobby.state();
         const bool canEditSettings = state == LanLobby::State::Hosting && !lobby.matchStarted();
+        settingsButton.setVisible(canEditSettings);
+        startButton.setVisible(lobby.canStart());
         if (!canEditSettings) settingsPanel.close();
         if (settingsPanel.isOpen())
         {
@@ -125,6 +127,12 @@ void Game::handleEvents()
         boardSelectionPanel.handleEvent(event, lobby);
         if (lobby.matchStarted() && matchBoard.data())
         {
+            if (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x >= 500 && event.wheel.mouse_x < 835
+                && event.wheel.mouse_y >= 510 && !observer.resources().empty())
+            {
+                const int next = static_cast<int>(resourceHistoryIndex) - static_cast<int>(event.wheel.y);
+                resourceHistoryIndex = static_cast<std::size_t>(std::clamp(next, 0, static_cast<int>(observer.resources().size()) - 1));
+            }
             boardRenderer.handleEvent(event, boardViewport);
             if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, boardViewport);
             if (!turnPanel.selectingShips(lobby) && !turnPanel.selectingFlight(lobby)) colonyPanel.handleEvent(event, lobby, matchBoard.data()->topology, boardRenderer, boardViewport);
@@ -160,6 +168,7 @@ void Game::update(float /* deltaTime */)
         initializedMatchId = lobby.matchId();
         colonyPanel.reset();
         turnPanel.reset();
+        observer.reset(); resourceHistoryIndex = 0;
         // The same validated host snapshot initializes the host and every client.
         gameRules.emplace(lobby.settings());
         if (lobby.selectedBoard() && matchBoard.load(*lobby.selectedBoard()))
@@ -173,6 +182,7 @@ void Game::update(float /* deltaTime */)
         boardRenderer.reset();
         colonyPanel.reset();
         turnPanel.reset();
+        observer.reset(); resourceHistoryIndex = 0;
         fitButton.setBounds({80, 430, 400, 56});
     }
 
@@ -190,6 +200,14 @@ void Game::update(float /* deltaTime */)
     if (lobby.matchStarted()) identityPanel.cancelInteraction(window);
     colonyPanel.update(lobby);
     turnPanel.update(lobby);
+    if (lobby.matchStarted() && lobby.colonyDraft())
+    {
+        const auto before = observer.resources().empty() ? 0 : observer.resources().front().revision;
+        observer.observe(lobby.matchId(), lobby.localPlayerId(), *lobby.colonyDraft(), lobby.turn() ? &*lobby.turn() : nullptr);
+        if (!observer.resources().empty() && observer.resources().front().revision != before) resourceHistoryIndex = 0;
+    }
+    startButton.setVisible(lobby.canStart());
+    settingsButton.setVisible(lobby.state() == LanLobby::State::Hosting && !lobby.matchStarted());
     if (lobby.turn())
     {
         fitButton.setBounds({80,650,125,40}); leaveButton.setBounds({215,650,125,40}); quitButton.setBounds({350,650,130,40});
@@ -248,10 +266,9 @@ void Game::render()
         {
             settingsButton.render(renderer);
             const bool ready = lobby.canStart();
-            startButton.setText(ready ? "Start Match" : "Start Unavailable - See Setup");
-            startButton.setColors(ready ? ButtonColors{} : ButtonColors{
-                {48, 48, 58, 255}, {48, 48, 58, 255}, {150, 150, 160, 255}});
+            startButton.setText("Start Match");
             startButton.render(renderer);
+            if (!ready) SDL_RenderDebugText(renderer, 80, 450, "Complete setup and connect at least two players.");
         }
         leaveButton.render(renderer);
     }
@@ -292,6 +309,7 @@ void Game::renderMatch()
         colonyPanel.render(renderer, lobby, boardRenderer, boardViewport, !turnPanel.selectingShips(lobby) && !turnPanel.selectingFlight(lobby));
         turnPanel.render(renderer, lobby);
         turnPanel.renderConstructionSites(renderer, lobby, boardRenderer, boardViewport);
+        renderUpdates();
         fitButton.render(renderer);
     }
     else
@@ -305,6 +323,73 @@ void Game::renderMatch()
     }
     leaveButton.render(renderer);
     quitButton.render(renderer);
+}
+
+void Game::renderUpdates()
+{
+    if (!lobby.colonyDraft()) return;
+    const auto& state = *lobby.colonyDraft();
+    const auto roster = lobby.roster();
+    const auto name = [&](int id) {
+        for (const auto& p : roster) if (p.id == id) return p.name;
+        return std::string("Player");
+    };
+    const SDL_FRect background{500, 510, 760, 190};
+    SDL_SetRenderDrawColor(renderer, 24, 31, 44, 255); SDL_RenderFillRect(renderer, &background);
+    SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
+    SDL_RenderDebugText(renderer, 510, 518, "YOUR RESOURCE UPDATES");
+    const auto& updates = observer.resources();
+    if (updates.empty()) SDL_RenderDebugText(renderer, 510, 540, "No resource changes yet.");
+    else
+    {
+        const auto index = std::min(resourceHistoryIndex, updates.size() - 1);
+        const auto& update = updates[index];
+        const auto total = "Cards: " + std::to_string(update.before) + " -> " + std::to_string(update.after)
+            + " | Update " + std::to_string(index + 1) + "/" + std::to_string(updates.size());
+        SDL_RenderDebugText(renderer, 510, 536, total.c_str());
+        float y = 554;
+        for (int i = 0; i < 5; ++i) if (update.delta[i])
+        {
+            const SDL_FRect row{507, y - 2, 315, 15};
+            SDL_SetRenderDrawColor(renderer, update.delta[i] > 0 ? 30 : 65, 53, 55, 255); SDL_RenderFillRect(renderer, &row);
+            SDL_SetRenderDrawColor(renderer, update.delta[i] > 0 ? 130 : 255, 230, 185, 255);
+            const auto line = std::string(update.delta[i] > 0 ? "+" : "") + std::to_string(update.delta[i])
+                + " " + resourceName(static_cast<ResourceCard>(i));
+            SDL_RenderDebugText(renderer, 510, y, line.c_str()); y += 17;
+        }
+        SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
+        wrappedText(renderer, (update.sourcePlayer ? name(update.sourcePlayer) + " " : "") + update.cause, 510, 644, 39, 2);
+        SDL_RenderDebugText(renderer, 510, 681, "Wheel here: recent resource history");
+    }
+    SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
+    SDL_RenderDebugText(renderer, 838, 518, "PLAYER     Cards VP B/P/C Ship Col Port Fame");
+    for (std::size_t i = 0; i < roster.size(); ++i)
+    {
+        const auto& identity = roster[i]; const auto& p = state.players().at(identity.id);
+        auto label = identity.name.substr(0, 10); label.resize(11, ' ');
+        label += std::to_string(p.resourceCount) + "   " + std::to_string(state.setupVictoryPoints(identity.id))
+            + "  " + std::to_string(p.equipment[0]) + "/" + std::to_string(p.equipment[1]) + "/" + std::to_string(p.equipment[2])
+            + "   " + std::to_string(state.boardState().shipCount(identity.id))
+            + "   " + std::to_string(state.boardState().colonyCount(identity.id))
+            + "   " + std::to_string(state.boardState().spaceportCount(identity.id))
+            + "   " + std::to_string(p.fameMedalPieces);
+        if (observer.changedPlayers().contains(identity.id))
+        {
+            const SDL_FRect row{835, 533 + static_cast<float>(i) * 15, 420, 15};
+            SDL_SetRenderDrawColor(renderer, 42, 65, 67, 255); SDL_RenderFillRect(renderer, &row);
+        }
+        SDL_SetRenderDrawColor(renderer, identity.color.r, identity.color.g, identity.color.b, 255);
+        SDL_RenderDebugText(renderer, 838, 536 + static_cast<float>(i) * 15, label.c_str());
+    }
+    SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
+    SDL_RenderDebugText(renderer, 838, 635, "RECENT PUBLIC ACTIVITY");
+    int row = 0;
+    for (const auto& event : observer.activity())
+    {
+        if (row == 3) break;
+        const auto label = name(event.player).substr(0, 16) + " " + event.description;
+        SDL_RenderDebugText(renderer, 838, 652 + row++ * 15.0f, label.substr(0, 52).c_str());
+    }
 }
 
 void Game::shutdown()

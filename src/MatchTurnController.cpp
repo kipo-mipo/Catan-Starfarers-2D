@@ -11,7 +11,9 @@ void require(bool condition, const char* message) { if (!condition) throw std::r
 std::string turnRequestRejection(const TurnRequest& request)
 {
     const int action = static_cast<int>(request.action);
-    if (action < 0 || action > static_cast<int>(TurnAction::MoveShip)) return "Invalid turn action.";
+    if (action < 0 || action > static_cast<int>(TurnAction::FoundColony)) return "Invalid turn action.";
+    if (request.foundingShip.has_value() != (request.action == TurnAction::FoundColony)
+        || (request.foundingShip && !*request.foundingShip)) return "Invalid founding ship.";
     if (request.target < 0 || request.target > 6 || (request.action != TurnAction::Steal && request.target)) return "Unexpected steal target.";
     for (int n : request.discard) if (n < 0 || n > 28) return "Invalid discard count.";
     if (request.action != TurnAction::Discard && request.discard != ResourceHand{}) return "Unexpected discard data.";
@@ -48,6 +50,7 @@ void writeTurnRequest(std::ostream& out, const TurnRequest& request)
     out << ' ' << (request.shipMove ? request.shipMove->shipId : 0)
         << ' ' << (request.shipMove ? request.shipMove->path.size() : 0);
     if (request.shipMove) for (auto node : request.shipMove->path) out << ' ' << node.x << ' ' << node.y;
+    out << ' ' << request.foundingShip.value_or(0);
 }
 TurnRequest readTurnRequest(std::istream& in)
 {
@@ -74,6 +77,9 @@ TurnRequest readTurnRequest(std::istream& in)
             request.shipMove->path.push_back(node);
         }
     }
+    std::int64_t founding = -1;
+    require(static_cast<bool>(in >> founding) && founding >= 0 && founding <= UINT32_MAX, "Invalid founding identity.");
+    if (founding) request.foundingShip = static_cast<std::uint32_t>(founding);
     const auto error = turnRequestRejection(request);
     if (!error.empty()) throw std::runtime_error(error);
     std::string extra; require(!(in >> extra), "Unexpected action data.");
@@ -85,7 +91,7 @@ int reserveEntitlement(int points)
     return points < 8 ? 2 : points < 10 ? 1 : 0;
 }
 ProductionReport calculateProduction(const board::BoardTopology& topology, const ResolvedMatchSetup& setup,
-    const BoardState& state, int total)
+    const BoardState& state, int total, int productionTurn)
 {
     require(total >= 2 && total <= 12, "Invalid production total.");
     ProductionReport result;
@@ -108,7 +114,9 @@ ProductionReport calculateProduction(const board::BoardTopology& topology, const
                 const auto* node = topology.findNode(vertex);
                 require(node && std::find(node->hexes.begin(), node->hexes.end(), planet.hex) != node->hexes.end(), "Invalid planet topology.");
                 const auto found = state.settlements().find(vertex);
-                if (found != state.settlements().end()) ++result.claims[found->second.ownerPlayerId][resource];
+                if (found != state.settlements().end()
+                    && (!found->second.founding || found->second.founding->turn < productionTurn))
+                    ++result.claims[found->second.ownerPlayerId][resource];
             }
         }
     }
@@ -163,7 +171,7 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
         die1_ = std::uniform_int_distribution<int>(1, 6)(dice_);
         die2_ = std::uniform_int_distribution<int>(1, 6)(dice_);
         phase_ = TurnPhase::ResolvingProduction;
-        report_ = calculateProduction(topology, setup, state.boardState(), total());
+        report_ = calculateProduction(topology, setup, state.boardState(), total(), number_);
         if (total() == 7)
         {
             step_ = ProductionStep::Discards;
@@ -246,6 +254,16 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
             hand[i] += received[i] - payment[i];
         }
         ++transactions_; ++turnTransactions_;
+    }
+    else if (action == TurnAction::FoundColony)
+    {
+        const auto reason = foundingRejection(*request.foundingShip, sender, state, topology, setup);
+        if (!reason.empty()) throw std::runtime_error(reason);
+        const auto ship = *state.board_.findShip(*request.foundingShip);
+        const ColonyFounding record{ship, number_, pendingFounding_.at(ship.id), state.revision() + 1};
+        state.board_.settlements_.emplace(ship.position, Settlement{sender, SettlementType::Colony, record});
+        state.board_.ships_.erase(ship.id);
+        pendingFounding_.erase(ship.id);
     }
     else if (action == TurnAction::ShakeMothership || action == TurnAction::SkipEncounterForTesting || action == TurnAction::MoveShip)
         applyFlight(request, sender, state, topology, setup);
@@ -399,7 +417,7 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
         "Equipment exceeds accepted purchases.");
     std::uint64_t buildsThisTurn = 0;
     int lastBuildTurn = 0, lastPilotStage = 0;
-    for (const auto& [id, ship] : state.boardState().ships())
+    for (const auto& ship : state.boardState().shipHistory())
     {
         if (!ship.builtTurn) continue;
         require(ship.builtTurn <= result.number_, "Ship built in a future turn.");
@@ -420,8 +438,8 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     require(buildsThisTurn <= result.turnTransactions_
         && static_cast<std::uint64_t>(state.builtShipCount()) - buildsThisTurn <= result.transactions_ - result.turnTransactions_,
         "Ships exceed construction transactions.");
-    require(state.revision() >= minimum + result.transactions_ + result.flightActions_
-        && state.revision() <= maximum + result.transactions_ + result.flightActions_,
+    require(state.revision() >= minimum + result.transactions_ + result.flightActions_ + state.boardState().foundedCount()
+        && state.revision() <= maximum + result.transactions_ + result.flightActions_ + state.boardState().foundedCount(),
         "Turn number exceeds accepted action history.");
     if (waiting)
         require(result.report_.claims.empty() && result.report_.awarded.empty() && result.report_.reserveCards.empty()
@@ -449,7 +467,10 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     {
         const auto draw = result.report_.reserveCards.find(id);
         const int count = draw == result.report_.reserveCards.end() ? 0 : draw->second;
-        const int entitlement = (id == result.pilot1() || id == result.pilot2() ? reserveEntitlement(state.setupVictoryPoints(id)) : 0)
+        int productionPoints = state.setupVictoryPoints(id);
+        for (const auto& [node, settlement] : state.boardState().settlements())
+            if (settlement.ownerPlayerId == id && settlement.founding && settlement.founding->turn == result.number_) --productionPoints;
+        const int entitlement = (id == result.pilot1() || id == result.pilot2() ? reserveEntitlement(productionPoints) : 0)
             + (result.total() == 7 && id != result.pilot1() ? 1 : 0);
         require(count == (result.step_ == ProductionStep::Complete ? entitlement : 0), "Invalid reserve grant report.");
     }
@@ -507,8 +528,10 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     const bool covered = number_ == previous.number_ || flight_.turn == previous.number_;
     if (covered)
     {
-        for (const auto& [id, ship] : state.boardState().ships())
+        for (const auto& ship : state.boardState().shipHistory())
         {
+            const auto id = ship.id;
+            if (previousState.boardState().founding(id)) continue;
             const auto* old = previousState.boardState().findShip(id);
             const auto origin = old ? old->position : ship.launchPosition;
             const auto move = std::find_if(flight_.moves.begin(), flight_.moves.end(), [&](const auto& m) {
@@ -525,7 +548,9 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
             const bool moved = std::any_of(flight_.moves.begin(), flight_.moves.end(), [&](const auto& m) {
                 return m.shipId == id && m.revision > previousState.revision();
             });
-            if (!moved && (!pendingFounding_.contains(id) || pendingFounding_.at(id) != arrived)) return false;
+            const auto* founded = state.boardState().founding(id);
+            if (!moved && !founded && (!pendingFounding_.contains(id) || pendingFounding_.at(id) != arrived)) return false;
+            if (!moved && founded && founded->arrivalTurn != arrived) return false;
         }
         for (const auto& [id, arrived] : pendingFounding_)
             if (!previous.pendingFounding_.contains(id) || previous.pendingFounding_.at(id) != arrived)
@@ -533,13 +558,21 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
                     return m.shipId == id && m.revision > previousState.revision() && arrived == m.turn;
                 })) return false;
     }
+    for (const auto& [node, settlement] : state.boardState().settlements())
+        if (settlement.founding && !previousState.boardState().founding(settlement.founding->ship.id))
+        {
+            const auto& f = *settlement.founding;
+            if (f.revision <= previousState.revision() || f.turn < previous.number_) return false;
+            if (f.turn == previous.number_ && previous.phase_ == TurnPhase::Flight
+                && previous.pilotStage_ == 1 && f.ship.ownerPlayerId == previous.pilot1()) return false;
+        }
     const auto transactions = transactions_ - previous.transactions_;
     const int purchases = state.paidUpgradeCount() - previousState.paidUpgradeCount();
     const int builds = state.builtShipCount() - previousState.builtShipCount();
     if (transactions > state.revision() - previousState.revision() || purchases < 0
         || builds < 0 || static_cast<std::uint64_t>(purchases + builds) > transactions) return false;
-    for (const auto& [id, ship] : state.boardState().ships())
-        if (!previousState.boardState().findShip(id)
+    for (const auto& ship : state.boardState().shipHistory())
+        if (!previousState.boardState().historicalShip(ship.id)
             && (ship.builtTurn < previous.number_ || (ship.builtTurn == previous.number_
                 && (previous.phase_ == TurnPhase::Flight || (previous.phase_ == TurnPhase::TradeAndBuild
                     && previous.pilotStage_ == 1 && ship.ownerPlayerId == previous.pilot1()))))) return false;
@@ -552,7 +585,9 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     for (const auto& [id, player] : state.players())
     {
         const auto& old = previousState.players().at(id);
-        if ((player.equipment != old.equipment || state.boardState().shipCount(id) != previousState.boardState().shipCount(id))
+        const int newBuilds = state.boardState().shipCount(id) + state.boardState().foundedCount(id)
+            - previousState.boardState().shipCount(id) - previousState.boardState().foundedCount(id);
+        if ((player.equipment != old.equipment || newBuilds != 0)
             && ((id != pilot1() || !pilot1MayBuy) && (id != pilot2() || !pilot2MayBuy))) return false;
         oldHandCount += old.resourceCount; newHandCount += player.resourceCount;
         if (previous.step_ == ProductionStep::Complete && player.resourceCount != old.resourceCount
@@ -561,7 +596,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
         {
             // No cards can enter a hand in this phase. Each pilot must pay for
             // their own visible purchases, even when a snapshot skips both pilots.
-            int minimumPayment = 4 * (state.boardState().shipCount(id) - previousState.boardState().shipCount(id));
+            int minimumPayment = 4 * newBuilds;
             for (int i = 0; i < 3; ++i) minimumPayment += 2 * (player.equipment[i] - old.equipment[i]);
             if (old.resourceCount - player.resourceCount < minimumPayment) return false;
         }
@@ -572,7 +607,8 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
             return (t.phase_ == TurnPhase::Flight ? (t.pilot2() ? 2 : 1) : 0) + t.pilotStage_;
         };
         if (state.revision() - previousState.revision() != transactions + phasePosition(*this) - phasePosition(previous)
-            + flightActions_ - previous.flightActions_) return false;
+            + flightActions_ - previous.flightActions_
+            + state.boardState().foundedCount() - previousState.boardState().foundedCount()) return false;
         // Known builds cost four, equipment costs two, exchanges lose one or
         // two cards. Preserve those exact bounds instead of allowing any loss.
         const int spent = oldHandCount - newHandCount;
@@ -580,8 +616,8 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
             || static_cast<std::uint64_t>(spent) > 2 * transactions + 2 * builds
             || handSize(supply_) - handSize(previous.supply_) != spent) return false;
         ResourceHand knownPayment{};
-        for (const auto& [id, ship] : state.boardState().ships())
-            if (!previousState.boardState().findShip(id))
+        for (const auto& ship : state.boardState().shipHistory())
+            if (!previousState.boardState().historicalShip(ship.id))
             {
                 const auto cost = shipConstructionCost(ship.type);
                 for (int i = 0; i < 5; ++i) knownPayment[i] += cost[i];

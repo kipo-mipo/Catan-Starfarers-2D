@@ -29,8 +29,9 @@ void StartingColonyDraft::constructShip(int playerId, ShipBuildRequest request, 
 }
 int StartingColonyDraft::builtShipCount() const
 {
-    return static_cast<int>(std::count_if(board_.ships().begin(), board_.ships().end(),
-        [](const auto& entry) { return entry.second.builtTurn != 0; }));
+    const auto history = board_.shipHistory();
+    return static_cast<int>(std::count_if(history.begin(), history.end(),
+        [](const Ship& ship) { return ship.builtTurn != 0; }));
 }
 
 bool StartingColonyDraft::launchFeasible(std::optional<board::VertexCoord> extraPort,

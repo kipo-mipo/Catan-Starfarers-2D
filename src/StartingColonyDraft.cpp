@@ -134,13 +134,14 @@ void StartingColonyDraft::write(std::ostream& output) const
     output << revision() << ' ' << static_cast<int>(phase_) << ' ' << activePlayer()
            << ' ' << completedSpaceports() << ' ' << order_.size();
     for (int id : order_) output << ' ' << id;
-    output << ' ' << plan_.roundsPerPlayer << ' ' << board_.settlements().size();
+    output << ' ' << plan_.roundsPerPlayer << ' ' << completedPlacements();
     for (const auto& [node, settlement] : board_.settlements())
-        output << ' ' << node.x << ' ' << node.y << ' ' << settlement.ownerPlayerId
+        if (!settlement.founding) output << ' ' << node.x << ' ' << node.y << ' ' << settlement.ownerPlayerId
                << ' ' << static_cast<int>(settlement.type);
-    output << ' ' << board_.ships().size();
-    for (const auto& [id, ship] : board_.ships())
-        output << ' ' << id << ' ' << ship.ownerPlayerId << ' ' << static_cast<int>(ship.type)
+    const auto history = board_.shipHistory();
+    output << ' ' << history.size();
+    for (const auto& ship : history)
+        output << ' ' << ship.id << ' ' << ship.ownerPlayerId << ' ' << static_cast<int>(ship.type)
                << ' ' << ship.position.x << ' ' << ship.position.y << ' ' << ship.builtTurn << ' ' << ship.builtRevision
                << ' ' << ship.launchPosition.x << ' ' << ship.launchPosition.y;
     output << ' ' << board_.nextShipId();
@@ -153,6 +154,21 @@ void StartingColonyDraft::write(std::ostream& output) const
         const auto& player = players_.at(id);
         for (int value : player.equipment) output << ' ' << value;
         output << ' ' << player.resourceCount << ' ' << player.fameMedalPieces;
+    }
+    output << ' ' << board_.foundedCount();
+    for (const auto& [node, settlement] : board_.settlements())
+        if (settlement.founding)
+        {
+            const auto& f = *settlement.founding;
+            output << ' ' << f.ship.id << ' ' << f.turn << ' ' << f.arrivalTurn << ' ' << f.revision;
+        }
+    output << ' ' << std::count_if(history.begin(), history.end(), [](const Ship& ship) { return ship.lastFlight.has_value(); });
+    for (const auto& ship : history) if (ship.lastFlight)
+    {
+        const auto& f = *ship.lastFlight;
+        output << ' ' << ship.id << ' ' << f.start.x << ' ' << f.start.y << ' ' << f.turn << ' ' << f.speed
+            << ' ' << f.revision << ' ' << f.path.size();
+        for (auto node : f.path) output << ' ' << node.x << ' ' << node.y;
     }
 }
 StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::BoardDefinition& board,
@@ -198,7 +214,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     result.revision_ = static_cast<std::uint64_t>(occupied + upgrades);
     if (!result.launchFeasible()) throw std::runtime_error("Spaceports have no legal launch assignment.");
     int ships = -1;
-    if (!(input >> ships) || ships < 0 || ships > count * transportStock) throw std::runtime_error("Invalid ship count.");
+    if (!(input >> ships) || ships < 0 || ships > count * (transportStock + colonyStock)) throw std::runtime_error("Invalid ship count.");
     std::string error;
     std::vector<Ship> receivedShips;
     std::uint64_t lastBuildRevision = 0;
@@ -251,31 +267,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     // Starting deployment is replayed at immutable launch positions. Current
     // positions are installed together afterwards: a launch site can be reused
     // after an earlier ship flies away. TURN validates the movement history.
-    result.board_.ships_.clear();
-    result.board_.nextShipId_ = 1;
-    for (const auto& ship : receivedShips)
-    {
-        if ((!granted || revision == static_cast<int>(result.revision())) && ship.position != ship.launchPosition)
-            throw std::runtime_error("Movement before gameplay.");
-        if (ship.builtTurn)
-        {
-            if (!granted || ship.builtRevision <= result.revision()) throw std::runtime_error("Construction before completed setup.");
-            const auto stock = shipStockRejection(ship.type, result.board_, ship.ownerPlayerId);
-            if (!stock.empty()) throw std::runtime_error(stock);
-            bool validLaunch = false;
-            for (const auto& [port, settlement] : result.board_.settlements())
-                if (settlement.ownerPlayerId == ship.ownerPlayerId && settlement.type == SettlementType::Spaceport)
-                {
-                    const auto& sites = result.launchSites_.at(port);
-                    if (std::find(sites.begin(), sites.end(), ship.launchPosition) != sites.end()) validLaunch = true;
-                }
-            if (!validLaunch || result.board_.occupied(ship.launchPosition))
-                throw std::runtime_error("Invalid construction origin.");
-        }
-        result.board_.addShip(ship.ownerPlayerId, ship.type, ship.position, ship.builtTurn, ship.builtRevision);
-        result.board_.ships_.at(ship.id).launchPosition = ship.launchPosition;
-    }
-    if (result.board_.nextShipId() != static_cast<std::uint32_t>(nextId)) throw std::runtime_error("Ship identity mismatch.");
+    const auto setupRevision = result.revision();
     for (int id : order)
     {
         auto& player = result.players_.at(id);
@@ -293,6 +285,108 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
             throw std::runtime_error("Invalid public starting grants.");
         player.resourceCount = cards;
     }
+    int foundings = -1;
+    if (!(input >> foundings) || foundings < 0 || foundings > count * colonyStock || (!granted && foundings))
+        throw std::runtime_error("Invalid founding count.");
+    std::set<std::uint32_t> retired;
+    std::set<std::uint64_t> foundingRevisions;
+    for (int i = 0; i < foundings; ++i)
+    {
+        int id = 0, turn = 0, arrived = 0; std::int64_t rev = 0;
+        if (!(input >> id >> turn >> arrived >> rev) || id < 1 || id > ships
+            || turn < 1 || turn > 1000000 || arrived < 1 || arrived > turn
+            || rev <= static_cast<std::int64_t>(setupRevision) || rev > revision
+            || !retired.insert(id).second || !foundingRevisions.insert(rev).second)
+            throw std::runtime_error("Invalid founding history.");
+        const auto& ship = receivedShips[id - 1];
+        if (ship.type != ShipType::Colony || ship.builtTurn > arrived || ship.builtRevision >= static_cast<std::uint64_t>(rev)
+            || result.isSite(ship.position) || result.isCenter(ship.position)
+            || !result.board_.settlements_.emplace(ship.position, Settlement{ship.ownerPlayerId, SettlementType::Colony,
+                ColonyFounding{ship, turn, arrived, static_cast<std::uint64_t>(rev)}}).second)
+            throw std::runtime_error("Invalid ship-to-colony transition.");
+    }
+    int arrivals = -1;
+    if (!(input >> arrivals) || arrivals < 0 || arrivals > ships || (!granted && arrivals))
+        throw std::runtime_error("Invalid arrival history count.");
+    for (int i = 0; i < arrivals; ++i)
+    {
+        int id = 0, steps = 0; ShipFlight flight;
+        std::int64_t rev = 0;
+        if (!(input >> id >> flight.start.x >> flight.start.y >> flight.turn >> flight.speed >> rev >> steps)
+            || id < 1 || id > ships || receivedShips[id - 1].lastFlight || !result.nodes_.contains(flight.start)
+            || flight.turn < 1 || flight.turn > 1000000 || flight.speed < 3 || flight.speed > 11
+            || steps < 1 || steps > flight.speed || rev <= static_cast<std::int64_t>(setupRevision) || rev > revision)
+            throw std::runtime_error("Invalid arrival proof.");
+        flight.revision = static_cast<std::uint64_t>(rev);
+        for (int step = 0; step < steps; ++step)
+        {
+            board::VertexCoord node;
+            if (!(input >> node.x >> node.y) || !result.nodes_.contains(node)) throw std::runtime_error("Invalid arrival path.");
+            flight.path.push_back(node);
+        }
+        auto& ship = receivedShips[id - 1];
+        if (flight.path.back() != ship.position || flight.turn < ship.builtTurn || flight.revision <= ship.builtRevision)
+            throw std::runtime_error("Arrival disagrees with ship.");
+        ship.lastFlight = std::move(flight);
+    }
+    for (auto& [node, settlement] : result.board_.settlements_)
+        if (settlement.founding)
+        {
+            auto& f = *settlement.founding;
+            f.ship = receivedShips[f.ship.id - 1];
+            if (!f.ship.lastFlight || f.ship.lastFlight->turn != f.arrivalTurn || f.ship.lastFlight->revision >= f.revision)
+                throw std::runtime_error("Founding precedes arrival.");
+        }
+    // A revision belongs to one accepted action, never a build and an arrival
+    // (or two different retirements) at once.
+    auto actionRevisions = foundingRevisions;
+    for (const auto& ship : receivedShips)
+    {
+        if (ship.builtRevision && !actionRevisions.insert(ship.builtRevision).second)
+            throw std::runtime_error("Construction reuses an action revision.");
+        if (ship.lastFlight && !actionRevisions.insert(ship.lastFlight->revision).second)
+            throw std::runtime_error("Arrival reuses an action revision.");
+    }
+    result.board_.ships_.clear();
+    result.board_.nextShipId_ = static_cast<std::uint32_t>(nextId);
+    for (const auto& ship : receivedShips)
+    {
+        if ((!granted || revision == static_cast<int>(setupRevision)) && ship.position != ship.launchPosition)
+            throw std::runtime_error("Movement before gameplay.");
+        if (ship.builtTurn)
+        {
+            if (!granted || ship.builtRevision <= setupRevision) throw std::runtime_error("Construction before completed setup.");
+            bool validLaunch = false;
+            for (const auto& [port, settlement] : result.board_.settlements())
+                if (settlement.ownerPlayerId == ship.ownerPlayerId && settlement.type == SettlementType::Spaceport)
+                {
+                    const auto& sites = result.launchSites_.at(port);
+                    if (std::find(sites.begin(), sites.end(), ship.launchPosition) != sites.end()) validLaunch = true;
+                }
+            if (!validLaunch) throw std::runtime_error("Invalid construction origin.");
+        }
+        // Historical transport use at each build, including transports returned by
+        // earlier foundings. Construction identities remain contiguous forever.
+        int transports = 0;
+        for (const auto& prior : receivedShips)
+            if (prior.id <= ship.id && prior.ownerPlayerId == ship.ownerPlayerId)
+            {
+                const auto* f = result.board_.founding(prior.id);
+                if (!f || f->revision >= ship.builtRevision) ++transports;
+            }
+        if (transports > transportStock) throw std::runtime_error("Historical transport stock exceeded.");
+        if (retired.contains(ship.id)) continue;
+        if (result.board_.occupied(ship.position) || result.board_.shipOccupied(ship.position))
+            throw std::runtime_error("Duplicate piece occupancy.");
+        result.board_.ships_.emplace(ship.id, ship);
+    }
+    for (int id : order)
+        if (result.board_.shipCount(id) > transportStock
+            // Existing custom setup may already exceed stock. It grants no
+            // additional colony carriers; do not invalidate frozen setup.
+            || result.board_.settlementCount(id) + result.board_.shipCount(id, ShipType::Colony) > std::max(colonyStock, plan.roundsPerPlayer)
+            || result.board_.shipCount(id, ShipType::Trade) > tradeStationStock)
+            throw std::runtime_error("Physical piece stock exceeded.");
     if (granted && revision > static_cast<int>(result.revision())) result.revision_ = revision;
     if (phase != static_cast<int>(result.phase_) || active != result.activePlayer() || result.revision() != static_cast<std::uint64_t>(revision))
         throw std::runtime_error("Invalid setup phase or active player.");
@@ -324,18 +418,27 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
     {
         const auto found = board_.settlements().find(node);
         if (found == board_.settlements().end() || found->second.ownerPlayerId != settlement.ownerPlayerId
+            || found->second.founding != settlement.founding
             || (settlement.type == SettlementType::Spaceport && found->second.type != settlement.type))
             return false;
     }
+    for (const auto& [node, settlement] : board_.settlements())
+        if (!previous.board_.occupied(node))
+        {
+            if (previous.complete() && !settlement.founding) return false;
+            if (settlement.founding && settlement.founding->revision <= previous.revision()) return false;
+        }
     for (const auto& [id, ship] : previous.board_.ships())
     {
-        const auto* current = board_.findShip(id);
+        const auto* current = board_.historicalShip(id);
         if (!current) return false;
-        auto identity = *current; identity.position = ship.position;
+        auto identity = *current; identity.position = ship.position; identity.lastFlight = ship.lastFlight;
         if (identity != ship || (phase_ != MatchSetupPhase::ReadyForFirstTurn && current->position != ship.position)) return false;
+        if (current->lastFlight != ship.lastFlight
+            && (!current->lastFlight || current->lastFlight->revision <= previous.revision())) return false;
     }
-    for (const auto& [id, ship] : board_.ships())
-        if (!previous.board_.findShip(id) && ship.builtTurn && ship.builtRevision <= previous.revision()) return false;
+    for (const auto& ship : board_.shipHistory())
+        if (!previous.board_.historicalShip(ship.id) && ship.builtTurn && ship.builtRevision <= previous.revision()) return false;
     for (const auto& [id, player] : previous.players_)
     {
         if (player.bonus != StartingBonus::Pending && players_.at(id).bonus != player.bonus) return false;

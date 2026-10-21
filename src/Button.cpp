@@ -39,6 +39,11 @@ void Button::setText(std::string newText)
 {
     text = std::move(newText);
 }
+void Button::setVisible(bool value)
+{
+    if (visible != value) { hovered = false; pressed = false; }
+    visible = value;
+}
 
 bool Button::isHovered() const
 {
@@ -53,6 +58,7 @@ bool Button::contains(float x, float y) const
 
 bool Button::handleEvent(const SDL_Event& event)
 {
+    if (!visible) return false;
     switch (event.type)
     {
     case SDL_EVENT_MOUSE_MOTION:
@@ -76,6 +82,8 @@ bool Button::handleEvent(const SDL_Event& event)
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         hovered = false;
         pressed = false;
         break;
@@ -88,7 +96,7 @@ bool Button::handleEvent(const SDL_Event& event)
 
 void Button::render(SDL_Renderer* renderer) const
 {
-    if (bounds.w <= 0.0f || bounds.h <= 0.0f)
+    if (!visible || bounds.w <= 0.0f || bounds.h <= 0.0f)
     {
         return;
     }

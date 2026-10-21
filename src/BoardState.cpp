@@ -3,6 +3,33 @@
 #include <limits>
 #include <stdexcept>
 
+const ColonyFounding* BoardState::founding(std::uint32_t id) const
+{
+    for (const auto& [node, settlement] : settlements_)
+        if (settlement.founding && settlement.founding->ship.id == id) return &*settlement.founding;
+    return nullptr;
+}
+const Ship* BoardState::historicalShip(std::uint32_t id) const
+{
+    if (const auto* ship = findShip(id)) return ship;
+    const auto* record = founding(id);
+    return record ? &record->ship : nullptr;
+}
+std::vector<Ship> BoardState::shipHistory() const
+{
+    std::vector<Ship> result;
+    for (const auto& [id, ship] : ships_) result.push_back(ship);
+    for (const auto& [node, settlement] : settlements_)
+        if (settlement.founding) result.push_back(settlement.founding->ship);
+    std::sort(result.begin(), result.end(), [](const Ship& a, const Ship& b) { return a.id < b.id; });
+    return result;
+}
+int BoardState::foundedCount(int player) const
+{
+    return static_cast<int>(std::count_if(settlements_.begin(), settlements_.end(), [player](const auto& entry) {
+        return entry.second.founding && (!player || entry.second.ownerPlayerId == player);
+    }));
+}
 void BoardState::addShip(int owner, ShipType type, board::VertexCoord node, int turn, std::uint64_t revision)
 {
     if (nextShipId_ == std::numeric_limits<std::uint32_t>::max())
