@@ -1,13 +1,14 @@
 #include "MatchSetup.hpp"
+#include "DiscoveryState.hpp"
 #include "SetupJson.hpp"
 #include "board/BoardValidator.hpp"
 
 using namespace setupJson;
 
-void MatchSetupSerializer::validate(const ResolvedMatchSetup& setup, const board::BoardDefinition& definition)
+static void validateContents(const ResolvedMatchSetup& setup, const board::BoardDefinition& definition, bool complete)
 {
     string(setup.catalogId);
-    require(setup.sectors.size() == definition.sectors.size() && setup.sectors.size() <= 64,
+    require((!complete || setup.sectors.size() == definition.sectors.size()) && setup.sectors.size() <= 64,
             "Resolved setup must fill every board sector (maximum 64).");
     for (const auto& issue : board::BoardValidator::validate(definition))
         require(issue.severity != board::Severity::Error, issue.message);
@@ -62,9 +63,9 @@ void MatchSetupSerializer::validate(const ResolvedMatchSetup& setup, const board
     }
 }
 
-std::string MatchSetupSerializer::toJson(const ResolvedMatchSetup& setup, const board::BoardDefinition& definition)
+static std::string encodeContents(const ResolvedMatchSetup& setup, const board::BoardDefinition& definition, bool complete)
 {
-    validate(setup, definition);
+    validateContents(setup, definition, complete);
     Json root{{"version", 1}, {"seed", setup.seed}, {"catalogId", setup.catalogId}, {"sectors", Json::array()}};
     for (const auto& sector : setup.sectors)
     {
@@ -86,16 +87,16 @@ std::string MatchSetupSerializer::toJson(const ResolvedMatchSetup& setup, const 
         root["sectors"].push_back(std::move(s));
     }
     auto text = root.dump();
-    require(text.size() <= maxBytes, "Resolved match setup exceeds 128 KiB.");
+    require(text.size() <= MatchSetupSerializer::maxBytes, "Resolved match setup exceeds 128 KiB.");
     return text;
 }
 
-ResolvedMatchSetup MatchSetupSerializer::fromJson(const std::string& text, const board::BoardDefinition& definition)
+static ResolvedMatchSetup decodeContents(const std::string& text, const board::BoardDefinition& definition, bool complete)
 {
     std::string context = "match setup";
     try
     {
-        const auto root = parse(text, maxBytes);
+        const auto root = parse(text, MatchSetupSerializer::maxBytes);
         integer(root.at("version"), 1, 1);
         const auto& seed = root.at("seed");
         require(seed.is_number_integer() && seed >= 0 && seed <= UINT32_MAX, "Seed must be a 32-bit unsigned integer.");
@@ -132,8 +133,59 @@ ResolvedMatchSetup MatchSetupSerializer::fromJson(const std::string& text, const
             }
             result.sectors.push_back(std::move(sector));
         }
-        validate(result, definition);
+        validateContents(result, definition, complete);
         return result;
     }
     catch (const std::exception& e) { throw std::runtime_error(context + ": " + e.what()); }
+}
+
+void MatchSetupSerializer::validate(const ResolvedMatchSetup& s, const board::BoardDefinition& b) { validateContents(s, b, true); }
+std::string MatchSetupSerializer::toJson(const ResolvedMatchSetup& s, const board::BoardDefinition& b) { return encodeContents(s, b, true); }
+ResolvedMatchSetup MatchSetupSerializer::fromJson(const std::string& s, const board::BoardDefinition& b) { return decodeContents(s, b, true); }
+
+void PublicMatchSetupSerializer::validate(const PublicMatchSetup& view, const board::BoardDefinition& board)
+{
+    require(view.discovery.slots() == DiscoveryState(board).slots(), "Public slots differ from board.");
+    validateContents(ResolvedMatchSetup{0, "public", view.sectors}, board, false);
+    std::set<board::VertexCoord> visible;
+    for (const auto& sector : view.sectors) visible.insert(sector.node);
+    for (const auto& [center, type] : view.discovery.slots())
+        require(visible.contains(center) == view.discovery.discovered(center), "Missing or premature revealed contents.");
+    const board::BoardTopology topology(board);
+    for (const auto& [center, record] : view.discovery.records())
+        require(sectorAdjacent(topology, center, record.reached), "Discovery does not touch sector footprint.");
+}
+std::string PublicMatchSetupSerializer::toJson(const PublicMatchSetup& view, const board::BoardDefinition& board)
+{
+    validate(view, board);
+    // Reuse the strict sector codec, but never serialize its full-setup seed/catalog envelope.
+    const auto contents = Json::parse(encodeContents({0, "public", view.sectors}, board, false));
+    Json root{{"version", 1}, {"sectors", contents.at("sectors")}, {"discoveries", Json::array()}};
+    for (const auto& [center, r] : view.discovery.records())
+        root["discoveries"].push_back(Json::array({center.x, center.y, r.player, r.ship, r.turn, r.revision, r.reached.x, r.reached.y}));
+    auto text = root.dump();
+    require(text.size() <= maxBytes, "Public setup exceeds bound.");
+    return text;
+}
+PublicMatchSetup PublicMatchSetupSerializer::fromJson(const std::string& text, const board::BoardDefinition& board)
+{
+    const auto root = parse(text, maxBytes);
+    require(root.is_object() && root.size() == 3 && root.contains("version") && root.contains("sectors")
+        && root.contains("discoveries"), "Unexpected public setup fields.");
+    integer(root.at("version"), 1, 1);
+    PublicMatchSetup result{DiscoveryState(board), {}};
+    Json contents{{"version", 1}, {"seed", 0}, {"catalogId", "public"}, {"sectors", root.at("sectors")}};
+    result.sectors = decodeContents(contents.dump(), board, false).sectors;
+    const auto& records = root.at("discoveries"); array(records, 0, 64);
+    constexpr int limit = 3 * board::MaxHexCoordinate + 2;
+    for (const auto& r : records)
+    {
+        array(r, 8, 8);
+        DiscoveryRecord record{{integer(r[0], -limit, limit), integer(r[1], -limit, limit)}, integer(r[2], 1, 6),
+            static_cast<std::uint32_t>(integer(r[3], 1, 114)), integer(r[4], 1, 1000000),
+            static_cast<std::uint64_t>(integer(r[5], 1, 20000000)), {integer(r[6], -limit, limit), integer(r[7], -limit, limit)}};
+        require(result.discovery.reveal(record), "Duplicate or starting discovery record.");
+    }
+    validate(result, board);
+    return result;
 }

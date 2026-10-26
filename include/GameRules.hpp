@@ -26,6 +26,7 @@ public:
 
     static int calculateVictoryPoints(const Player& player);
     static int settlementVictoryPoints(const BoardState& board, int playerId);
+    static int boardVictoryPoints(const BoardState& board, int playerId);
 
 private:
     GameSettings matchSettings;

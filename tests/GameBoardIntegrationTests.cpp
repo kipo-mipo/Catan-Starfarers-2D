@@ -169,7 +169,7 @@ struct GameBoardIntegrationTest
         check(game.lobby.setSettings(shipSettings),"Configure construction UI resources");
         check(game.lobby.startMatch(42), "Start host match");
         pump([&] { return peer.matchStarted() && game.matchBoard.data().has_value(); });
-        check(game.lobby.matchSetup() == peer.matchSetup() && peer.matchSetup()->seed == 42, "Match setup and seed agree");
+        check(game.lobby.matchSetup() == peer.matchSetup(), "Public starting contents agree");
         check(otherGame.matchBoard.data() && otherGame.matchBoard.data()->definition == hostDefinition,
               "Second Game initializes the same board");
         check(game.gameRules.has_value() && game.lobby.colonyDraft()->players().size() == 2, "Preserve runtime initialization");
@@ -636,7 +636,7 @@ struct GameBoardIntegrationTest
         check(uiTrades > 0 && uiPurchases > 0,"SDL exercised supply trading and paid upgrades");
         check(uiShips > 0,"SDL exercised confirmed ship construction");
         check(uiMoves > 1,"SDL exercised confirmed movement for multiple ships");
-        int uiFoundings = 0;
+        int uiFoundings = 0, uiDiscoveries = 0;
         const auto startingPlacements = game.lobby.colonyDraft()->completedPlacements();
         const auto synchronizedAction = [&](Game& actor, const TurnRequest& request) {
             const auto revision = actor.lobby.colonyDraft()->revision();
@@ -696,7 +696,8 @@ struct GameBoardIntegrationTest
             if (actor.lobby.turn()->flight().encounter == EncounterState::EncounterPending)
                 synchronizedAction(actor, {TurnAction::SkipEncounterForTesting});
             const auto& topology = actor.matchBoard.data()->topology;
-            const FlightRules rules(topology, *actor.lobby.matchSetup());
+            const auto publicBeforeFlight = *actor.lobby.matchSetup();
+            const FlightRules rules(topology, publicBeforeFlight);
             const auto ships = actor.lobby.colonyDraft()->boardState().ships();
             for (const auto& [id, ship] : ships)
             {
@@ -708,7 +709,9 @@ struct GameBoardIntegrationTest
                 {
                     auto path = paths.front(); paths.pop();
                     auto destination = ship; destination.position = path.back();
-                    if (rules.foundingRejection(destination, *actor.lobby.colonyDraft()).empty())
+                    if (rules.foundingRejection(destination, *actor.lobby.colonyDraft()).empty()
+                        || (!publicBeforeFlight.discovery.adjacentHidden(topology, destination.position).empty()
+                            && rules.destinationRejection(destination, destination.position, *actor.lobby.colonyDraft()).empty()))
                     { path.erase(path.begin()); route = std::move(path); break; }
                     for (auto next : rules.nextSteps(path.back())) if (seen.insert(next).second)
                     { auto nextPath = path; nextPath.push_back(next); paths.push(std::move(nextPath)); }
@@ -719,12 +722,35 @@ struct GameBoardIntegrationTest
                     *actor.lobby.colonyDraft(), actor.lobby.turn()->mustVacate(id)).empty()) route.pop_back();
                 if (route.empty()) continue;
                 TurnRequest movement{TurnAction::MoveShip}; movement.shipMove = ShipMoveRequest{id, route};
+                const auto oldDiscoveries = actor.lobby.matchSetup()->discovery.records().size();
                 synchronizedAction(actor, movement);
+                check(game.lobby.matchSetup() == peer.matchSetup(), "Movement and public discovery arrive together on both windows");
+                if (actor.lobby.matchSetup()->discovery.records().size() > oldDiscoveries)
+                {
+                    ++uiDiscoveries;
+                    const auto current = actor.lobby.colonyDraft()->boardState().findShip(id)->position;
+                    check(actor.lobby.turn()->flight().moves.back().destination() == current, "Discovery snapshot commits the traveled endpoint");
+                    actor.boardRenderer.fit(topology, Game::boardViewport);
+                    clickAcrossFrames(actor, 400, 577);
+                    const auto point = actor.boardRenderer.toScreen(BoardRenderer::world(current), Game::boardViewport);
+                    clickAcrossFrames(actor, static_cast<float>(point.x), static_cast<float>(point.y));
+                    actor.turnPanel.update(actor.lobby); waiting.turnPanel.update(waiting.lobby);
+                    check(!waiting.turnPanel.stop_.isVisible() && !waiting.turnPanel.confirmMove_.isVisible(), "Waiting player has no discovery movement controls");
+                    if (actor.lobby.turn()->flight().interrupted(id))
+                        check(actor.turnPanel.stop_.isVisible(), "Exploring owner can stop with unused speed");
+                    const auto events = actor.observer.activity().size();
+                    actor.update(0); check(actor.observer.activity().size() == events, "Identical discovery snapshot does not duplicate notifications");
+                    if (preview)
+                    {
+                        actor.render(); auto* frame = SDL_RenderReadPixels(actor.renderer, nullptr);
+                        check(frame && SDL_SavePNG(frame, (std::string(preview) + "-discovery.png").c_str()), "Save discovery UI"); SDL_DestroySurface(frame);
+                    }
+                }
                 if (!actor.lobby.turn()->foundingRejection(id, ship.ownerPlayerId, *actor.lobby.colonyDraft(),
                     topology, *actor.lobby.matchSetup()).empty()) continue;
                 actor.boardRenderer.fit(topology, Game::boardViewport);
                 clickAcrossFrames(actor, 400, 577);
-                const auto p = actor.boardRenderer.toScreen(BoardRenderer::world(route.back()), Game::boardViewport);
+                const auto p = actor.boardRenderer.toScreen(BoardRenderer::world(actor.lobby.colonyDraft()->boardState().findShip(id)->position), Game::boardViewport);
                 clickAcrossFrames(actor, static_cast<float>(p.x), static_cast<float>(p.y));
                 actor.turnPanel.update(actor.lobby); waiting.turnPanel.update(waiting.lobby);
                 check(actor.turnPanel.found_.isVisible() && !waiting.turnPanel.found_.isVisible(), "Only arrived Colony Ship owner sees Establish Colony");
@@ -758,6 +784,7 @@ struct GameBoardIntegrationTest
             synchronizedAction(actor, {TurnAction::FinishFlight});
         }
         if (uiFoundings < 2) std::cerr << "Actual founding confirmations: " << uiFoundings << '\n';
+        check(uiDiscoveries > 0, "SDL/LAN exercised sector discovery before founding");
         check(uiFoundings >= 2, "Two actual SDL/LAN colony founding confirmations");
         game.boardRenderer.fit(game.matchBoard.data()->topology, Game::boardViewport);
         otherGame.boardRenderer.fit(otherGame.matchBoard.data()->topology, Game::boardViewport);

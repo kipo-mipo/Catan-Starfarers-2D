@@ -101,6 +101,13 @@ BoardPoint BoardRenderer::world(board::VertexCoord vertex)
     return {0.8660254037844386 * vertex.x, 0.5 * vertex.y};
 }
 
+BoardPoint BoardRenderer::stationSlotWorld(board::VertexCoord center, int dockIndex)
+{
+    const auto p = world(center);
+    const double angle = -1.5707963267948966 + dockIndex * 6.283185307179586 / 5;
+    return {p.x + 1.3 * std::cos(angle), p.y + 1.3 * std::sin(angle)};
+}
+
 BoardPoint BoardRenderer::toScreen(BoardPoint p, SDL_FRect viewport) const
 {
     return {viewport.x + viewport.w / 2 + (p.x - center_.x) * scale_,
@@ -180,7 +187,7 @@ void BoardRenderer::handleEvent(const SDL_Event& event, SDL_FRect viewport)
 
 void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition& definition,
                            const board::BoardTopology& topology, SDL_FRect viewport,
-                           const ResolvedMatchSetup* setup, BoardPresentation presentation) const
+                           const PublicMatchSetup* setup, BoardPresentation presentation) const
 {
     if (!usable(viewport)) return;
     SDL_Color previousColor;
@@ -245,9 +252,16 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
     {
         const auto center = point(toScreen(world(sector.node), viewport));
         const auto found = resolved.find(sector.node);
-        if (found != resolved.end() && (sector.tag || presentation.revealAllDiscoveryForTesting))
+        if (found != resolved.end())
         {
             const auto& content = *found->second;
+            const auto record = setup->discovery.records().find(sector.node);
+            if (record != setup->discovery.records().end() && record->second.revision == presentation.highlightRevision)
+            {
+                color(renderer, {255, 220, 80, 255});
+                ring(renderer, center, static_cast<float>(scale_ * 1.8));
+                label(renderer, {center.x, center.y - static_cast<float>(scale_ * 1.9)}, "NEW SECTOR", {255, 220, 80, 255});
+            }
             for (const auto& planet : content.planets)
             {
                 // Use the same integer geometry as corners(), with no transient NodeId.
@@ -260,7 +274,7 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
             if (scale_ >= 15)
             {
                 if (content.type == SectorContentType::AlienOutpost)
-                    label(renderer, center, content.civilization, {110, 235, 230, 255});
+                    label(renderer, {center.x, center.y + static_cast<float>(scale_ * 1.8)}, content.civilization, {110, 235, 230, 255});
                 else if (content.type == SectorContentType::Empty)
                     label(renderer, center, "EMPTY", {160, 170, 183, 255});
                 else if (content.startingTag)
@@ -270,6 +284,14 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
             {
                 color(renderer, {110, 235, 230, 255});
                 ring(renderer, center, static_cast<float>(scale_ * 0.65));
+                for (int dock = 0; dock < 5; ++dock)
+                {
+                    const auto p = toScreen(stationSlotWorld(sector.node, dock), viewport);
+                    const float radius = static_cast<float>(scale_ * 0.15);
+                    const SDL_FRect slot{static_cast<float>(p.x) - radius, static_cast<float>(p.y) - radius, radius * 2, radius * 2};
+                    SDL_RenderRect(renderer, &slot);
+                    if (scale_ >= 15) SDL_RenderDebugText(renderer, slot.x, slot.y - 10, std::to_string(dock + 1).c_str());
+                }
             }
             continue;
         }

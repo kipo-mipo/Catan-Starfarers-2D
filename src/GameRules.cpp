@@ -52,3 +52,8 @@ int GameRules::settlementVictoryPoints(const BoardState& board, int playerId)
 {
     return board.colonyCount(playerId) + 2 * board.spaceportCount(playerId);
 }
+
+int GameRules::boardVictoryPoints(const BoardState& board, int playerId)
+{
+    return settlementVictoryPoints(board, playerId) + board.friendshipVictoryPoints(playerId);
+}

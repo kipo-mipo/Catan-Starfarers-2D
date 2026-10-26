@@ -1,10 +1,26 @@
 #include "FlightRules.hpp"
+#include "TradeStationRules.hpp"
 #include <algorithm>
 #include <stdexcept>
 
+int FlightState::spent(std::uint32_t id) const
+{
+    int cost = 0;
+    for (const auto& move : moves) if (move.shipId == id) cost += move.cost();
+    return cost;
+}
+bool FlightState::interrupted(std::uint32_t id) const
+{
+    for (auto it = moves.rbegin(); it != moves.rend(); ++it)
+        if (it->shipId == id) return it->interrupted && !moved(id);
+    return false;
+}
 bool FlightState::moved(std::uint32_t id) const
 {
-    return std::any_of(moves.begin(), moves.end(), [id](const auto& move) { return move.shipId == id; });
+    if (stopped.contains(id)) return true;
+    for (auto it = moves.rbegin(); it != moves.rend(); ++it)
+        if (it->shipId == id) return !it->interrupted || spent(id) >= speeds.at(it->pilot);
+    return false;
 }
 const char* movementBallName(MovementBall ball)
 {
@@ -36,7 +52,7 @@ int effectiveShipSpeed(int base, const MatchPlayerState& player)
     // TODO: add Scientist friendship speed here when friendship cards exist.
     return base + player.equipment[static_cast<int>(ShipUpgrade::Booster)];
 }
-FlightRules::FlightRules(const board::BoardTopology& topology, const ResolvedMatchSetup& setup) : topology_(topology), setup_(setup)
+FlightRules::FlightRules(const board::BoardTopology& topology, SectorContentsView setup) : topology_(topology), setup_(setup)
 {
     for (const auto& sector : setup.sectors)
     {
@@ -109,12 +125,14 @@ std::vector<board::VertexCoord> FlightRules::nextSteps(board::VertexCoord from) 
             if (traversable(topology_.nodes()[id].coord)) result.push_back(topology_.nodes()[id].coord);
     return result;
 }
-std::string FlightRules::destinationRejection(const Ship& ship, board::VertexCoord node, const StartingColonyDraft& state) const
+std::string FlightRules::destinationRejection(const Ship& ship, board::VertexCoord node, const StartingColonyDraft& state, std::optional<TradeStationDock> dock) const
 {
     if (!traversable(node)) return "Not a traversable board intersection.";
     const auto& board = state.boardState();
-    const auto* occupant = board.shipAt(node);
-    if (board.occupied(node) || (occupant && occupant->id != ship.id)) return "Destination is occupied by another piece.";
+    const bool otherShip = std::any_of(board.ships().begin(), board.ships().end(), [&](const auto& entry) {
+        return entry.first != ship.id && entry.second.position == node;
+    });
+    if (board.occupied(node) || otherShip) return "Destination is occupied by another piece.";
     for (const auto& [port, settlement] : board.settlements())
         if (settlement.type == SettlementType::Spaceport && settlement.ownerPlayerId != ship.ownerPlayerId)
         {
@@ -124,11 +142,16 @@ std::string FlightRules::destinationRejection(const Ship& ship, board::VertexCoo
         }
     if (state.closedStartingSite(node)) return "This starting colony site is closed.";
     if (colonySite(node) && ship.type == ShipType::Trade) return "Trade Ships cannot finish at colony sites.";
-    if (docks_.contains(node)) return "Docking requires trade-station founding (not implemented).";
+    if (dock && dock->outpostCenter != node) return "Route must end at the selected outpost docking point.";
+    if (docks_.contains(node) || dock)
+    {
+        if (!dock) return "Select an available dock to establish a Trade Station.";
+        return tradeStationRejection(ship, *dock, state, topology_, setup_);
+    }
     return {};
 }
 std::string FlightRules::routeRejection(const Ship& ship, const std::vector<board::VertexCoord>& path, int speed,
-    const StartingColonyDraft& state, bool mustVacate) const
+    const StartingColonyDraft& state, bool mustVacate, std::optional<TradeStationDock> dock) const
 {
     if (path.empty()) return "Choose at least one route step.";
     if (speed < 1 || speed > maximumFlightSpeed || path.size() > static_cast<std::size_t>(speed)) return "Route exceeds this ship's speed.";
@@ -139,7 +162,7 @@ std::string FlightRules::routeRejection(const Ship& ship, const std::vector<boar
         previous = node;
     }
     if (mustVacate && path.back() == ship.position) return "This ship must vacate its previous colony site.";
-    return destinationRejection(ship, path.back(), state);
+    return destinationRejection(ship, path.back(), state, dock);
 }
 bool FlightRules::canVacate(const Ship& ship, int speed, const StartingColonyDraft& state) const
 {

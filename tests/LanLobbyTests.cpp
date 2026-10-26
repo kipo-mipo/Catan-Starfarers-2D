@@ -183,9 +183,9 @@ int main(int argc, char** argv)
     pump(active, [&] { return std::all_of(active.begin(), active.end(), [](auto* l) { return l->matchStarted(); }); },
          "Start was not synchronized");
     const auto firstSetup = host.matchSetup();
-    check(firstSetup && firstSetup->seed == 123456, "Fixed seed reaches host setup");
+    check(firstSetup.has_value(), "Host exposes public setup");
     check(!host.startMatch(999) && host.matchSetup() == firstSetup, "Already started match cannot reroll");
-    const auto expectedSetup = generateMatchSetup(selected, SectorCatalogLoader::load(catalogPath), 123456);
+    const auto expectedSetup = publicMatchSetup(generateMatchSetup(selected, SectorCatalogLoader::load(catalogPath), 42), DiscoveryState(selected));
     check(*firstSetup == expectedSetup, "Host generated the requested deterministic setup");
     for (const auto* lobby : active)
         check(lobby->matchSetup() == firstSetup, "Every client receives actual resolved positions, offsets, resources and physical discs");
@@ -512,7 +512,7 @@ int main(int argc, char** argv)
     check(!host.canStart() && !host.startMatch(), "Two players cannot start without a valid board");
     check(host.setBoard(selected), "Select a layout for the restarted host");
     check(host.startMatch(), "Exactly two players should be able to start");
-    check(host.matchSetup() && host.matchSetup() != firstSetup, "Normal restart generates a fresh setup");
+    check(host.matchSetup() && host.matchSetup()->discovery.records().empty(), "Restart resets discovery baseline even with fixed secret test seed");
     pump(active, [&] { return a.matchStarted(); }, "Two-player start was not synchronized");
     b.begin(); active.push_back(&b);
     pump(active, [&] { return b.state() == LanLobby::State::Hosting; }, "A started match must not accept late joins");

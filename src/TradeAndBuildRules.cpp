@@ -26,17 +26,17 @@ int availableColonyPieces(const BoardState& board, int player)
     // Accepted custom setups can exceed stock. Purchases receive no extra pieces.
     return std::max(0, colonyStock - board.settlementCount(player) - board.shipCount(player, ShipType::Colony));
 }
-int availableTradeStationPieces(const BoardState& board, int player, int completedStations)
+int availableTradeStationPieces(const BoardState& board, int player)
 {
-    // Future station founding supplies its completed-station count here.
-    return std::max(0, tradeStationStock - completedStations - board.shipCount(player, ShipType::Trade));
+    // Active cargo and permanent stations share the same seven pieces.
+    return std::max(0, tradeStationStock - board.tradeStationCount(player) - board.shipCount(player, ShipType::Trade));
 }
-std::string shipStockRejection(ShipType type, const BoardState& board, int player, int completedStations)
+std::string shipStockRejection(ShipType type, const BoardState& board, int player)
 {
     if (!validShipType(type)) return "Invalid ship type.";
     if (board.shipCount(player) >= transportStock) return "You already have three transport ships in play.";
     if (type == ShipType::Colony && !availableColonyPieces(board, player)) return "No colony piece available.";
-    if (type == ShipType::Trade && !availableTradeStationPieces(board, player, completedStations)) return "No trade-station piece available.";
+    if (type == ShipType::Trade && !availableTradeStationPieces(board, player)) return "No trade-station piece available.";
     return {};
 }
 std::vector<board::VertexCoord> legalShipConstructionSites(const BoardState& board, int player, const LaunchSiteMap& geometry)

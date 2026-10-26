@@ -2,6 +2,7 @@
 
 #include "SectorCatalog.hpp"
 #include "board/BoardTopology.hpp"
+#include <span>
 
 struct ResolvedPlanet
 {
@@ -40,8 +41,8 @@ std::array<board::HexCoord, 3> physicalPlanetSlots(const board::BoardTopology& t
 ResolvedMatchSetup generateMatchSetup(const board::BoardDefinition& board,
                                      const SectorCatalog& catalog, std::uint32_t seed);
 
-// Bounded wire representation. Clients validate against the received board,
-// without loading a catalog or invoking the random generator.
+// Strict complete-setup codec for host/development use. Never send this to clients;
+// DiscoveryState.hpp provides the separate public wire representation.
 class MatchSetupSerializer
 {
 public:
@@ -49,4 +50,15 @@ public:
     static std::string toJson(const ResolvedMatchSetup& setup, const board::BoardDefinition& board);
     static ResolvedMatchSetup fromJson(const std::string& text, const board::BoardDefinition& board);
     static void validate(const ResolvedMatchSetup& setup, const board::BoardDefinition& board);
+};
+
+// Read-only rules input. This view carries no seed and never owns hidden data.
+struct PublicMatchSetup;
+struct SectorContentsView
+{
+    std::span<const ResolvedSector> sectors;
+    SectorContentsView(const ResolvedMatchSetup& setup) : sectors(setup.sectors) {}
+    SectorContentsView(const ResolvedMatchSetup* setup) : sectors(setup->sectors) {}
+    SectorContentsView(const PublicMatchSetup*);
+    SectorContentsView(std::span<const ResolvedSector> visible) : sectors(visible) {}
 };

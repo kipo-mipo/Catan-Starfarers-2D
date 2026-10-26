@@ -22,7 +22,7 @@ class MatchStateObserver
 {
 public:
     void reset();
-    void observe(std::uint64_t match, int local, const StartingColonyDraft&, const MatchTurnController*);
+    void observe(std::uint64_t match, int local, const StartingColonyDraft&, const MatchTurnController*, const PublicMatchSetup* = nullptr);
     const std::deque<ResourceUpdate>& resources() const { return resources_; }
     const std::deque<PublicActivity>& activity() const { return activity_; }
     const std::set<int>& changedPlayers() const { return changedPlayers_; }
@@ -36,5 +36,6 @@ private:
     std::deque<ResourceUpdate> resources_;
     std::deque<PublicActivity> activity_;
     std::set<int> changedPlayers_;
+    std::set<board::VertexCoord> discoveries_;
     void add(int player, std::string description);
 };

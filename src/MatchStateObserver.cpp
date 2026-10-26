@@ -8,7 +8,7 @@ void MatchStateObserver::add(int player, std::string description)
     if (activity_.size() > 12) activity_.pop_back();
     changedPlayers_.insert(player);
 }
-void MatchStateObserver::observe(std::uint64_t match, int local, const StartingColonyDraft& state, const MatchTurnController* turn)
+void MatchStateObserver::observe(std::uint64_t match, int local, const StartingColonyDraft& state, const MatchTurnController* turn, const PublicMatchSetup* view)
 {
     if (match_ != match || local_ != local || (!players_.empty() && players_.size() != state.players().size()))
         reset();
@@ -75,6 +75,24 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             if (!old) add(ship.ownerPlayerId, std::string("built ") + shipName(ship.type) + " #" + std::to_string(ship.id) + ".");
             else if (old->position != ship.position) add(ship.ownerPlayerId, "moved ship #" + std::to_string(ship.id) + ".");
         }
+        std::set<board::VertexCoord> newlyFull;
+        for (const auto& [dock, station] : board.tradeStations())
+            if (!board_.tradeStations().contains(dock))
+            {
+                add(station.ship.ownerPlayerId, "transport returned; card entitlement saved.");
+                if (board.outpostStationCount(dock.outpostCenter) == stationDockCount
+                    && newlyFull.insert(dock.outpostCenter).second)
+                    add(station.ship.ownerPlayerId, station.civilization + " outpost is full (5/5).");
+                add(station.ship.ownerPlayerId, "established " + station.civilization + " station.");
+            }
+        const auto oldMarkers = board_.friendshipMarkers();
+        for (const auto& [civilization, owner] : board.friendshipMarkers())
+        {
+            const auto old = oldMarkers.find(civilization);
+            if (old != oldMarkers.end() && old->second == owner) continue;
+            if (old != oldMarkers.end()) add(old->second, "lost " + civilization + " marker (-2 VP).");
+            add(owner, "gained " + civilization + " marker (+2 VP).");
+        }
         for (const auto& [node, settlement] : board.settlements())
         {
             const auto old = board_.settlements().find(node);
@@ -82,6 +100,27 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             else if (old->second.type != settlement.type) add(settlement.ownerPlayerId, "chose a spaceport.");
         }
     }
+    if (view) for (const auto& [center, record] : view->discovery.records())
+        if (discoveries_.insert(center).second)
+        {
+            const auto sector = std::find_if(view->sectors.begin(), view->sectors.end(), [&](const auto& s) { return s.node == center; });
+            if (sector == view->sectors.end()) continue;
+            std::string description = "discovered ";
+            description += sector->type == SectorContentType::AlienOutpost ? sector->civilization + " outpost"
+                : sector->type == SectorContentType::Empty ? "empty space" : "a planetary system";
+            constexpr const char* names[]{"Ore", "Fuel", "Carbon", "Food", "Goods"};
+            for (const auto& planet : sector->planets)
+            {
+                std::string disc;
+                if (const auto* production = std::get_if<ProductionDisc>(&planet.disc.content))
+                    for (int roll : production->rolls) disc += (disc.empty() ? "" : "/") + std::to_string(roll);
+                else if (const auto* pirate = std::get_if<PirateBaseDisc>(&planet.disc.content)) disc = "Pirate base " + std::to_string(pirate->cannonStrength);
+                else if (const auto* ice = std::get_if<IcePlanetDisc>(&planet.disc.content)) disc = "Ice planet " + std::to_string(ice->requirement);
+                add(record.player, std::string(names[static_cast<int>(planet.resource)]) + ": " + disc);
+            }
+            // Keep the discovery summary visible at the top of the compact feed.
+            add(record.player, description + " (ship #" + std::to_string(record.ship) + ").");
+        }
     match_ = match; local_ = local; revision_ = state.revision();
     hand_ = hand ? std::optional{*hand} : std::nullopt;
     board_ = board; players_ = state.players();

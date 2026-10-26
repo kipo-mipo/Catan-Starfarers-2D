@@ -36,8 +36,8 @@ const char* shipName(ShipType);
 ResourceHand shipConstructionCost(ShipType);
 std::string shipCostText(ShipType);
 int availableColonyPieces(const BoardState&, int playerId);
-int availableTradeStationPieces(const BoardState&, int playerId, int completedStations = 0);
-std::string shipStockRejection(ShipType, const BoardState&, int playerId, int completedStations = 0);
+int availableTradeStationPieces(const BoardState&, int playerId);
+std::string shipStockRejection(ShipType, const BoardState&, int playerId);
 std::vector<board::VertexCoord> legalShipConstructionSites(const BoardState&, int playerId, const LaunchSiteMap&);
 std::string shipConstructionRejection(ShipBuildRequest, int playerId, const BoardState&,
     const ResourceHand&, const LaunchSiteMap&);

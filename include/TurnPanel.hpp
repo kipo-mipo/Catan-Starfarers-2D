@@ -17,7 +17,11 @@ public:
     void renderConstructionSites(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
 private:
     friend struct GameBoardIntegrationTest;
-    std::uint32_t selectedShip_ = 0;
+    std::uint32_t selectedShip_ = 0, stationFeedback_ = 0;
+    std::optional<board::VertexCoord> inspectedOutpost_;
+    std::optional<TradeStationDock> selectedDock_;
+    std::vector<Button> docks_;
+    ShipMoveRequest selectedMove() const;
     std::vector<board::VertexCoord> route_;
     std::optional<board::VertexCoord> pressedFlightNode_;
     std::optional<board::VertexCoord> selectedPosition_;
@@ -30,6 +34,7 @@ private:
     Button clear_{{215, 563, 125, 27}, "Clear Route"};
     Button deselect_{{350, 563, 130, 27}, "Change Ship"};
     Button confirmMove_{{80, 598, 400, 29}, "Confirm Movement"};
+    Button stop_{{80, 563, 260, 27}, "Stop Moving This Ship"};
     Button found_{{80, 598, 400, 29}, "Establish Colony"};
     LocalActionContext context(const LanLobby&) const;
     const board::BoardTopology& topology(const LanLobby&) const;

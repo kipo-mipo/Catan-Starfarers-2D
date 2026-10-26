@@ -1,7 +1,7 @@
 #pragma once
 
 #include "board/BoardTopology.hpp"
-#include "MatchSetup.hpp"
+#include "DiscoveryState.hpp"
 #include <SDL3/SDL.h>
 
 // Doubles preserve local geometry near the board format's coordinate limits.
@@ -13,8 +13,7 @@ struct BoardPoint
 
 struct BoardPresentation
 {
-    // Temporary development presentation; authoritative contents remain separate.
-    bool revealAllDiscoveryForTesting = true;
+    std::uint64_t highlightRevision = 0;
 };
 
 class BoardRenderer
@@ -26,9 +25,10 @@ public:
     void handleEvent(const SDL_Event& event, SDL_FRect viewport);
     void render(SDL_Renderer* renderer, const board::BoardDefinition& definition,
                 const board::BoardTopology& topology, SDL_FRect viewport,
-                const ResolvedMatchSetup* setup = nullptr, BoardPresentation presentation = {}) const;
+                const PublicMatchSetup* setup = nullptr, BoardPresentation presentation = {}) const;
 
     static BoardPoint world(board::VertexCoord vertex);
+    static BoardPoint stationSlotWorld(board::VertexCoord center, int dockIndex);
     BoardPoint toScreen(BoardPoint point, SDL_FRect viewport) const;
     BoardPoint toWorld(BoardPoint point, SDL_FRect viewport) const;
 

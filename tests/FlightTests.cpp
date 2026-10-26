@@ -645,6 +645,209 @@ void foundingGeometry(const board::BoardDefinition& board, ResolvedMatchSetup se
         check(rules.foundingRejection(ship, state).empty() == (count != 3), "Two-colony limit applies only to three-player ordinary systems");
     }
 }
+void discovery(const board::BoardDefinition& board, const ResolvedMatchSetup& full)
+{
+    const board::BoardTopology topology(board);
+    DiscoveryState knowledge(board);
+    const auto baseline = publicMatchSetup(full, knowledge);
+    check(PublicMatchSetupSerializer::fromJson(PublicMatchSetupSerializer::toJson(baseline, board), board) == baseline, "Public baseline roundtrip");
+    for (const auto& sector : full.sectors)
+        check(knowledge.discovered(sector.node) == (sector.type == SectorContentType::StartingSystem), "Starting sectors only");
+    // A compact custom arrangement exercises a shared discovery intersection.
+    bool multiple = false;
+    for (const auto& reached : topology.nodes())
+    {
+        for (const auto& a : topology.nodes()) if (a.hexes.size() == 3 && sectorAdjacent(topology, a.coord, reached.coord))
+            for (const auto& b : topology.nodes()) if (b.hexes.size() == 3 && sectorAdjacent(topology, b.coord, reached.coord)
+                && std::none_of(a.hexes.begin(), a.hexes.end(), [&](auto h) { return std::find(b.hexes.begin(), b.hexes.end(), h) != b.hexes.end(); }))
+            {
+                auto custom = board;
+                custom.sectors = {{a.coord, board::SectorType::OneStar, {}}, {b.coord, board::SectorType::TwoStar, {}}};
+                DiscoveryState pair(custom);
+                const auto both = pair.adjacentHidden(topology, reached.coord);
+                check(both.size() == 2 && std::is_sorted(both.begin(), both.end()), "All adjacent sectors in stable coordinate order");
+                for (auto center : both) check(pair.reveal({center, 1, 1, 1, 1, reached.coord}), "Multiple reveals at one node");
+                check(pair.adjacentHidden(topology, reached.coord).empty(), "Second ship cannot duplicate reveals");
+                multiple = true; break;
+            }
+        if (multiple) break;
+    }
+    check(multiple, "Shared intersection fixture");
+    auto connected = board;
+    connected.connections.push_back({board::ConnectionType::Wormhole, topology.nodes().front().coord, topology.nodes().back().coord});
+    const board::BoardTopology wormholes(connected);
+    for (const auto& node : topology.nodes())
+        check(knowledge.adjacentHidden(topology, node.coord) == knowledge.adjacentHidden(wormholes, node.coord), "Wormholes never change discovery adjacency");
+    const auto wireBaseline = PublicMatchSetupSerializer::toJson(baseline, board);
+    check(wireBaseline.find("seed") == std::string::npos, "No public hidden seed");
+    for (const auto& sector : full.sectors) if (!sector.startingTag)
+    {
+        check(wireBaseline.find(sector.catalogId) == std::string::npos, "No hidden catalog identities");
+        const auto slots = physicalPlanetSlots(topology, sector.node);
+        auto reached = board::corners(slots[0])[0];
+        if (reached == sector.node) reached = board::corners(slots[0])[1];
+        check(sectorAdjacent(topology, sector.node, reached), "Physical footprint adjacency");
+        check(!sectorAdjacent(topology, sector.node, sector.node), "Center is not surrounding intersection");
+        check(knowledge.reveal({sector.node, 1, 1, 1, 1, reached}), "Reveal once");
+        check(!knowledge.reveal({sector.node, 2, 2, 2, 2, reached}), "Duplicate has no effect");
+    }
+    const auto all = publicMatchSetup(full, knowledge);
+    check(all.sectors == full.sectors && all.extends(baseline) && !baseline.extends(all), "Reveals preserve precomputed contents monotonically");
+    check(PublicMatchSetupSerializer::fromJson(PublicMatchSetupSerializer::toJson(all, board), board) == all, "All content kinds/discs roundtrip");
+    auto changed = all; changed.sectors.front().catalogId += "changed";
+    check(!changed.extends(all), "Cannot replace previously revealed contents");
+    auto missing = baseline; missing.sectors.pop_back();
+    rejects([&] { PublicMatchSetupSerializer::toJson(missing, board); }, "Missing starting sector rejected");
+    auto premature = baseline;
+    for (const auto& sector : full.sectors) if (!sector.startingTag) { premature.sectors.push_back(sector); break; }
+    rejects([&] { PublicMatchSetupSerializer::toJson(premature, board); }, "Premature contents rejected");
+    // Exercise authoritative transactions with real setup geometry and both pilot counts.
+    for (int count : {2, 6})
+    {
+        HostResourceReserve reserve(count, 44);
+        auto settings = config(); settings.startingBoosters = 6;
+        auto state = ready(board, count, reserve, settings);
+        {
+            auto production = state;
+            auto& settlements = FlightTestAccess::settlements(production); settlements.clear();
+            for (const auto& sector : full.sectors) if (sector.type == SectorContentType::PlanetarySystem)
+            {
+                const auto planet = std::find_if(sector.planets.begin(), sector.planets.end(), [](const auto& p) { return std::holds_alternative<ProductionDisc>(p.disc.content); });
+                if (planet == sector.planets.end()) continue;
+                settlements[board::corners(planet->hex)[0]] = {state.order().front(), SettlementType::Colony};
+                const int roll = std::get<ProductionDisc>(planet->disc.content).rolls.front();
+                check(calculateProduction(topology, all, production.boardState(), roll, 1).claims.empty(), "Later discovery cannot rewrite this turn's production");
+                check(!calculateProduction(topology, all, production.boardState(), roll, 2).claims.empty(), "Revealed systems can produce on the next roll");
+                break;
+            }
+        }
+        MatchTurnController turn(state, seedFor(false), reserve.supply());
+        DiscoveryState visible(board); std::string error;
+        const auto apply = [&](TurnRequest r) { return turn.applyDiscovery(r, turn.decisionPlayer(), state, reserve, topology, full, visible, error); };
+        check(apply({TurnAction::Roll}), error);
+        check(apply({TurnAction::FinishTradeAndBuild}), error);
+        if (turn.phase() == TurnPhase::TradeAndBuild) check(apply({TurnAction::FinishTradeAndBuild}), error);
+        check(apply({TurnAction::ShakeMothership}), error);
+        const FlightRules rules(topology, full);
+        const Ship* selected = nullptr; std::vector<board::VertexCoord> path;
+        for (const auto& [id, ship] : state.boardState().ships()) if (ship.ownerPlayerId == turn.decisionPlayer())
+            for (const auto& node : topology.nodes())
+            {
+                if (visible.adjacentHidden(topology, node.coord).empty()) continue;
+                auto candidate = pathTo(rules, ship.position, node.coord, turn.flightSpeed(ship.ownerPlayerId) - 1);
+                if (candidate.empty() || !rules.routeRejection(ship, candidate, turn.flightSpeed(ship.ownerPlayerId), state).empty()) continue;
+                selected = &ship; path = std::move(candidate); break;
+            }
+        check(selected && !path.empty(), "Reachable discovery fixture");
+        const auto id = selected->id; const auto start = selected->position;
+        const auto previous = turn; const auto oldState = state;
+        const auto before = wire(state); const auto oldTurn = wire(turn);
+        auto invalid = path; invalid.push_back({30000, 30000});
+        check(!apply(move(id, invalid)) && before == wire(state) && oldTurn == wire(turn) && visible == DiscoveryState(board), "Bad suffix rejected atomically without reveal");
+        // Continue the originally planned route after discovery; only its prefix is committed.
+        const auto back = path.size() > 1 ? path[path.size()-2] : start;
+        path.push_back(back);
+        {
+            auto blockedState = state; auto blockedTurn = turn; auto blockedReserve = reserve; auto blockedDiscovery = visible;
+            auto arrival = path.front();
+            for (auto node : path) if (!visible.adjacentHidden(topology, node).empty()) { arrival = node; break; }
+            // Place a fixture opponent at the discovery boundary, retaining its identity.
+            auto& ships = FlightTestAccess::ships(blockedState);
+            for (auto& [otherId, other] : ships) if (otherId != id)
+            { other.position = arrival; other.launchPosition = arrival; break; }
+            check(blockedTurn.applyDiscovery(move(id, path), blockedTurn.decisionPlayer(), blockedState, blockedReserve,
+                topology, full, blockedDiscovery, error), "No Blockade permits discovery during occupied traversal");
+            check(!blockedTurn.finishFlightRejection(blockedState, topology, publicMatchSetup(full, blockedDiscovery)).empty(), "Cannot finish while paused on occupied node");
+            TurnRequest stop{TurnAction::StopShip}; stop.foundingShip = id;
+            check(!blockedTurn.applyDiscovery(stop, blockedTurn.decisionPlayer(), blockedState, blockedReserve,
+                topology, full, blockedDiscovery, error), "Cannot voluntarily stop on occupied discovery node");
+            check(blockedTurn.validFlightSnapshot(blockedState, topology, publicMatchSetup(full, blockedDiscovery)), "Transient occupancy requires valid Flight proof");
+            const auto* paused = blockedState.boardState().findShip(id);
+            bool left = false;
+            for (auto next : rules.nextSteps(paused->position))
+                if (rules.destinationRejection(*paused, next, blockedState).empty()
+                    && blockedTurn.applyDiscovery(move(id, {next}), blockedTurn.decisionPlayer(), blockedState, blockedReserve,
+                        topology, full, blockedDiscovery, error)) { left = true; break; }
+            check(left && blockedTurn.validFlightSnapshot(blockedState, topology, publicMatchSetup(full, blockedDiscovery)), "Continuation leaves occupied discovery node without moving its occupant");
+        }
+        check(apply(move(id, path)), error);
+        check(!visible.records().empty() && turn.flight().interrupted(id), "Discovery interrupts movement");
+        const auto segment = turn.flight().moves.back();
+        check(segment.path.size() < path.size() && state.boardState().findShip(id)->position == segment.destination(), "Only traveled prefix committed");
+        check(turn.remainingSpeed(id, turn.decisionPlayer()) == turn.flightSpeed(turn.decisionPlayer()) - segment.cost(), "Exact remaining allowance");
+        const auto view = publicMatchSetup(full, visible);
+        check(turn.validFlightSnapshot(state, topology, view) && turn.validDiscoverySnapshot(view, state, topology, &baseline, oldState.revision()), "Discovery snapshot validates");
+        check(turn.extends(previous, state, oldState), "Interrupted snapshot extends previous");
+        std::istringstream data(wire(turn)); const auto replica = MatchTurnController::read(data, state);
+        check(wire(replica) == wire(turn), "Interrupted snapshot roundtrip");
+        const auto interruptedTurn = turn; const auto interruptedState = state; const auto interruptedReserve = reserve; const auto interruptedKnowledge = visible;
+        {
+            auto chainTurn = previous; auto chainState = oldState; auto chainReserve = reserve; DiscoveryState chainKnowledge(board);
+            const int owner = turn.decisionPlayer();
+            // Put the fixture ship one step from a hidden footprint so two reveals
+            // fit in one allowance regardless of the starting-system launch distance.
+            std::optional<board::VertexCoord> firstArrival;
+            for (const auto& node : topology.nodes())
+            {
+                if (chainKnowledge.adjacentHidden(topology, node.coord).empty()) continue;
+                auto& carrier = FlightTestAccess::ships(chainState).at(id);
+                if (!rules.destinationRejection(carrier, node.coord, chainState).empty()) continue;
+                for (auto source : rules.nextSteps(node.coord))
+                    if (rules.destinationRejection(carrier, source, chainState).empty())
+                    { carrier.position = carrier.launchPosition = source; carrier.lastFlight.reset(); firstArrival = node.coord; break; }
+                if (firstArrival) break;
+            }
+            check(firstArrival.has_value(), "Near-sector continuation fixture");
+            const auto chainBaseline = chainState;
+            check(chainTurn.applyDiscovery(move(id, {*firstArrival}), owner, chainState, chainReserve, topology, full, chainKnowledge, error), error);
+            for (int attempt = 0; attempt < maximumFlightSpeed && chainTurn.flight().interrupted(id); ++attempt)
+            {
+                const auto* current = chainState.boardState().findShip(id);
+                std::vector<board::VertexCoord> route;
+                for (const auto& node : topology.nodes())
+                {
+                    if (chainKnowledge.adjacentHidden(topology, node.coord).empty()) continue;
+                    auto candidate = pathTo(rules, current->position, node.coord, chainTurn.remainingSpeed(id, owner));
+                    if (!candidate.empty() && rules.routeRejection(*current, candidate, chainTurn.remainingSpeed(id, owner), chainState).empty()
+                        && (route.empty() || candidate.size() < route.size())) route = std::move(candidate);
+                }
+                if (route.empty()) break;
+                const int spent = chainTurn.flight().spent(id);
+                check(chainTurn.applyDiscovery(move(id, route), owner, chainState, chainReserve, topology, full, chainKnowledge, error), error);
+                check(chainTurn.flight().spent(id) > spent && chainTurn.flight().spent(id) <= chainTurn.flightSpeed(owner), "Repeated discoveries share one finite speed budget");
+                const auto chainView = publicMatchSetup(full, chainKnowledge);
+                check(chainTurn.validFlightSnapshot(chainState, topology, chainView)
+                    && chainTurn.validDiscoverySnapshot(chainView, chainState, topology, &baseline, oldState.revision())
+                    && chainTurn.extends(previous, chainState, chainBaseline), "Skipped repeated interruptions recover from baseline");
+                check(chainState.players() == oldState.players() && chainReserve.supply() == interruptedReserve.supply(), "Discovery awards no resources, equipment or VP");
+            }
+            check(chainTurn.flight().moves.size() >= 2, "Fixture exercises multiple interruptions");
+            std::istringstream snapshot(wire(chainTurn));
+            const auto recovered = MatchTurnController::read(snapshot, chainState);
+            check(wire(recovered) == wire(chainTurn), "Multiple interruptions roundtrip");
+            auto missing = publicMatchSetup(full, chainKnowledge);
+            missing.discovery = DiscoveryState(board);
+            check(!chainTurn.validDiscoverySnapshot(missing, chainState, topology), "Movement cannot omit its discoveries");
+        }
+
+        TurnRequest stop{TurnAction::StopShip}; stop.foundingShip = id;
+        check(apply(stop) && turn.flight().moved(id), "Voluntary stop");
+        check(!apply(stop), "Cannot stop twice");
+        turn = interruptedTurn; state = interruptedState; reserve = interruptedReserve; visible = interruptedKnowledge;
+        const auto* ship = state.boardState().findShip(id);
+        bool continued = false;
+        for (auto next : rules.nextSteps(ship->position))
+            if (rules.destinationRejection(*ship, next, state).empty() && apply(move(id, {next}))) { continued = true; break; }
+        check(continued && turn.flight().spent(id) == segment.cost() + 1, "Continuation spends additional movement");
+        check(turn.extends(previous, state, oldState), "Skipped segments recover from earlier snapshot");
+        check(turn.validFlightSnapshot(state, topology, publicMatchSetup(full, visible)), "Combined arrival history validates");
+        auto excess = std::vector<board::VertexCoord>(maximumFlightSpeed, start);
+        check(!apply(move(id, excess)), "Continuation cannot reset speed");
+        check(apply({TurnAction::FinishFlight}), error);
+        if (count == 6) check(turn.phase() == TurnPhase::Flight && turn.decisionPlayer() == turn.pilot2(), "Pilot 2 follows interrupted Pilot 1");
+    }
+}
+
 }
 int main(int argc,char** argv)
 {
@@ -652,6 +855,7 @@ int main(int argc,char** argv)
     {
         check(argc==3,"Board/catalog arguments"); const auto board=board::BoardSerializer::load(argv[1]);
         auto setup=generateMatchSetup(board,SectorCatalogLoader::load(argv[2]),42);
+        discovery(board, setup);
         // Avoid incidental production in turn-control fixtures; geometry remains real.
         for(auto& sector:setup.sectors) for(auto& planet:sector.planets) planet.disc.content=IcePlanetDisc{1};
         balls(); geometry(board,setup); shape();

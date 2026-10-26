@@ -1,6 +1,8 @@
 # Colony founding and multiplayer presentation
 
-This milestone uses **CSF14**. All instances must run the same build. Board JSON,
+Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
+
+This milestone uses **CSF16**. All instances must run the same build. Board JSON,
 sector catalogs, editor features, settings and F5/F6/F7 shortcuts are unchanged.
 
 ## Action presentation
@@ -107,7 +109,7 @@ monotonic action ID and replay checks on the host.
 New files: LocalActionContext and MatchStateObserver headers/implementations.
 Changed responsibilities: BoardState/GameTypes hold provenance; StartingColonyDraft
 serializes and validates setup and ship history; FlightRules and MatchFlight
-validate founding; MatchTurnController applies it; LanLobby pairs CSF14 snapshots;
+validate founding; MatchTurnController applies it; LanLobby pairs CSF16 snapshots;
 Button, Game, TurnPanel, FlightPanel and StartingColonyPanel present the result.
 CMake includes the new implementation files.
 

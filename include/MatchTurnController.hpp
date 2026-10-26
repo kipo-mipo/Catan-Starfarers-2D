@@ -3,11 +3,12 @@
 #include "MatchSetup.hpp"
 #include "TradeAndBuildRules.hpp"
 #include "FlightRules.hpp"
+#include "DiscoveryState.hpp"
 
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
 enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete };
 enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, FinishFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip,
-    ShakeMothership, SkipEncounterForTesting, MoveShip, FoundColony };
+    ShakeMothership, SkipEncounterForTesting, MoveShip, FoundColony, StopShip };
 struct TurnRequest
 {
     TurnAction action = TurnAction::Roll;
@@ -17,7 +18,7 @@ struct TurnRequest
     std::optional<ShipUpgrade> upgrade;
     std::optional<ShipBuildRequest> shipBuild;
     std::optional<ShipMoveRequest> shipMove;
-    std::optional<std::uint32_t> foundingShip;
+    std::optional<std::uint32_t> foundingShip; // Ship-only decision: FoundColony or StopShip.
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
 std::string turnRequestRejection(const TurnRequest&);
@@ -33,7 +34,10 @@ struct ProductionReport
     bool stealSkipped = false;
     bool operator==(const ProductionReport&) const = default;
 };
-ProductionReport calculateProduction(const board::BoardTopology&, const ResolvedMatchSetup&, const BoardState&, int total,
+ProductionReport calculateProduction(const board::BoardTopology&, SectorContentsView, const BoardState&, int total,
+    int productionTurn = 1000001);
+// Snapshot checks must use knowledge that existed at this turn's production roll.
+ProductionReport calculateProduction(const board::BoardTopology&, const PublicMatchSetup&, const BoardState&, int total,
     int productionTurn = 1000001);
 int reserveEntitlement(int victoryPoints);
 
@@ -59,22 +63,27 @@ public:
     const std::string& explanation() const { return explanation_; }
     bool mayAdvance() const { return phase_ == TurnPhase::TradeAndBuild || phase_ == TurnPhase::Flight; }
     bool apply(TurnAction, int sender, int target, const ResourceHand& discard,
-        StartingColonyDraft&, HostResourceReserve&, const board::BoardTopology&, const ResolvedMatchSetup&, std::string& error);
+        StartingColonyDraft&, HostResourceReserve&, const board::BoardTopology&, SectorContentsView, std::string& error);
     bool apply(const TurnRequest&, int sender, StartingColonyDraft&, HostResourceReserve&,
-        const board::BoardTopology&, const ResolvedMatchSetup&, std::string& error);
+        const board::BoardTopology&, SectorContentsView, std::string& error);
     std::uint64_t transactionCount() const { return transactions_; }
     const FlightState& flight() const { return flight_; }
     int flightSpeed(int player) const;
+    int remainingSpeed(std::uint32_t ship, int player) const;
+    bool applyDiscovery(const TurnRequest&, int sender, StartingColonyDraft&, HostResourceReserve&,
+        const board::BoardTopology&, const ResolvedMatchSetup&, DiscoveryState&, std::string& error);
+    bool validDiscoverySnapshot(const PublicMatchSetup&, const StartingColonyDraft&, const board::BoardTopology&,
+        const PublicMatchSetup* previous = nullptr, std::uint64_t previousRevision = 0) const;
     bool shakeRequired(const StartingColonyDraft&) const;
     bool mustVacate(std::uint32_t ship) const;
     const std::map<std::uint32_t, int>& pendingFounding() const { return pendingFounding_; }
     std::string moveRejection(const ShipMoveRequest&, int sender, const StartingColonyDraft&,
-        const board::BoardTopology&, const ResolvedMatchSetup&) const;
-    std::string finishFlightRejection(const StartingColonyDraft&, const board::BoardTopology&, const ResolvedMatchSetup&) const;
+        const board::BoardTopology&, SectorContentsView) const;
+    std::string finishFlightRejection(const StartingColonyDraft&, const board::BoardTopology&, SectorContentsView) const;
     std::string foundingRejection(std::uint32_t ship, int sender, const StartingColonyDraft&,
-        const board::BoardTopology&, const ResolvedMatchSetup&) const;
+        const board::BoardTopology&, SectorContentsView) const;
     // Validate geometry and replay the bounded latest Flight against final occupancy.
-    bool validFlightSnapshot(const StartingColonyDraft&, const board::BoardTopology&, const ResolvedMatchSetup&) const;
+    bool validFlightSnapshot(const StartingColonyDraft&, const board::BoardTopology&, SectorContentsView) const;
     void write(std::ostream&) const;
     static MatchTurnController read(std::istream&, const StartingColonyDraft&);
     bool extends(const MatchTurnController&) const;
@@ -88,7 +97,7 @@ private:
     std::map<std::uint32_t, int> pendingFounding_; // Ship -> turn it arrived at its current colony site.
     std::uint64_t flightActions_ = 0; // Shakes, encounter skips and moves; never paid transactions.
     std::uint64_t currentFlightActions() const;
-    void applyFlight(const TurnRequest&, int, StartingColonyDraft&, const board::BoardTopology&, const ResolvedMatchSetup&);
+    void applyFlight(const TurnRequest&, int, StartingColonyDraft&, const board::BoardTopology&, SectorContentsView, DiscoveryState* = nullptr, const ResolvedMatchSetup* = nullptr);
     void writeFlight(std::ostream&) const;
     void readFlight(std::istream&, const StartingColonyDraft&);
     int number_ = 1, die1_ = 0, die2_ = 0, pilotStage_ = 0;
@@ -102,5 +111,5 @@ private:
     void afterDiscards(StartingColonyDraft&, HostResourceReserve&);
     void finishProduction(StartingColonyDraft&, HostResourceReserve&);
     void applyChecked(const TurnRequest&, int, StartingColonyDraft&,
-        HostResourceReserve&, const board::BoardTopology&, const ResolvedMatchSetup&);
+        HostResourceReserve&, const board::BoardTopology&, SectorContentsView, DiscoveryState* = nullptr, const ResolvedMatchSetup* = nullptr);
 };

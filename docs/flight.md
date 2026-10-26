@@ -35,18 +35,22 @@ record stores ship ID, start, destination-only path, turn, pilot and revision.
 Cost is path length; final position is the last node. The moved set is derived
 from these records.
 
-There are at most three records for one pilot or six for two. The latest Flight
+There are at most eleven positive-cost segments per ship and six participating ships.
+Discovery interruptions and remaining movement are described in [discovery.md](discovery.md). The latest Flight
 survives into the next Production/Trade & Build phase to validate snapshots
 that skipped movement and Finish Flight packets. It resets when the next Flight
 begins. A separate bounded map stores ship IDs and arrival turns for pending
 colony-site obligations.
 
 The host validates on the existing scratch copies of controller, match and
-reserve, then commits once. Movement changes only the selected ship's position
+reserve, then commits once. Ordinary movement changes the selected ship's position
 and Flight bookkeeping. It does not allocate IDs, alter owner/type/construction
-metadata, charge cards, change equipment, reveal sectors, award fame/VP or create
-settlements. Each ship gets one accepted route per opportunity, including ships
-built that turn. Unmoved ships may be left alone.
+metadata, charge cards, change equipment, award fame/VP or create settlements.
+Atomic docking additionally retires the ship, establishes a Trade Station and
+updates friendship-marker scoring; see [trade-stations.md](trade-stations.md).
+Discovery can interrupt a route and reveal its precomputed contents. Further
+segments share the same movement allowance; a route without discovery completes
+movement. Unmoved ships may be left alone.
 
 ## Mothership
 
@@ -80,7 +84,7 @@ actual resolved outpost centers present in topology; they can be traversed.
 Intermediate ships, colonies and spaceports do not block traversal and are
 never overwritten. Final destinations reject other pieces, another player's
 outward spaceport sites (using construction geometry), closed unused starting
-sites, colony sites for Trade Ships, and docking points for both ship types.
+sites, colony sites for Trade Ships, and docking points without an eligible Trade Ship and explicit station-dock choice.
 A loop can return to its own origin unless that ship owes a colony-site departure.
 
 A Colony Ship can end at an otherwise legal planetary colony site. It records
@@ -96,14 +100,14 @@ fabricated. Pirate/ice/three-player restrictions are enforced by the explicit
 
 Rules were checked against the included 2019 rulebook pages 6–8, the almanac's
 Colony Sites / Flight Rules / Spaceport Sites entries, and the extension's
-Flight Phase / No Blockade entries. Encounter skipping, one-route confirmation
-remain explicit testing limitations.
+Flight Phase / No Blockade entries. Encounter skipping remains an explicit testing limitation.
 
-## CSF14 and snapshots
+## CSF16 and snapshots
 
-All discovery and TCP consumers now use **CSF14**, incompatible with older builds.
+All discovery and TCP consumers now use **CSF16**, incompatible with older builds.
 After the existing construction fields, `TURN_ACTION` appends `shipId stepCount`
-and `x y` pairs, followed by a founding ship ID (zero for other actions).
+and `x y` pairs, followed by a ship-decision ID (Found Colony or Stop Ship; zero otherwise),
+then a station-dock index (-1 for none, or 0-4 on MoveShip).
 Non-movement actions send `0 0` for the route. No speed, price, owner, board
 replacement or random result is accepted from clients.
 
@@ -116,13 +120,14 @@ replacement or random result is accepted from clients.
 | 9 | Skip Encounter for Testing |
 | 10 | Move Ship |
 | 11 | Found Colony (ship ID only) |
+| 12 | Stop interrupted ship (ship ID only) |
 
 Signed bounded parsing validates counts before allocation, limits paths to 11,
 checks coordinates, unused payloads and trailing fields. Existing match ID,
 expected revision, socket authentication, monotonic action ID, duplicate/stale
 rejection and one-pending-request rules remain.
 
-Each accepted action increments match revision exactly once. Shakes/skips/moves
+Each accepted action increments match revision exactly once. Shakes/skips/segments/stops
 have a separate cumulative `flightActions` counter; Finish Flight is a phase
 advance. Paid transaction counters remain exclusive to Trade & Build. Revision
 bounds also include permanent founding records, while exact same-turn revision differences and
@@ -135,8 +140,8 @@ owner and metadata; current occupancy is independent. This permits reusing a
 launch node after an earlier ship leaves.
 
 Clients check immutable identity, monotonic turns/phases/counters, ball
-interpretation, Booster speeds, pilot order, decision revisions, unique moved
-IDs and route limits. `validFlightSnapshot` reverses the bounded records into a
+interpretation, Booster speeds, pilot order, decision revisions, per-ship cumulative movement
+budgets and route limits. `validFlightSnapshot` reverses the bounded records into a
 scratch board and replays ordinary paths and endpoint rules. Ships built after
 the retained Flight are excluded from historical replay. Within that Flight,
 `extends` requires every displacement to match an unseen authorized record
@@ -146,7 +151,7 @@ First-Flight and current-build origins must match immutable launch coordinates.
 Complete snapshots may skip actions and completed turns. Beyond the retained
 Flight, identity, occupancy, geometry and monotonic history are checked; clients
 cannot reconstruct every omitted old action without an event log. This limit is
-deliberate. `DRAFT`, `TURN` and recipient-only `HAND` still become visible
+deliberate. `DRAFT`, public discovery `VIEW`, `TURN` and recipient-only `HAND` still become visible
 atomically. Flight introduces no private data.
 
 ## Files and verification
@@ -181,6 +186,6 @@ For the subsequent colony-founding milestone's results, see
 [colony founding and multiplayer presentation](colony-founding-and-ui.md#code-and-verification).
 
 Live F5/F7 windows and separate LAN computers still need manual acceptance.
-Exploration, real encounters, trade stations, animations and friendship
-effects remain unimplemented. Board/catalog data, BoardEditor, settings and
+Discovery and Trade Stations are implemented; real encounters, animations and friendship
+card effects remain unimplemented. Board/catalog data, BoardEditor, settings and
 F5/F6/F7 shortcuts are unchanged.

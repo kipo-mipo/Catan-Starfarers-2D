@@ -38,7 +38,7 @@ add_executable(MyGame
 )
 
 add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp src/BoardState.cpp
-    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp src/MatchTurnController.cpp src/TradeAndBuildRules.cpp src/FlightRules.cpp src/MatchFlight.cpp
+    src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp src/MatchTurnController.cpp src/TradeAndBuildRules.cpp src/TradeStationRules.cpp src/FlightRules.cpp src/MatchFlight.cpp
     src/LocalActionContext.cpp src/MatchStateObserver.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
@@ -87,7 +87,7 @@ target_link_libraries(GameLogic PUBLIC BoardCore)
 target_link_libraries(LanLobby PUBLIC GameLogic)
 
 # Reusable catalog, deterministic setup, and bounded serialization; no SDL.
-add_library(MatchSetup src/SectorCatalog.cpp src/MatchSetup.cpp src/MatchSetupSerializer.cpp)
+add_library(MatchSetup src/SectorCatalog.cpp src/MatchSetup.cpp src/MatchSetupSerializer.cpp src/DiscoveryState.cpp)
 target_include_directories(MatchSetup PUBLIC include)
 target_include_directories(MatchSetup SYSTEM PRIVATE external/json)
 target_link_libraries(MatchSetup PUBLIC BoardCore)
@@ -136,6 +136,10 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(TradeStationTests tests/TradeStationTests.cpp)
+    target_link_libraries(TradeStationTests PRIVATE GameLogic)
+    add_test(NAME TradeStationTests COMMAND TradeStationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json")
     add_executable(FlightTests tests/FlightTests.cpp)
     target_link_libraries(FlightTests PRIVATE GameLogic)
     add_test(NAME FlightTests COMMAND FlightTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
@@ -167,18 +171,27 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME LanMatchProtocolTests COMMAND LanMatchProtocolTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json")
-    set_tests_properties(LanMatchProtocolTests PROPERTIES TIMEOUT 40)
+    # Includes full public-view recovery and malformed-snapshot validation in Debug.
+    set_tests_properties(LanMatchProtocolTests PROPERTIES TIMEOUT 120)
     add_executable(MatchSetupTests tests/MatchSetupTests.cpp src/BoardRenderer.cpp)
     target_link_libraries(MatchSetupTests PRIVATE MatchSetup SDL3::SDL3)
     target_include_directories(MatchSetupTests SYSTEM PRIVATE external/json)
     add_test(NAME MatchSetupTests COMMAND MatchSetupTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/seeded-board.png")
+    add_executable(TradeStationIntegrationTests tests/TradeStationIntegrationTests.cpp
+        src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
+        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/FlightPanel.cpp)
+    target_link_libraries(TradeStationIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
+    add_test(NAME TradeStationIntegrationTests COMMAND TradeStationIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/trade-stations")
+    set_tests_properties(TradeStationIntegrationTests PROPERTIES TIMEOUT 120)
     add_executable(GameBoardIntegrationTests tests/GameBoardIntegrationTests.cpp
         src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
         src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/FlightPanel.cpp)
     target_link_libraries(GameBoardIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
     add_test(NAME GameBoardIntegrationTests COMMAND GameBoardIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards" "${CMAKE_CURRENT_BINARY_DIR}/seeded-match.png")
-    set_tests_properties(GameBoardIntegrationTests PROPERTIES TIMEOUT 40)
+    # Headless SDL now also explores before founding; allow the bounded extra turns.
+    set_tests_properties(GameBoardIntegrationTests PROPERTIES TIMEOUT 120)
     add_executable(MatchBoardTests tests/MatchBoardTests.cpp src/MatchBoard.cpp src/BoardRenderer.cpp)
     target_link_libraries(MatchBoardTests PRIVATE BoardCore MatchSetup SDL3::SDL3)
     add_test(NAME MatchBoardTests COMMAND MatchBoardTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
@@ -193,9 +206,9 @@ if(BUILD_TESTING)
     add_executable(LanLobbyTests tests/LanLobbyTests.cpp)
     target_link_libraries(LanLobbyTests PRIVATE LanLobby)
     add_test(NAME LanLobbyTests COMMAND LanLobbyTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
-    set_tests_properties(LanLobbyTests PROPERTIES TIMEOUT 60)
-    set_tests_properties(LanLobbyTests LanMatchProtocolTests GameBoardIntegrationTests
-        PROPERTIES ENVIRONMENT "STARFARERS_PRIVATE_SEED=734")
+    set_tests_properties(LanLobbyTests PROPERTIES TIMEOUT 120)
+    set_tests_properties(LanLobbyTests LanMatchProtocolTests GameBoardIntegrationTests TradeStationIntegrationTests
+        PROPERTIES ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
     add_executable(SettingsTests tests/SettingsTests.cpp src/Slider.cpp src/SettingsPanel.cpp src/Button.cpp)
     target_include_directories(SettingsTests PRIVATE include)
     target_link_libraries(SettingsTests PRIVATE SDL3::SDL3 GameLogic)

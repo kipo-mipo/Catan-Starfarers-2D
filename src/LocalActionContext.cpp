@@ -1,7 +1,7 @@
 #include "LocalActionContext.hpp"
 
 LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, const MatchTurnController* turn,
-    int local, bool pending, const board::BoardTopology* topology, const ResolvedMatchSetup* setup)
+    int local, bool pending, const board::BoardTopology* topology, std::optional<SectorContentsView> setup)
 {
     LocalActionContext result;
     result.pending = pending;

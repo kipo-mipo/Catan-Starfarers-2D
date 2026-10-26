@@ -1,6 +1,8 @@
 # Ship construction
 
-Flight is implemented in [flight.md](flight.md). All peers use **CSF14**.
+Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
+
+Flight is implemented in [flight.md](flight.md). All peers use **CSF16**.
 Ship positions may change through validated Flight records; launch origins,
 IDs, owners, cargo types and construction turn/revision remain immutable.
 Costs and stock rules below still apply. The CSF12 protocol discussion and
@@ -33,9 +35,9 @@ describes the two pilots' separate Trade & Build opportunities.
 Each player has three transport pieces, including the starting ship. Active
 Colony and Trade Ships share that capacity. Nine colony pieces are shared by
 ordinary colonies, spaceports (each includes one colony), and Colony Ship cargo.
-Seven trade-station pieces are shared by Trade Ship cargo and, eventually,
-completed stations. The availability helper accepts a completed-station count;
-that count is zero in this milestone.
+Seven trade-station pieces are shared by Trade Ship cargo and
+completed stations. The availability helper derives both counts directly from
+the authoritative BoardState; see [Trade Stations](trade-stations.md).
 
 An accepted custom starting setup is never invalidated for exceeding physical
 stock. Availability saturates at zero, preventing additional Colony Ship
@@ -45,7 +47,8 @@ rule could make stock configurable; this change adds no settings.
 A **transport piece** is the reusable carrier. A **Colony Ship or Trade Ship**
 is that carrier plus its cargo currently occupying a board node. Explicit
 [colony founding](colony-founding-and-ui.md) leaves the colony on its site and
-returns transport capacity. Trade-station founding remains unimplemented.
+returns transport capacity. [Trade-station founding](trade-stations.md) similarly
+retires Trade Ships while keeping their station cargo in use.
 
 ## Launch sites and the current practical limit
 
@@ -132,7 +135,7 @@ type shapes and synchronized owner colors.
 
 Finish Flight now follows the rules in [flight.md](flight.md). Construction turn
 metadata imposes no next-turn movement delay. Real encounters,
-trade stations and new spaceports remain unimplemented. Board JSON, sector
+new spaceports remain unimplemented. Trade Stations are documented in [trade-stations.md](trade-stations.md). Board JSON, sector
 catalog, editor features and VS Code F5/F6/F7 configuration are unchanged.
 
 ## Changed files and verification

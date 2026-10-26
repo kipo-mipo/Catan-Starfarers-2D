@@ -29,6 +29,9 @@ const board::BoardTopology& TurnPanel::topology(const LanLobby& lobby) const
 void TurnPanel::reset()
 {
     discard_ = {}; revision_ = 0; reportScroll_ = 0;
+    selectedDock_.reset(); inspectedOutpost_.reset(); stationFeedback_ = 0; docks_.clear();
+    for (int i = 0; i < stationDockCount; ++i)
+        docks_.emplace_back(SDL_FRect{80.0f + i * 81, 538, 76, 22}, "Dock " + std::to_string(i + 1));
     selectedShip_ = 0; route_.clear(); pressedFlightNode_.reset(); selectedPosition_.reset();
     flightMatch_ = 0; flightTurn_ = flightPilot_ = 0; inFlight_ = false;
     topology_.reset(); topologyMatch_ = 0; flightReport_ = false;
@@ -155,7 +158,9 @@ void TurnPanel::update(const LanLobby& lobby)
             }
             else if (feedbackRequest_->shipMove)
             {
-                feedback_ = "Ship #" + std::to_string(feedbackRequest_->shipMove->shipId) + " movement accepted.";
+                const auto id = feedbackRequest_->shipMove->shipId;
+                if (lobby.colonyDraft()->boardState().tradeStationFounding(id)) stationFeedback_ = id;
+                feedback_ = "Ship #" + std::to_string(id) + " movement accepted.";
                 route_.clear();
             }
             else if (feedbackRequest_->foundingShip)
@@ -186,18 +191,23 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
     if (t.phase() == TurnPhase::Flight)
     {
         if (reportButton_.handleEvent(event)) { flightReport_ = !flightReport_; cancelPresses(); update(lobby); return; }
+        if (stop_.handleEvent(event) && context(lobby).movement && lobby.turn()->flight().interrupted(selectedShip_))
+        { TurnRequest request{TurnAction::StopShip}; request.foundingShip = selectedShip_; submit(request, lobby); return; }
         if (found_.handleEvent(event) && foundingRejection(lobby).empty())
         {
             TurnRequest request{TurnAction::FoundColony}; request.foundingShip = selectedShip_;
             submit(request, lobby); return;
         }
+        for (int i = 0; i < static_cast<int>(docks_.size()); ++i)
+            if (docks_[i].handleEvent(event) && !route_.empty() && context(lobby).movement)
+            { selectedDock_ = TradeStationDock{route_.back(), i}; update(lobby); return; }
         if (undo_.handleEvent(event) && !lobby.placementPending() && !route_.empty()) { route_.pop_back(); return; }
         if (clear_.handleEvent(event) && !lobby.placementPending()) { route_.clear(); return; }
         if (deselect_.handleEvent(event) && !lobby.placementPending())
         { selectedShip_ = 0; selectedPosition_.reset(); route_.clear(); return; }
         if (confirmMove_.handleEvent(event) && moveRejection(lobby).empty())
         {
-            TurnRequest request{TurnAction::MoveShip}; request.shipMove = ShipMoveRequest{selectedShip_, route_};
+            TurnRequest request{TurnAction::MoveShip}; request.shipMove = selectedMove();
             submit(request, lobby); return;
         }
     }
@@ -309,6 +319,9 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
         text(r, 350, message.substr(0, 50));
         if (message.size() > 50) text(r, 363, message.substr(50, 50));
     }
+    if (t.phase() == TurnPhase::Flight || t.phase() == TurnPhase::TradeAndBuild)
+        text(r, 338, "Stations: " + std::to_string(state.boardState().tradeStationCount(local))
+            + " | Saved cards (inactive): " + std::to_string(state.boardState().tradeStationCount(local)));
     text(r, 154, t.decisionPlayer() == local ? "YOUR TURN" : "Current pilot: " + name(lobby,t.decisionPlayer()));
     const auto roster = lobby.roster();
     for (std::size_t i = 0; i < roster.size(); ++i)
@@ -374,10 +387,10 @@ void TurnPanel::cancelPresses()
     action_.handleEvent(lost); trade_.handleEvent(lost);
     build_.handleEvent(lost);
     undo_.handleEvent(lost); clear_.handleEvent(lost); deselect_.handleEvent(lost); confirmMove_.handleEvent(lost);
-    found_.handleEvent(lost);
+    found_.handleEvent(lost); stop_.handleEvent(lost);
     reportButton_.handleEvent(lost);
     pressedFlightNode_.reset();
-    for (auto* buttons : {&minus_, &plus_, &targets_, &tabs_, &offers_, &requests_, &upgrades_, &shipTypes_})
+    for (auto* buttons : {&minus_, &plus_, &targets_, &tabs_, &offers_, &requests_, &upgrades_, &shipTypes_, &docks_})
         for (auto& button : *buttons) button.handleEvent(lost);
 }
 bool TurnPanel::canTransact(const LanLobby& lobby) const

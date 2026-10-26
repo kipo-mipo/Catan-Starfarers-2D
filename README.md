@@ -1,6 +1,8 @@
 # Catan Starfarers 2D
 
-Current multiplayer protocol: **CSF14**. The latest gameplay milestone adds
+Current multiplayer protocol: **CSF16**. The latest gameplay milestone adds
+[Trade Stations, Freight Pods and friendship markers](docs/trade-stations.md), building on
+[authoritative discovery and real fog of war](docs/discovery.md) and preserving
 [context-aware actions, resource notifications and colony founding](docs/colony-founding-and-ui.md)
 on top of [host-authoritative Flight](docs/flight.md). Older milestone descriptions
 below retain their historical protocol details.
@@ -297,29 +299,23 @@ but never assigned during setup.
 
 ### Reproducing a match
 
-The active 32-bit seed appears above the player list and is logged on host and
-clients. Normal starts choose a new seed using `std::random_device`. For a fixed
-seed, launch the host from a PowerShell terminal at the project root:
+The host uses separate seeds for gameplay and hidden setup. Neither the hidden
+seed nor the complete board is sent to clients. For reproducible development,
+launch the host from a PowerShell terminal at the project root:
 
 ```powershell
-$env:STARFARERS_SEED = "42"
+$env:STARFARERS_SEED = "42"           # Draft order, production and mothership RNGs
+$env:STARFARERS_DISCOVERY_SEED = "734" # Host-only sector assignment and discs
 .\build\Debug\MyGame.exe
 ```
 
-Launch the other instance normally (including the existing F5/F7 workflow), join
-the host, select the same map, and start. The host reads this variable at match
-start; clients ignore it. An empty, negative, or out-of-range value is an error.
-To use fresh seeds on subsequent launches from that terminal:
-
-```powershell
-Remove-Item Env:STARFARERS_SEED
-```
-
-An environment change in a terminal does not alter the environment of an already
-running VS Code process. For debugging through F5, the same variable can optionally
-be supplied through the launch configuration's `environment` setting. No keyboard
-shortcuts or VS Code configuration were changed by this milestone. Tests can pass
-an explicit seed to `LanLobby::startMatch(seed)` instead of reading the environment.
+Launch the other instance normally, including the existing F5/F7 workflow.
+Both variables are read by the host at match start. Remove them to restore
+independent `std::random_device` initialization. An environment change in a
+terminal does not change the environment of an already running VS Code process.
+`LanLobby::startMatch(seed)` controls only the gameplay seed. See
+[discovery.md](docs/discovery.md) for the public/private boundary and the limits
+of this noncryptographic 32-bit development seed interface.
 
 Reproduction requires the same map, catalog, and supported build environment.
 The generator seeds one `std::mt19937` once, orders board slots by stable vertex
@@ -328,7 +324,7 @@ shuffles each star pool, and shuffles each disc pool independently. Exploration
 planetary systems get one of three cyclic orientations. Starting resource layouts
 and orientations stay fixed; only their three number discs are shuffled.
 Standard-library shuffle/distribution implementations may differ across platforms,
-which is why clients receive complete assignments rather than rerunning the seed.
+which is why clients receive revealed assignments rather than rerunning the seed.
 
 ### Responsibilities and planet positions
 
@@ -337,9 +333,9 @@ which is why clients receive complete assignments rather than rerunning the seed
 - `MatchSetup.hpp` / `MatchSetup.cpp`: pure setup generation with explicit board,
   catalog, and seed inputs, plus apex-first geometry derived from BoardTopology.
 - `MatchSetupSerializer.cpp`: bounded wire JSON and validation against the board.
-- `LanLobby`: chooses a host seed, generates once per successful start, and exposes
-  the immutable setup through a const accessor for the match's lifetime.
-- `BoardRenderer`: draws the resolved data; no catalog loading or RNG calls.
+- `LanLobby`: chooses an independent secret discovery seed and generates once.
+  Its const accessor exposes only the evolving public projection.
+- `BoardRenderer`: draws only public contents; no catalog loading or RNG calls.
 
 `BoardDefinition` remains the persistent editor-authored layout. Resolved content
 is separate and is never written into map JSON. Each resolved sector stores its
@@ -364,10 +360,12 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The incompatible wire extension uses **CSF12** for discovery and TCP messages, so
+The current wire format uses **CSF16** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
-`MATCH <boardRevision> <matchRevision> <resolved JSON>` message, the initial
-`DRAFT` snapshot, then `STATE` with both revisions. Resolved JSON is limited to 128 KiB, 64 sectors, three planets per
+`MATCH <boardRevision> <matchRevision> <public JSON>` message, the initial
+`DRAFT` snapshot, then `STATE` with both revisions. Subsequent ready-state
+snapshots stage public `VIEW` with `DRAFT`, `TURN` and recipient-only `HAND`.
+The full hidden assignment and its seed never leave the host. Public JSON is limited to 128 KiB, 64 sectors, three planets per
 planetary sector, bounded strings/numbers/arrays, and 24 levels of JSON nesting.
 The existing 2 MiB board limit and bounded send/receive queues remain in place.
 
@@ -379,11 +377,11 @@ cannot enter a match. Unchanged setups are not resent on heartbeats. Client code
 does not access a catalog file and never invokes the setup generator. A departure,
 Leave Lobby, or host loss clears the setup; the next start generates a new one.
 
-### Temporary presentation and checks
+### Public presentation and checks
 
-`BoardPresentation::revealAllDiscoveryForTesting` defaults to true. It controls
-presentation separately from authoritative data; it does not implement discovery
-rules or a visibility engine. Colored circles mark the three physical planet hexes:
+The renderer now accepts only the public discovery view. Unrevealed sectors show
+neutral star backs; they have no resource/disc/civilization data on clients.
+The former reveal-all switch has been removed. Colored circles mark the three physical planet hexes:
 ore red, fuel orange, carbon blue, food green, and goods temporary violet. Labels
 show all roll values, `P4` for cannon requirement 4, and `I3` for ice requirement 3.
 Outposts show civilization names, empty sectors show EMPTY, and starting systems
@@ -688,7 +686,7 @@ opponent counts/equipment and ordinary supply stay visible above the tabs.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF14**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF16**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Building Colony Ships and Trade Ships
@@ -720,7 +718,7 @@ adjacent nodes, edit with **Undo Step** / **Clear Route**, and **Confirm Movemen
 Each ship has its own full allowance and one accepted route. **Finish Flight**
 advances to the next pilot or normal Production.
 
-Movement is host-authoritative and synchronized using **CSF14**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF16**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
 rules. Colony-site landings carry a visible next-opportunity departure obligation;
 colony founding is now explicit; exploration, encounters and animations remain unimplemented.

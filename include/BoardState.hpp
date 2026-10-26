@@ -5,6 +5,36 @@
 #include <map>
 #include <optional>
 #include <vector>
+#include <string>
+
+inline constexpr int stationDockCount = 5;
+// A visual slot, not an extra vertex in the movement graph.
+struct TradeStationDock
+{
+    board::VertexCoord outpostCenter;
+    int dockIndex = 0;
+    auto operator<=>(const TradeStationDock&) const = default;
+};
+struct TradeStation
+{
+    Ship ship; // Retired transport, including immutable construction and arrival proof.
+    std::string civilization;
+    int foundedTurn = 0;
+    std::uint64_t foundingRevision = 0;
+    int freightPodsAtFounding = 0;
+    // Exactly one saved entitlement per station. No card effects exist yet.
+    bool friendshipCardClaimed = false;
+    bool operator==(const TradeStation&) const = default;
+};
+struct FriendshipCardEntitlement
+{
+    TradeStationDock dock;
+    std::string civilization;
+    int ownerPlayerId = 0;
+    std::uint32_t foundingShipId = 0;
+    bool claimed = false;
+    bool operator==(const FriendshipCardEntitlement&) const = default;
+};
 
 // Permanent, bounded provenance: each record belongs to a physical colony piece.
 struct ColonyFounding
@@ -44,6 +74,14 @@ public:
     const Ship* historicalShip(std::uint32_t id) const;
     std::vector<Ship> shipHistory() const;
     int foundedCount(int playerId = 0) const;
+    const std::map<TradeStationDock, TradeStation>& tradeStations() const { return tradeStations_; }
+    const TradeStation* tradeStationFounding(std::uint32_t shipId) const;
+    int tradeStationCount(int playerId = 0) const;
+    int outpostStationCount(board::VertexCoord center) const;
+    // Replay permanent founding order, retaining the incumbent on ties.
+    std::map<std::string, int> friendshipMarkers(int beforeTurn = 1000001) const;
+    int friendshipVictoryPoints(int playerId, int beforeTurn = 1000001) const;
+    std::vector<FriendshipCardEntitlement> friendshipCardEntitlements() const;
     bool operator==(const BoardState&) const = default;
 private:
     friend class StartingColonyDraft;
@@ -52,6 +90,7 @@ private:
     friend struct FlightTestAccess;
     std::map<board::VertexCoord, Settlement> settlements_;
     std::map<std::uint32_t, Ship> ships_;
+    std::map<TradeStationDock, TradeStation> tradeStations_;
     std::uint32_t nextShipId_ = 1; // Never derived from active occupancy, even after future removal.
     void addShip(int owner, ShipType type, board::VertexCoord node, int turn = 0, std::uint64_t revision = 0);
 };

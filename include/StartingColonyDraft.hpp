@@ -66,7 +66,7 @@ public:
     // Bounded complete snapshot, excluding geometry/catalog. Throws on invalid data.
     void write(std::ostream& output) const;
     static StartingColonyDraft read(std::istream& input, const board::BoardDefinition& board,
-        const StartingPlacementResult& plan, const std::vector<int>& roster, const GameSettings& settings = {});
+        const StartingPlacementResult& plan, const std::vector<int>& roster, const GameSettings& settings = {}, bool deferFlightOccupancy = false);
     bool extends(const StartingColonyDraft& previous) const;
 private:
     friend class MatchTurnController; // Rules transact against this single authoritative owner.

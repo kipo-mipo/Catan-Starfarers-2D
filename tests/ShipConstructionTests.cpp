@@ -15,6 +15,11 @@ struct ShipConstructionTestAccess
     static void colony(BoardState& board, board::VertexCoord node, int owner) { board.settlements_[node] = {owner,SettlementType::Colony}; }
     static void add(BoardState& board, int owner, ShipType type, board::VertexCoord node) { board.addShip(owner,type,node); }
     static void remove(BoardState& board, std::uint32_t id) { board.ships_.erase(id); }
+    static void station(BoardState& board, int owner, int dock)
+    {
+        Ship retired{static_cast<std::uint32_t>(10 + dock), owner, ShipType::Trade, {100,100}};
+        board.tradeStations_.emplace(TradeStationDock{{100,100},dock}, TradeStation{retired,"Merchants",1,100u + dock,5});
+    }
     static void next(BoardState& board, std::uint32_t id) { board.nextShipId_ = id; }
 };
 namespace
@@ -120,7 +125,8 @@ void geometryAndStock(const board::BoardDefinition& definition)
     ShipConstructionTestAccess::colony(board,open[3],4);
     check(legalShipConstructionSites(board,4,geometry).empty(),"All occupied sites excluded");
     ShipConstructionTestAccess::remove(board,1);
-    check(!shipStockRejection(ShipType::Trade,board,4,5).empty(),"Future completed stations share cargo stock");
+    for (int dock = 0; dock < 5; ++dock) ShipConstructionTestAccess::station(board,4,dock);
+    check(!shipStockRejection(ShipType::Trade,board,4).empty(),"Completed stations share cargo stock");
     for(int i=0;i<9;++i) ShipConstructionTestAccess::colony(board,{100+i,100},4);
     check(availableColonyPieces(board,4)==0 && shipStockRejection(ShipType::Colony,board,4)=="No colony piece available.","Custom setup above stock saturates availability");
     ShipConstructionTestAccess::next(board,std::numeric_limits<std::uint32_t>::max());

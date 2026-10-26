@@ -6,6 +6,7 @@
 #include <random>
 #include <stdexcept>
 #include <limits>
+#include <iomanip>
 
 std::vector<int> shuffledDraftOrder(std::vector<int> players, std::uint32_t seed)
 {
@@ -162,6 +163,11 @@ void StartingColonyDraft::write(std::ostream& output) const
             const auto& f = *settlement.founding;
             output << ' ' << f.ship.id << ' ' << f.turn << ' ' << f.arrivalTurn << ' ' << f.revision;
         }
+    output << ' ' << board_.tradeStations().size();
+    for (const auto& [dock, station] : board_.tradeStations())
+        output << ' ' << station.ship.id << ' ' << dock.outpostCenter.x << ' ' << dock.outpostCenter.y
+            << ' ' << dock.dockIndex << ' ' << std::quoted(station.civilization) << ' ' << station.foundedTurn
+            << ' ' << station.foundingRevision << ' ' << station.freightPodsAtFounding << ' ' << station.friendshipCardClaimed;
     output << ' ' << std::count_if(history.begin(), history.end(), [](const Ship& ship) { return ship.lastFlight.has_value(); });
     for (const auto& ship : history) if (ship.lastFlight)
     {
@@ -172,7 +178,7 @@ void StartingColonyDraft::write(std::ostream& output) const
     }
 }
 StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::BoardDefinition& board,
-    const StartingPlacementResult& plan, const std::vector<int>& roster, const GameSettings& settings)
+    const StartingPlacementResult& plan, const std::vector<int>& roster, const GameSettings& settings, bool deferFlightOccupancy)
 {
     // Signed bounded fields reject negative counts before allocating anything.
     int revision = -1, phase = -1, active = -1, upgrades = -1, count = 0, rounds = 0, occupied = -1;
@@ -214,7 +220,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     result.revision_ = static_cast<std::uint64_t>(occupied + upgrades);
     if (!result.launchFeasible()) throw std::runtime_error("Spaceports have no legal launch assignment.");
     int ships = -1;
-    if (!(input >> ships) || ships < 0 || ships > count * (transportStock + colonyStock)) throw std::runtime_error("Invalid ship count.");
+    if (!(input >> ships) || ships < 0 || ships > count * (transportStock + colonyStock + tradeStationStock)) throw std::runtime_error("Invalid ship count.");
     std::string error;
     std::vector<Ship> receivedShips;
     std::uint64_t lastBuildRevision = 0;
@@ -305,6 +311,32 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
                 ColonyFounding{ship, turn, arrived, static_cast<std::uint64_t>(rev)}}).second)
             throw std::runtime_error("Invalid ship-to-colony transition.");
     }
+    int stations = -1;
+    if (!(input >> stations) || stations < 0 || stations > count * tradeStationStock || (!granted && stations))
+        throw std::runtime_error("Invalid station count.");
+    std::map<std::string, board::VertexCoord> civilizations;
+    for (int i = 0; i < stations; ++i)
+    {
+        int id = 0, claimed = -1; TradeStationDock dock; TradeStation station;
+        std::int64_t rev = 0;
+        if (!(input >> id >> dock.outpostCenter.x >> dock.outpostCenter.y >> dock.dockIndex
+            >> std::quoted(station.civilization) >> station.foundedTurn >> rev >> station.freightPodsAtFounding >> claimed)
+            || id < 1 || id > ships || dock.dockIndex < 0 || dock.dockIndex >= stationDockCount
+            || !result.isCenter(dock.outpostCenter) || !result.nodes_.contains(dock.outpostCenter)
+            || station.civilization.empty() || station.civilization.size() > 64 || claimed != 0
+            || station.foundedTurn < 1 || station.foundedTurn > 1000000
+            || rev <= static_cast<std::int64_t>(setupRevision) || rev > revision
+            || station.freightPodsAtFounding < 1 || station.freightPodsAtFounding > 5
+            || !retired.insert(id).second || !foundingRevisions.insert(rev).second)
+            throw std::runtime_error("Invalid Trade Station founding.");
+        station.ship = receivedShips[id - 1]; station.foundingRevision = static_cast<std::uint64_t>(rev);
+        if (station.ship.type != ShipType::Trade || station.ship.position != dock.outpostCenter
+            || station.ship.builtTurn > station.foundedTurn || station.ship.builtRevision >= station.foundingRevision
+            || !result.board_.tradeStations_.emplace(dock, station).second)
+            throw std::runtime_error("Invalid ship-to-station transition.");
+        const auto [civilization, inserted] = civilizations.emplace(station.civilization, dock.outpostCenter);
+        if (!inserted && civilization->second != dock.outpostCenter) throw std::runtime_error("Duplicate civilization outposts.");
+    }
     int arrivals = -1;
     if (!(input >> arrivals) || arrivals < 0 || arrivals > ships || (!granted && arrivals))
         throw std::runtime_error("Invalid arrival history count.");
@@ -337,6 +369,19 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
             if (!f.ship.lastFlight || f.ship.lastFlight->turn != f.arrivalTurn || f.ship.lastFlight->revision >= f.revision)
                 throw std::runtime_error("Founding precedes arrival.");
         }
+    for (auto& [dock, station] : result.board_.tradeStations_)
+    {
+        station.ship = receivedShips[station.ship.id - 1];
+        const auto& flight = station.ship.lastFlight;
+        if (!flight || flight->turn != station.foundedTurn || flight->revision != station.foundingRevision)
+            throw std::runtime_error("Station requires an atomic docking arrival.");
+        int prior = 0;
+        for (const auto& [otherDock, other] : result.board_.tradeStations_)
+            if (otherDock.outpostCenter == dock.outpostCenter && other.foundingRevision < station.foundingRevision) ++prior;
+        if (station.freightPodsAtFounding <= prior
+            || station.freightPodsAtFounding > result.players_.at(station.ship.ownerPlayerId).equipment[static_cast<int>(ShipUpgrade::Freightpod)])
+            throw std::runtime_error("Invalid founding Freight Pod capacity.");
+    }
     // A revision belongs to one accepted action, never a build and an arrival
     // (or two different retirements) at once.
     auto actionRevisions = foundingRevisions;
@@ -344,7 +389,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     {
         if (ship.builtRevision && !actionRevisions.insert(ship.builtRevision).second)
             throw std::runtime_error("Construction reuses an action revision.");
-        if (ship.lastFlight && !actionRevisions.insert(ship.lastFlight->revision).second)
+        if (ship.lastFlight && !result.board_.tradeStationFounding(ship.id) && !actionRevisions.insert(ship.lastFlight->revision).second)
             throw std::runtime_error("Arrival reuses an action revision.");
     }
     result.board_.ships_.clear();
@@ -372,12 +417,20 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
             if (prior.id <= ship.id && prior.ownerPlayerId == ship.ownerPlayerId)
             {
                 const auto* f = result.board_.founding(prior.id);
-                if (!f || f->revision >= ship.builtRevision) ++transports;
+                const auto* station = result.board_.tradeStationFounding(prior.id);
+                const auto retiredRevision = f ? f->revision : station ? station->foundingRevision : 0;
+                if (!retiredRevision || retiredRevision >= ship.builtRevision) ++transports;
             }
         if (transports > transportStock) throw std::runtime_error("Historical transport stock exceeded.");
         if (retired.contains(ship.id)) continue;
         if (result.board_.occupied(ship.position) || result.board_.shipOccupied(ship.position))
-            throw std::runtime_error("Duplicate piece occupancy.");
+        {
+            // Network staging may contain a discovery pause during No Blockade
+            // traversal. TURN must prove that temporary overlap before HAND commits.
+            const auto* other = result.board_.shipAt(ship.position);
+            if (!deferFlightOccupancy || !granted || (!ship.lastFlight && (!other || !other->lastFlight)))
+                throw std::runtime_error("Duplicate piece occupancy.");
+        }
         result.board_.ships_.emplace(ship.id, ship);
     }
     for (int id : order)
@@ -385,7 +438,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
             // Existing custom setup may already exceed stock. It grants no
             // additional colony carriers; do not invalidate frozen setup.
             || result.board_.settlementCount(id) + result.board_.shipCount(id, ShipType::Colony) > std::max(colonyStock, plan.roundsPerPlayer)
-            || result.board_.shipCount(id, ShipType::Trade) > tradeStationStock)
+            || result.board_.shipCount(id, ShipType::Trade) + result.board_.tradeStationCount(id) > tradeStationStock)
             throw std::runtime_error("Physical piece stock exceeded.");
     if (granted && revision > static_cast<int>(result.revision())) result.revision_ = revision;
     if (phase != static_cast<int>(result.phase_) || active != result.activePlayer() || result.revision() != static_cast<std::uint64_t>(revision))
@@ -428,6 +481,13 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
             if (previous.complete() && !settlement.founding) return false;
             if (settlement.founding && settlement.founding->revision <= previous.revision()) return false;
         }
+    for (const auto& [dock, station] : previous.board_.tradeStations())
+    {
+        const auto current = board_.tradeStations().find(dock);
+        if (current == board_.tradeStations().end() || current->second != station) return false;
+    }
+    for (const auto& [dock, station] : board_.tradeStations())
+        if (!previous.board_.tradeStations().contains(dock) && station.foundingRevision <= previous.revision()) return false;
     for (const auto& [id, ship] : previous.board_.ships())
     {
         const auto* current = board_.historicalShip(id);

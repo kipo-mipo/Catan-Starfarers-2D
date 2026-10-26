@@ -15,5 +15,5 @@ struct LocalActionContext
     std::string message(const std::string& playerName, int localPlayer) const;
 
     static LocalActionContext query(const StartingColonyDraft&, const MatchTurnController*,
-        int localPlayer, bool pending, const board::BoardTopology* = nullptr, const ResolvedMatchSetup* = nullptr);
+        int localPlayer, bool pending, const board::BoardTopology* = nullptr, std::optional<SectorContentsView> = std::nullopt);
 };

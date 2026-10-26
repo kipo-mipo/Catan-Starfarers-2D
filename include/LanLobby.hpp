@@ -41,7 +41,7 @@ public:
     void leave();
     void update(); // Nonblocking; call once per frame.
     bool startMatch(std::optional<std::uint32_t> fixedSeed = std::nullopt);
-    const std::optional<ResolvedMatchSetup>& matchSetup() const;
+    const std::optional<PublicMatchSetup>& matchSetup() const;
     const std::string& setupError() const;
     // Only the host may change settings, and only before starting a match.
     bool setSettings(const GameSettings& settings);

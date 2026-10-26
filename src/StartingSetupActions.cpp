@@ -1,4 +1,5 @@
 #include "StartingColonyDraft.hpp"
+#include "GameRules.hpp"
 #include <algorithm>
 #include <functional>
 #include <stdexcept>
@@ -227,6 +228,5 @@ bool StartingColonyDraft::applyPrivateHand(int playerId, const ResourceHand& han
 }
 int StartingColonyDraft::setupVictoryPoints(int playerId) const
 {
-    return board_.colonyCount(playerId) + 2 * board_.spaceportCount(playerId)
-        + players_.at(playerId).fameVictoryPoints();
+    return GameRules::boardVictoryPoints(board_, playerId) + players_.at(playerId).fameVictoryPoints();
 }

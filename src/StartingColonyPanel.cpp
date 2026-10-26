@@ -249,6 +249,23 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
         else if (ports && draft.spaceportRejection(lobby.localPlayerId(), node).empty())
             ring(renderer, p, 11, {97, 221, 163, 255});
     }
+    // Permanent station slots are camera-space decorations, never graph nodes.
+    for (const auto& [dock, station] : draft.boardState().tradeStations())
+    {
+        if (!lobby.matchSetup() || !lobby.matchSetup()->discovery.discovered(dock.outpostCenter)) continue;
+        const auto owner = std::find_if(roster.begin(), roster.end(), [&](const auto& p) { return p.id == station.ship.ownerPlayerId; });
+        if (owner == roster.end()) continue;
+        const auto world = BoardRenderer::stationSlotWorld(dock.outpostCenter, dock.dockIndex);
+        const auto p = camera.toScreen(world, viewport);
+        const auto edge = camera.toScreen({world.x + 0.16, world.y}, viewport);
+        const float radius = static_cast<float>(edge.x - p.x);
+        const float x = static_cast<float>(p.x), y = static_cast<float>(p.y);
+        const SDL_FRect body{x - radius, y - radius, radius * 2, radius * 2};
+        SDL_SetRenderDrawColor(renderer, owner->color.r, owner->color.g, owner->color.b, 255);
+        SDL_RenderFillRect(renderer, &body);
+        SDL_RenderLine(renderer, x - radius * 2, y, x + radius * 2, y);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255); SDL_RenderRect(renderer, &body);
+    }
     if (ships && draft.activePlayer() == local)
         for (auto node : draft.legalLaunchSites(local)) ring(renderer, point(node), 9, {97, 221, 163, 255});
     for (const auto& [id, ship] : draft.boardState().ships())

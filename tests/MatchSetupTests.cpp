@@ -201,7 +201,11 @@ void renderChecks(const board::BoardDefinition& board, const ResolvedMatchSetup&
     const SDL_FRect viewport{0, 0, 1800, 1100};
     const board::BoardTopology topology(board);
     BoardRenderer view; view.fit(topology, viewport);
-    view.render(renderer, board, topology, viewport, &setup);
+    DiscoveryState discovered(board);
+    for (const auto& sector : board.sectors) if (!discovered.discovered(sector.node))
+        discovered.reveal({sector.node, 1, 1, 1, 1, topology.nodes()[topology.findNode(sector.node)->neighbors.front()].coord});
+    const auto publicSetup = publicMatchSetup(setup, discovered);
+    view.render(renderer, board, topology, viewport, &publicSetup);
     SDL_RenderPresent(renderer);
     const auto origin = view.toScreen({0, 0}, viewport);
     const double scale = view.toScreen({1, 0}, viewport).x - origin.x;
@@ -217,7 +221,8 @@ void renderChecks(const board::BoardDefinition& board, const ResolvedMatchSetup&
             check(pixel.r == expected.r && pixel.g == expected.g && pixel.b == expected.b, "All 36 markers use their resource colors at their hex centers");
         }
     if (preview) check(SDL_SavePNG(surface, preview), "Save resolved board preview");
-    view.render(renderer, board, topology, viewport, &setup, {false});
+    const auto hidden = publicMatchSetup(setup, DiscoveryState(board));
+    view.render(renderer, board, topology, viewport, &hidden);
     SDL_RenderPresent(renderer);
     for (const auto& sector : setup.sectors)
         if (sector.type == SectorContentType::PlanetarySystem)

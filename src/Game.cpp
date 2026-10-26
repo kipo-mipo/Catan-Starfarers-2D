@@ -203,7 +203,7 @@ void Game::update(float /* deltaTime */)
     if (lobby.matchStarted() && lobby.colonyDraft())
     {
         const auto before = observer.resources().empty() ? 0 : observer.resources().front().revision;
-        observer.observe(lobby.matchId(), lobby.localPlayerId(), *lobby.colonyDraft(), lobby.turn() ? &*lobby.turn() : nullptr);
+        observer.observe(lobby.matchId(), lobby.localPlayerId(), *lobby.colonyDraft(), lobby.turn() ? &*lobby.turn() : nullptr, lobby.matchSetup() ? &*lobby.matchSetup() : nullptr);
         if (!observer.resources().empty() && observer.resources().front().revision != before) resourceHistoryIndex = 0;
     }
     startButton.setVisible(lobby.canStart());
@@ -305,7 +305,8 @@ void Game::renderMatch()
         wrappedText(renderer, "Board: " + data->definition.name, 520, 40, 90, 2);
         SDL_RenderDebugText(renderer, 520, 85, "Middle drag: pan | Wheel: zoom | Fit Board: reset view");
         boardRenderer.render(renderer, data->definition, data->topology, boardViewport,
-                             lobby.matchSetup() ? &*lobby.matchSetup() : nullptr);
+                             lobby.matchSetup() ? &*lobby.matchSetup() : nullptr,
+                             {lobby.colonyDraft() ? lobby.colonyDraft()->revision() : 0});
         colonyPanel.render(renderer, lobby, boardRenderer, boardViewport, !turnPanel.selectingShips(lobby) && !turnPanel.selectingFlight(lobby));
         turnPanel.render(renderer, lobby);
         turnPanel.renderConstructionSites(renderer, lobby, boardRenderer, boardViewport);
