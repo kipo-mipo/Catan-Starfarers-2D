@@ -6,9 +6,9 @@
 #include "DiscoveryState.hpp"
 
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
-enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete };
+enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete, GalacticRelief };
 enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, FinishFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip,
-    ShakeMothership, SkipEncounterForTesting, MoveShip, FoundColony, StopShip };
+    ShakeMothership, SkipEncounterForTesting, MoveShip, FoundColony, StopShip, ClaimFriendshipCard, BuyFame, HelpingHand, ChooseRelief };
 struct TurnRequest
 {
     TurnAction action = TurnAction::Roll;
@@ -18,6 +18,9 @@ struct TurnRequest
     std::optional<ShipUpgrade> upgrade;
     std::optional<ShipBuildRequest> shipBuild;
     std::optional<ShipMoveRequest> shipMove;
+    std::optional<FriendshipCardId> friendshipCard;
+    std::vector<int> helpingTargets;
+    std::optional<ResourceCard> reliefResource; // Absent means decline.
     std::optional<std::uint32_t> foundingShip; // Ship-only decision: FoundColony or StopShip.
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
@@ -27,7 +30,8 @@ TurnRequest readTurnRequest(std::istream&);
 enum class TradingPermission { SupplyAndPlayers, SupplyOnly };
 struct ProductionReport
 {
-    std::map<int, ResourceHand> claims, awarded;
+    std::map<int, ResourceHand> claims, awarded, friendshipBonuses;
+    std::map<int, int> relief; // 0 pending, 1 received, 2 declined / empty supply.
     ResourceHand shortages{};
     std::map<int, int> reserveCards, discarded;
     int stolenFrom = 0;
@@ -41,6 +45,14 @@ ProductionReport calculateProduction(const board::BoardTopology&, const PublicMa
     int productionTurn = 1000001);
 int reserveEntitlement(int victoryPoints);
 
+enum class FriendshipUse { Goods, Fame, Helping, Relief };
+struct FriendshipUsage {
+    std::array<int,4> count{}, turn{};
+    std::array<std::uint64_t,4> revision{};
+    std::vector<int> helpingTargets; // Public identities, never resource types.
+    bool operator==(const FriendshipUsage&) const = default;
+};
+
 // Contains turn decisions and public results, never a second inventory or board.
 // Only host instances call apply(). Replicas read complete public snapshots.
 class MatchTurnController
@@ -51,6 +63,8 @@ public:
     int pilot1() const { return order_[(number_ - 1) % order_.size()]; }
     int pilot2() const { return order_.size() >= 5 ? order_[(number_ + 2) % order_.size()] : 0; }
     int decisionPlayer() const;
+    // Victory is checked only during the player's own pilot opportunity.
+    int winner(const StartingColonyDraft& state) const;
     TurnPhase phase() const { return phase_; }
     ProductionStep step() const { return step_; }
     TradingPermission tradingPermission() const;
@@ -61,6 +75,13 @@ public:
     const std::map<int, int>& pendingDiscards() const { return discards_; }
     const ProductionReport& report() const { return report_; }
     const std::string& explanation() const { return explanation_; }
+    std::optional<FriendshipCardEntitlement> pendingFriendship(const StartingColonyDraft&) const;
+    const std::map<int, FriendshipUsage>& friendshipUsage() const { return friendshipUsage_; }
+    bool used(int player, FriendshipUse) const;
+    int tradeRate(const StartingColonyDraft&, int player, ResourceCard) const;
+    std::string fameRejection(const StartingColonyDraft&, int player) const;
+    std::vector<int> helpingTargets(const StartingColonyDraft&, int player) const;
+    std::uint64_t cardActionCount(const BoardState&) const;
     bool mayAdvance() const { return phase_ == TurnPhase::TradeAndBuild || phase_ == TurnPhase::Flight; }
     bool apply(TurnAction, int sender, int target, const ResourceHand& discard,
         StartingColonyDraft&, HostResourceReserve&, const board::BoardTopology&, SectorContentsView, std::string& error);
@@ -90,6 +111,11 @@ public:
     bool extends(const MatchTurnController&, const StartingColonyDraft& state, const StartingColonyDraft& previousState) const;
 private:
     friend struct FlightTestAccess;
+    std::map<int, FriendshipUsage> friendshipUsage_;
+    void recordUse(int player, FriendshipUse, std::uint64_t revision);
+    void applyFriendship(const TurnRequest&, int, StartingColonyDraft&, HostResourceReserve&);
+    void writeFriendship(std::ostream&) const;
+    void readFriendship(std::istream&, const StartingColonyDraft&);
     std::vector<int> order_;
     std::mt19937 dice_;
     std::mt19937 flightRandom_;
@@ -97,7 +123,10 @@ private:
     std::map<std::uint32_t, int> pendingFounding_; // Ship -> turn it arrived at its current colony site.
     std::uint64_t flightActions_ = 0; // Shakes, encounter skips and moves; never paid transactions.
     std::uint64_t currentFlightActions() const;
-    void applyFlight(const TurnRequest&, int, StartingColonyDraft&, const board::BoardTopology&, SectorContentsView, DiscoveryState* = nullptr, const ResolvedMatchSetup* = nullptr);
+    void applyFlight(const TurnRequest&, int, StartingColonyDraft&, HostResourceReserve&, const board::BoardTopology&, SectorContentsView, DiscoveryState* = nullptr, const ResolvedMatchSetup* = nullptr);
+    void liberateAt(board::VertexCoord, const Ship&, StartingColonyDraft&, HostResourceReserve&,
+        const board::BoardTopology&, SectorContentsView);
+    bool validLiberations(const StartingColonyDraft&, const board::BoardTopology&, SectorContentsView) const;
     void writeFlight(std::ostream&) const;
     void readFlight(std::istream&, const StartingColonyDraft&);
     int number_ = 1, die1_ = 0, die2_ = 0, pilotStage_ = 0;

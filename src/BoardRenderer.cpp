@@ -269,7 +269,24 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
                 const auto position = point(toScreen(hexCenter, viewport));
                 const float radius = static_cast<float>(scale_ * 0.55);
                 circle(renderer, position, radius, resourceColor(planet.resource));
-                if (scale_ >= 15) label(renderer, position, discLabel(planet.disc), {255, 255, 255, 255});
+                const auto* liberated = presentation.state ? presentation.state->liberation(planet.hex) : nullptr;
+                const bool ice = !liberated && std::holds_alternative<IcePlanetDisc>(planet.disc.content);
+                const bool pirate = !liberated && std::holds_alternative<PirateBaseDisc>(planet.disc.content);
+                if (ice || pirate)
+                {
+                    circle(renderer, position, radius * 0.8f, ice ? SDL_Color{115, 200, 235, 255} : SDL_Color{105, 25, 40, 255});
+                    color(renderer, ice ? SDL_Color{220, 250, 255, 255} : SDL_Color{255, 110, 100, 255});
+                    ring(renderer, position, radius);
+                    // A small snowflake / crossed cannon barrels above the token.
+                    const float y = position.y - radius * 0.52f, d = radius * 0.18f;
+                    SDL_RenderLine(renderer, position.x-d, y-d, position.x+d, y+d);
+                    SDL_RenderLine(renderer, position.x-d, y+d, position.x+d, y-d);
+                    if (ice) SDL_RenderLine(renderer, position.x, y-d*1.4f, position.x, y+d*1.4f);
+                }
+                if (liberated && liberated->revision == presentation.highlightRevision)
+                { color(renderer, {255,220,80,255}); ring(renderer, position, radius * 1.15f); }
+                if (scale_ >= 15) label(renderer, position, discLabel(liberated ? liberated->production : planet.disc),
+                    {255, 255, 255, 255});
             }
             if (scale_ >= 15)
             {

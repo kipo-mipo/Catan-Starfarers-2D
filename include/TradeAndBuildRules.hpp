@@ -18,9 +18,10 @@ bool validResource(ResourceCard);
 bool validUpgrade(ShipUpgrade);
 const char* resourceName(ResourceCard);
 const char* upgradeName(ShipUpgrade);
-int supplyTradeRate(ResourceCard); // Zero for an invalid enum.
+int supplyTradeRate(ResourceCard);
+int supplyTradeRate(ResourceCard, const BoardState&, int player, bool goodsUsed); // Zero for an invalid enum.
 UpgradeCost upgradeCost(ShipUpgrade); // Throws for an invalid enum.
-std::string supplyTradeRejection(SupplyTrade, const ResourceHand&, const ResourceHand& supply);
+std::string supplyTradeRejection(SupplyTrade, const ResourceHand&, const ResourceHand& supply, int rate = 0);
 std::string upgradePurchaseRejection(ShipUpgrade, const ResourceHand&, const MatchPlayerState&);
 
 struct ShipBuildRequest

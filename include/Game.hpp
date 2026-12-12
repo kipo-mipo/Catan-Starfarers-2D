@@ -35,6 +35,8 @@ private:
     void render();
     void renderMatch();
     void renderUpdates();
+    void renderPlanetInfo();
+    std::optional<BoardPoint> planetPointer;
 
     bool running = false;
 

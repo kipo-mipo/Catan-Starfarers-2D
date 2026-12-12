@@ -85,6 +85,39 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
                     add(station.ship.ownerPlayerId, station.civilization + " outpost is full (5/5).");
                 add(station.ship.ownerPlayerId, "established " + station.civilization + " station.");
             }
+        for (const auto& [dock, station] : board.tradeStations()) if (station.friendshipCard) {
+            const auto old=board_.tradeStations().find(dock);
+            if(old==board_.tradeStations().end() || !old->second.friendshipCard)
+                add(station.ship.ownerPlayerId,"claimed " + std::string(FriendshipCardRules::definition(*station.friendshipCard)->name) + ".");
+        }
+        for (const auto& [id,player] : state.players()) {
+            const int bonus=FriendshipCardRules::speedBonus(board,id);
+            if(bonus>FriendshipCardRules::speedBonus(board_,id)) add(id,"Scientist speed bonus is now +"+std::to_string(bonus)+".");
+            if(turn && turn_) {
+                const auto get=[id](const auto& t) { const auto it=t.friendshipUsage().find(id); return it==t.friendshipUsage().end()?FriendshipUsage{}:it->second; };
+                const auto now=get(*turn), old=get(*turn_);
+                if(now.count[0]>old.count[0]) add(id,"completed Merchant Goods 1:1 exchange.");
+                if(now.count[1]>old.count[1]) add(id,"purchased a fame medal piece.");
+                if(now.count[2]>old.count[2]) add(id,"used A Helping Hand.");
+                if(now.count[3]>old.count[3]) add(id,"resolved Galactic Relief.");
+            }
+        }
+        if(turn && turn->total() && (!turn_ || turn_->turnNumber()!=turn->turnNumber() || !turn_->total()))
+            for(const auto& [id,bonuses]:turn->report().friendshipBonuses) for(int i=0;i<5;++i)
+                if(bonuses[i] && !turn->report().shortages[i]) add(id,"received +1 " + std::string(resourceName(static_cast<ResourceCard>(i))) + " from Green Folk.");
+        if(consecutive && turn && turn_ && turn->transactionCount()>turn_->transactionCount()) {
+            const int actor=turn_->decisionPlayer();
+            if(actor && state.players().at(actor).equipment==players_.at(actor).equipment && board.shipHistory().size()==board_.shipHistory().size()) {
+                // A single accepted supply exchange has one positive payment pile.
+                // Use public pile changes; never inspect another player's hand.
+                bool merchantRate=false;
+                for(int i=0;i<5;++i) {
+                    const int payment=turn->supply()[i]-turn_->supply()[i];
+                    if(payment>0 && payment<supplyTradeRate(static_cast<ResourceCard>(i))) merchantRate=true;
+                }
+                add(actor,merchantRate ? "completed a Merchant improved-rate exchange." : "completed a supply exchange.");
+            }
+        }
         const auto oldMarkers = board_.friendshipMarkers();
         for (const auto& [civilization, owner] : board.friendshipMarkers())
         {
@@ -121,6 +154,13 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             // Keep the discovery summary visible at the top of the compact feed.
             add(record.player, description + " (ship #" + std::to_string(record.ship) + ").");
         }
+    // After discovery messages so the completed transition stays visible at the top.
+    if (view) for (const auto& sector : view->sectors) for (const auto& planet : sector.planets)
+        if (const auto* record = board.liberation(planet.hex); record && !board_.liberation(planet.hex))
+            add(record->player, std::holds_alternative<IcePlanetDisc>(planet.disc.content)
+                ? "terraformed ice (+1 permanent VP)." : "defeated pirates (+1 permanent VP).");
+    if (turn && turn->winner(state))
+        add(turn->winner(state), "won the game!");
     match_ = match; local_ = local; revision_ = state.revision();
     hand_ = hand ? std::optional{*hand} : std::nullopt;
     board_ = board; players_ = state.players();

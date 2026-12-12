@@ -55,5 +55,6 @@ int GameRules::settlementVictoryPoints(const BoardState& board, int playerId)
 
 int GameRules::boardVictoryPoints(const BoardState& board, int playerId)
 {
-    return settlementVictoryPoints(board, playerId) + board.friendshipVictoryPoints(playerId);
+    return settlementVictoryPoints(board, playerId) + board.friendshipVictoryPoints(playerId)
+        + board.liberationVictoryPoints(playerId);
 }

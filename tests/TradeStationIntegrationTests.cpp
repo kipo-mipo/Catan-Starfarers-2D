@@ -211,8 +211,13 @@ struct GameBoardIntegrationTest
                         clickNode(waiting, *target);
                         for (Game* screen : {&host,&client})
                         {
-                            check(screen->lobby.colonyDraft()->setupVictoryPoints(first) == initialPoints + (established < 3 ? 2 : 0)
-                                && screen->lobby.colonyDraft()->setupVictoryPoints(second) == initialPoints + (established < 3 ? 0 : 2), "Public scores include exactly one marker");
+                            // Ships may now earn permanent medals while travelling to an
+                            // outpost. Keep this assertion specific to the marker transfer.
+                            check(screen->lobby.colonyDraft()->setupVictoryPoints(first)
+                                    == initialPoints + board.liberationVictoryPoints(first) + (established < 3 ? 2 : 0)
+                                && screen->lobby.colonyDraft()->setupVictoryPoints(second)
+                                    == initialPoints + board.liberationVictoryPoints(second) + (established < 3 ? 0 : 2),
+                                "Public scores include permanent medals and exactly one friendship marker");
                             const auto activity = screen->observer.activity();
                             check(std::any_of(activity.begin(), activity.end(), [](const auto& e) { return e.description.find("station.") != std::string::npos; }), "Both observers announce station");
                             screen->render(); auto* image = SDL_RenderReadPixels(screen->renderer, nullptr);
@@ -252,6 +257,29 @@ struct GameBoardIntegrationTest
                                 screen->boardRenderer.fit(topology,Game::boardViewport);
                             }
                         }
+                        game.update(0.016f); waiting.update(0.016f);
+                        check(game.turnPanel.context(game.lobby).friendshipChoice,"Founder sees mandatory card controls");
+                        check(!waiting.turnPanel.context(waiting.lobby).friendshipChoice,"Waiting player cannot claim");
+                        check(!game.turnPanel.action_.isVisible(),"Cannot finish Flight before choosing");
+                        const auto choiceRevision=game.lobby.colonyDraft()->revision();
+                        click(game,200,461);
+                        check(game.lobby.colonyDraft()->revision()==choiceRevision && game.turnPanel.confirmCard_.isVisible(),"Selection is local until confirmed");
+                        game.render(); auto* previewImage=SDL_RenderReadPixels(game.renderer,nullptr);
+                        check(previewImage && SDL_SavePNG(previewImage,(preview.string()+"-friendship.png").c_str()),"Save card choice screenshot"); SDL_DestroySurface(previewImage);
+                        click(game,200,618);
+                        pump([&]{return host.lobby.colonyDraft()->revision()==choiceRevision+1 && client.lobby.colonyDraft()->revision()==choiceRevision+1;});
+                        check(host.lobby.colonyDraft()->boardState()==client.lobby.colonyDraft()->boardState(),"Physical card claim synchronized");
+                        check(!game.lobby.turn()->pendingFriendship(*game.lobby.colonyDraft()),"Card choice releases Flight");
+                        check(game.turnPanel.feedback_.find("Claimed:")!=std::string::npos,"Accepted card choice replaces pending feedback");
+                        click(game,380,45);
+                        check(game.turnPanel.cardsView_ && game.turnPanel.collectionView_,"Public collection opens after claim");
+                        const auto collection=game.turnPanel.friendshipLines(game.lobby);
+                        check(std::any_of(collection.begin(),collection.end(),[](const auto& line){return line.find("Exchange")!=std::string::npos;}),"Owned card names are inspectable");
+                        game.render(); previewImage=SDL_RenderReadPixels(game.renderer,nullptr);
+                        check(previewImage && SDL_SavePNG(previewImage,(preview.string()+"-collection.png").c_str()),"Save public card collection screenshot"); SDL_DestroySurface(previewImage);
+                        click(game,380,45);
+                        check(!game.turnPanel.cardsView_,"Return to normal Flight controls");
+
                         break;
                     }
                 }

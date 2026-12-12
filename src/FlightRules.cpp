@@ -19,7 +19,7 @@ bool FlightState::moved(std::uint32_t id) const
 {
     if (stopped.contains(id)) return true;
     for (auto it = moves.rbegin(); it != moves.rend(); ++it)
-        if (it->shipId == id) return !it->interrupted || spent(id) >= speeds.at(it->pilot);
+        if (it->shipId == id) return !it->interrupted || spent(id) >= it->speed;
     return false;
 }
 const char* movementBallName(MovementBall ball)
@@ -49,7 +49,7 @@ MothershipResult shakeMothership(std::mt19937& random)
 }
 int effectiveShipSpeed(int base, const MatchPlayerState& player)
 {
-    // TODO: add Scientist friendship speed here when friendship cards exist.
+    // Physical contribution. The controller adds revision-aware Scientist bonuses.
     return base + player.equipment[static_cast<int>(ShipUpgrade::Booster)];
 }
 FlightRules::FlightRules(const board::BoardTopology& topology, SectorContentsView setup) : topology_(topology), setup_(setup)
@@ -98,12 +98,21 @@ std::string FlightRules::foundingRejection(const Ship& ship, const StartingColon
         if (std::find(node->hexes.begin(), node->hexes.end(), planet.hex) != node->hexes.end())
         {
             ++adjacent;
+            if (state.boardState().liberation(planet.hex)) continue;
             if (std::holds_alternative<PirateBaseDisc>(planet.disc.content))
                 return "Cannot found: an adjacent planet has a pirate base.";
             if (std::holds_alternative<IcePlanetDisc>(planet.disc.content))
                 return "Cannot found: an adjacent planet is an ice planet.";
         }
     if (adjacent != 2) return "Colony site must touch two planets of the same system.";
+    // Custom boards may put a third planet from another system at this vertex.
+    for (const auto& sector : setup_.sectors) for (const auto& planet : sector.planets)
+        if (std::find(node->hexes.begin(), node->hexes.end(), planet.hex) != node->hexes.end()
+            && !state.boardState().liberation(planet.hex))
+        {
+            if (std::holds_alternative<PirateBaseDisc>(planet.disc.content)) return "Cannot found: an adjacent planet has a pirate base.";
+            if (std::holds_alternative<IcePlanetDisc>(planet.disc.content)) return "Cannot found: an adjacent planet is an ice planet.";
+        }
     if (state.order().size() == 3)
     {
         int colonies = 0;

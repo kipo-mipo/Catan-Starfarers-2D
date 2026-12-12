@@ -98,6 +98,8 @@ void Game::handleEvents()
 
         // Keep hit testing aligned with rendering on high-DPI displays.
         if (!SDL_ConvertEventToRenderCoordinates(renderer, &event)) continue;
+        if (event.type == SDL_EVENT_MOUSE_MOTION) planetPointer = BoardPoint{event.motion.x, event.motion.y};
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) planetPointer.reset();
         const auto state = lobby.state();
         const bool canEditSettings = state == LanLobby::State::Hosting && !lobby.matchStarted();
         settingsButton.setVisible(canEditSettings);
@@ -306,11 +308,13 @@ void Game::renderMatch()
         SDL_RenderDebugText(renderer, 520, 85, "Middle drag: pan | Wheel: zoom | Fit Board: reset view");
         boardRenderer.render(renderer, data->definition, data->topology, boardViewport,
                              lobby.matchSetup() ? &*lobby.matchSetup() : nullptr,
-                             {lobby.colonyDraft() ? lobby.colonyDraft()->revision() : 0});
+                             {lobby.colonyDraft() ? lobby.colonyDraft()->revision() : 0,
+                              lobby.colonyDraft() ? &lobby.colonyDraft()->boardState() : nullptr});
         colonyPanel.render(renderer, lobby, boardRenderer, boardViewport, !turnPanel.selectingShips(lobby) && !turnPanel.selectingFlight(lobby));
         turnPanel.render(renderer, lobby);
         turnPanel.renderConstructionSites(renderer, lobby, boardRenderer, boardViewport);
         renderUpdates();
+        renderPlanetInfo();
         fitButton.render(renderer);
     }
     else
@@ -324,6 +328,54 @@ void Game::renderMatch()
     }
     leaveButton.render(renderer);
     quitButton.render(renderer);
+}
+
+void Game::renderPlanetInfo()
+{
+    if (!planetPointer || !lobby.matchSetup() || !lobby.colonyDraft()) return;
+    const SDL_FPoint pointer{static_cast<float>(planetPointer->x), static_cast<float>(planetPointer->y)};
+    if (!SDL_PointInRectFloat(&pointer, &boardViewport)) return;
+    const auto world = boardRenderer.toWorld(*planetPointer, boardViewport);
+    const auto& state = *lobby.colonyDraft();
+    for (const auto& sector : lobby.matchSetup()->sectors) for (const auto& planet : sector.planets)
+    {
+        const auto center = BoardRenderer::world({2 * planet.hex.q + planet.hex.r, 3 * planet.hex.r});
+        const auto dx = world.x - center.x, dy = world.y - center.y;
+        if (dx * dx + dy * dy > 0.55 * 0.55) continue;
+        const auto* ice = std::get_if<IcePlanetDisc>(&planet.disc.content);
+        const auto* pirate = std::get_if<PirateBaseDisc>(&planet.disc.content);
+        if (!ice && !pirate) return;
+        const auto* record = state.boardState().liberation(planet.hex);
+        const auto& player = state.players().at(lobby.localPlayerId());
+        const int physical = player.equipment[static_cast<int>(ice ? ShipUpgrade::Freightpod : ShipUpgrade::Cannon)];
+        const int bonus = ice ? 0 : FriendshipCardRules::cannonBonus(state.boardState(), player.playerId);
+        const int required = ice ? ice->requirement : pirate->cannonStrength;
+        std::vector<std::string> lines;
+        lines.push_back(std::string(ice ? "ICE PLANET" : "PIRATE BASE") + " | "
+            + resourceName(static_cast<ResourceCard>(planet.resource)) + " (" + std::to_string(planet.hex.q) + "," + std::to_string(planet.hex.r) + ")");
+        if (record)
+        {
+            lines.push_back("Liberated | Production: " + discLabel(record->production));
+            lines.push_back("Permanent medal: Player " + std::to_string(record->player) + " (+1 VP)");
+            lines.push_back("Any eligible player may colonize.");
+        }
+        else
+        {
+            lines.push_back(std::string(ice ? "Freight pods" : "Cannons") + " required: " + std::to_string(required)
+                + " | Yours: " + std::to_string(physical) + (bonus ? " + " + std::to_string(bonus) + " card" : ""));
+            lines.push_back(physical + bonus >= required ? "Requirements met | Reward: 1 permanent VP" : "Insufficient upgrades | Reward: 1 permanent VP");
+            lines.push_back("Move a ship to an adjacent node to liberate.");
+            lines.push_back("No production or adjacent colonies until freed.");
+        }
+        const float boxX = pointer.x < 880 ? 826.0f : 510.0f;
+        const float boxY = pointer.y < 305 ? 400.0f : 116.0f;
+        const SDL_FRect box{boxX, boxY, 424, 94};
+        SDL_SetRenderDrawColor(renderer, 18, 27, 42, 245); SDL_RenderFillRect(renderer, &box);
+        SDL_SetRenderDrawColor(renderer, ice ? 160 : 255, ice ? 225 : 160, ice ? 255 : 145, 255);
+        for (std::size_t i = 0; i < lines.size(); ++i)
+            SDL_RenderDebugText(renderer, boxX + 8, boxY + 8 + static_cast<float>(i) * 16, lines[i].c_str());
+        return;
+    }
 }
 
 void Game::renderUpdates()
@@ -363,7 +415,7 @@ void Game::renderUpdates()
         SDL_RenderDebugText(renderer, 510, 681, "Wheel here: recent resource history");
     }
     SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
-    SDL_RenderDebugText(renderer, 838, 518, "PLAYER     Cards VP B/P/C Ship Col Port Fame");
+    SDL_RenderDebugText(renderer, 838, 518, "PLAYER     Cards VP B/P/C Ship Col Port F L");
     for (std::size_t i = 0; i < roster.size(); ++i)
     {
         const auto& identity = roster[i]; const auto& p = state.players().at(identity.id);
@@ -373,7 +425,8 @@ void Game::renderUpdates()
             + "   " + std::to_string(state.boardState().shipCount(identity.id))
             + "   " + std::to_string(state.boardState().colonyCount(identity.id))
             + "   " + std::to_string(state.boardState().spaceportCount(identity.id))
-            + "   " + std::to_string(p.fameMedalPieces);
+            + "   " + std::to_string(p.fameMedalPieces)
+            + " " + std::to_string(state.boardState().liberationVictoryPoints(identity.id));
         if (observer.changedPlayers().contains(identity.id))
         {
             const SDL_FRect row{835, 533 + static_cast<float>(i) * 15, 420, 15};
@@ -383,7 +436,7 @@ void Game::renderUpdates()
         SDL_RenderDebugText(renderer, 838, 536 + static_cast<float>(i) * 15, label.c_str());
     }
     SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
-    SDL_RenderDebugText(renderer, 838, 635, "RECENT PUBLIC ACTIVITY");
+    SDL_RenderDebugText(renderer, 838, 635, "PUBLIC ACTIVITY | L = liberation medals");
     int row = 0;
     for (const auto& event : observer.activity())
     {

@@ -1,5 +1,9 @@
 # Explorer Variant discovery (CSF16)
 
+Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
+Liberation, permanent medals, reserve number discs, and match victory are now implemented.
+The earlier milestone notes below retain their historical scope.
+
 The included 2019 almanac's Discover and Set-up, Variable entries are the rules
 source. Starting systems are public. Other sectors show only the board-defined
 footprint and one/two-star back until a Colony Ship or Trade Ship arrives at a

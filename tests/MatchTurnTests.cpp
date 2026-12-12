@@ -293,7 +293,9 @@ void transactions(const board::BoardDefinition& board, ResolvedMatchSetup setup)
         check(checked,"Fixture includes an unaffordable upgrade");
         for(const auto suffix : {" 1 0", " 0 1", " -1 0", " 2147483648 0", " 20000000 20000000"})
         {
-            auto data=wire(turn); data=data.substr(0,data.rfind(' ',data.rfind(' ')-1))+suffix;
+            auto data=wire(turn); const auto start=data.rfind('"')+1;
+            const auto first=data.find(' ',start+1), end=data.find(' ',first+1);
+            data=data.substr(0,start)+suffix+data.substr(end);
             bool rejected=false; try { std::istringstream in(data); MatchTurnController::read(in,state); } catch(const std::exception&) { rejected=true; }
             check(rejected,"Invalid transaction counters rejected");
         }

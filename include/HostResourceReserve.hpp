@@ -1,5 +1,6 @@
 #pragma once
 #include "MatchPlayerState.hpp"
+#include "SectorCatalog.hpp"
 #include <optional>
 #include <random>
 #include <vector>
@@ -8,7 +9,11 @@
 class HostResourceReserve
 {
 public:
-    explicit HostResourceReserve(int playerCount, std::optional<std::uint32_t> privateSeed = std::nullopt);
+    explicit HostResourceReserve(int playerCount, std::optional<std::uint32_t> privateSeed = std::nullopt,
+        std::vector<NumberDisc> productionTokens = baseProductionTokens());
+    static std::vector<NumberDisc> baseProductionTokens();
+    NumberDisc drawProductionToken();
+    std::size_t productionTokensRemaining() const { return productionTokens_.size(); }
     static std::optional<std::uint32_t> seedFromEnvironment();
     ResourceHand drawStartingHand();
     const ResourceHand& supply() const { return supply_; }
@@ -20,6 +25,7 @@ public:
 private:
     std::mt19937 random_;
     std::vector<ResourceCard> cards_;
+    std::vector<NumberDisc> productionTokens_;
     ResourceHand supply_{};
     int refillCount_ = 8;
     int physicalCount_ = 20;

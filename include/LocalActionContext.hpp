@@ -8,6 +8,7 @@ struct LocalActionContext
     int decisionPlayer = 0;
     bool pending = false;
     bool setupPlacement = false, setupShips = false, setupBonus = false;
+    bool friendshipChoice = false, relief = false;
     bool roll = false, discard = false, steal = false, tradeAndBuild = false;
     bool shake = false, encounter = false, movement = false, finishFlight = false;
     std::string activity;

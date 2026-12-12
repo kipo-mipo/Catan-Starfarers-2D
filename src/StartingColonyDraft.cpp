@@ -1,3 +1,4 @@
+#include "FlightRules.hpp"
 #include "StartingColonyDraft.hpp"
 #include "GameRules.hpp"
 #include <algorithm>
@@ -167,7 +168,8 @@ void StartingColonyDraft::write(std::ostream& output) const
     for (const auto& [dock, station] : board_.tradeStations())
         output << ' ' << station.ship.id << ' ' << dock.outpostCenter.x << ' ' << dock.outpostCenter.y
             << ' ' << dock.dockIndex << ' ' << std::quoted(station.civilization) << ' ' << station.foundedTurn
-            << ' ' << station.foundingRevision << ' ' << station.freightPodsAtFounding << ' ' << station.friendshipCardClaimed;
+            << ' ' << station.foundingRevision << ' ' << station.freightPodsAtFounding << ' ' << station.friendshipCardClaimed
+            << ' ' << (station.friendshipCard ? static_cast<int>(*station.friendshipCard) : -1) << ' ' << station.claimRevision;
     output << ' ' << std::count_if(history.begin(), history.end(), [](const Ship& ship) { return ship.lastFlight.has_value(); });
     for (const auto& ship : history) if (ship.lastFlight)
     {
@@ -176,6 +178,13 @@ void StartingColonyDraft::write(std::ostream& output) const
             << ' ' << f.revision << ' ' << f.path.size();
         for (auto node : f.path) output << ' ' << node.x << ' ' << node.y;
     }
+    output << ' ' << board_.liberations().size();
+    for (const auto& [hex, record] : board_.liberations())
+        output << ' ' << hex.q << ' ' << hex.r << ' ' << record.player << ' ' << record.ship
+            << ' ' << record.turn << ' ' << record.revision << ' ' << record.reached.x << ' ' << record.reached.y
+            << ' ' << record.strength << ' ' << record.production.sourceIndex
+            << ' ' << std::get<ProductionDisc>(record.production.content).rolls.front();
+
 }
 StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::BoardDefinition& board,
     const StartingPlacementResult& plan, const std::vector<int>& roster, const GameSettings& settings, bool deferFlightOccupancy)
@@ -287,9 +296,10 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
         }
         int cards = -1, fame = -1;
         if (!(input >> cards >> fame) || cards < 0 || cards > (count <= 4 ? 100 : 140)
-            || (!turns && cards != player.resourceCount) || fame != player.fameMedalPieces)
+            || (!turns && cards != player.resourceCount) || fame < player.fameMedalPieces || fame > player.fameMedalPieces + 1000000
+            || (!turns && fame != player.fameMedalPieces))
             throw std::runtime_error("Invalid public starting grants.");
-        player.resourceCount = cards;
+        player.resourceCount = cards; player.fameMedalPieces = fame;
     }
     int foundings = -1;
     if (!(input >> foundings) || foundings < 0 || foundings > count * colonyStock || (!granted && foundings))
@@ -315,21 +325,32 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     if (!(input >> stations) || stations < 0 || stations > count * tradeStationStock || (!granted && stations))
         throw std::runtime_error("Invalid station count.");
     std::map<std::string, board::VertexCoord> civilizations;
+    std::set<FriendshipCardId> claimedCards;
     for (int i = 0; i < stations; ++i)
     {
-        int id = 0, claimed = -1; TradeStationDock dock; TradeStation station;
+        int id = 0, claimed = -1, card = -1; TradeStationDock dock; TradeStation station;
+        std::int64_t claimRevision = 0;
         std::int64_t rev = 0;
         if (!(input >> id >> dock.outpostCenter.x >> dock.outpostCenter.y >> dock.dockIndex
-            >> std::quoted(station.civilization) >> station.foundedTurn >> rev >> station.freightPodsAtFounding >> claimed)
+            >> std::quoted(station.civilization) >> station.foundedTurn >> rev >> station.freightPodsAtFounding >> claimed >> card >> claimRevision)
             || id < 1 || id > ships || dock.dockIndex < 0 || dock.dockIndex >= stationDockCount
             || !result.isCenter(dock.outpostCenter) || !result.nodes_.contains(dock.outpostCenter)
-            || station.civilization.empty() || station.civilization.size() > 64 || claimed != 0
+            || station.civilization.empty() || station.civilization.size() > 64 || claimed < 0 || claimed > 1
             || station.foundedTurn < 1 || station.foundedTurn > 1000000
             || rev <= static_cast<std::int64_t>(setupRevision) || rev > revision
             || station.freightPodsAtFounding < 1 || station.freightPodsAtFounding > 5
             || !retired.insert(id).second || !foundingRevisions.insert(rev).second)
             throw std::runtime_error("Invalid Trade Station founding.");
         station.ship = receivedShips[id - 1]; station.foundingRevision = static_cast<std::uint64_t>(rev);
+        station.friendshipCardClaimed = claimed != 0;
+        if (claimed) {
+            const auto* definition = FriendshipCardRules::definition(static_cast<FriendshipCardId>(card));
+            if (!definition || definition->civilization != station.civilization || claimRevision != rev + 1
+                || claimRevision > revision || !claimedCards.insert(definition->id).second
+                || !foundingRevisions.insert(claimRevision).second) throw std::runtime_error("Invalid Friendship Card claim.");
+            station.friendshipCard = definition->id; station.claimRevision = claimRevision;
+        } else if (card != -1 || claimRevision != 0) throw std::runtime_error("Unexpected card claim.");
+
         if (station.ship.type != ShipType::Trade || station.ship.position != dock.outpostCenter
             || station.ship.builtTurn > station.foundedTurn || station.ship.builtRevision >= station.foundingRevision
             || !result.board_.tradeStations_.emplace(dock, station).second)
@@ -346,7 +367,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
         std::int64_t rev = 0;
         if (!(input >> id >> flight.start.x >> flight.start.y >> flight.turn >> flight.speed >> rev >> steps)
             || id < 1 || id > ships || receivedShips[id - 1].lastFlight || !result.nodes_.contains(flight.start)
-            || flight.turn < 1 || flight.turn > 1000000 || flight.speed < 3 || flight.speed > 11
+            || flight.turn < 1 || flight.turn > 1000000 || flight.speed < 3 || flight.speed > maximumFlightSpeed
             || steps < 1 || steps > flight.speed || rev <= static_cast<std::int64_t>(setupRevision) || rev > revision)
             throw std::runtime_error("Invalid arrival proof.");
         flight.revision = static_cast<std::uint64_t>(rev);
@@ -443,6 +464,25 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     if (granted && revision > static_cast<int>(result.revision())) result.revision_ = revision;
     if (phase != static_cast<int>(result.phase_) || active != result.activePlayer() || result.revision() != static_cast<std::uint64_t>(revision))
         throw std::runtime_error("Invalid setup phase or active player.");
+
+    int liberated = -1;
+    if (!(input >> liberated) || liberated < 0 || liberated > 64 || (liberated && !granted))
+        throw std::runtime_error("Invalid liberation count.");
+    std::set<int> usedTokens;
+    for (int i = 0; i < liberated; ++i)
+    {
+        board::HexCoord hex; PlanetLiberation record; int token = -1, roll = 0;
+        if (!(input >> hex.q >> hex.r >> record.player >> record.ship >> record.turn >> record.revision
+            >> record.reached.x >> record.reached.y >> record.strength >> token >> roll)
+            || !result.players_.contains(record.player) || !result.board_.historicalShip(record.ship)
+            || record.turn < 1 || record.turn > 1000000 || record.revision <= setupRevision || record.revision > result.revision()
+            || !result.nodes_.contains(record.reached) || record.strength < 1 || record.strength > 12
+            || token < 0 || token >= 64 || !usedTokens.insert(token).second || roll < 2 || roll > 12 || roll == 7)
+            throw std::runtime_error("Invalid liberation record.");
+        record.production = {DiscPool::Reserve, token, ProductionDisc{{roll}}};
+        if (!result.board_.liberations_.emplace(hex, record).second)
+            throw std::runtime_error("Duplicate liberated planet.");
+    }
     std::string extra;
     if (input >> extra) throw std::runtime_error("Unexpected draft data.");
     return result;
@@ -467,6 +507,11 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
         || centers_ != previous.centers_ || launchSites_ != previous.launchSites_
         || revision() < previous.revision() || phase_ < previous.phase_ || board_.nextShipId() < previous.board_.nextShipId())
         return false;
+
+    for (const auto& [hex, record] : previous.board_.liberations())
+        if (!board_.liberation(hex) || *board_.liberation(hex) != record) return false;
+    for (const auto& [hex, record] : board_.liberations())
+        if (!previous.board_.liberation(hex) && record.revision <= previous.revision()) return false;
     for (const auto& [node, settlement] : previous.board_.settlements())
     {
         const auto found = board_.settlements().find(node);
@@ -484,10 +529,18 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
     for (const auto& [dock, station] : previous.board_.tradeStations())
     {
         const auto current = board_.tradeStations().find(dock);
-        if (current == board_.tradeStations().end() || current->second != station) return false;
+        if (current == board_.tradeStations().end()) return false;
+        auto identity = current->second;
+        if (station.friendshipCard && (identity.friendshipCard != station.friendshipCard || identity.claimRevision != station.claimRevision)) return false;
+        if (!station.friendshipCard && identity.friendshipCard && identity.claimRevision <= previous.revision()) return false;
+        identity.friendshipCard = station.friendshipCard; identity.claimRevision = station.claimRevision;
+        identity.friendshipCardClaimed = station.friendshipCardClaimed;
+        if (identity != station) return false;
     }
-    for (const auto& [dock, station] : board_.tradeStations())
+    for (const auto& [dock, station] : board_.tradeStations()) {
+        if(station.friendshipCardClaimed != station.friendshipCard.has_value()) return false;
         if (!previous.board_.tradeStations().contains(dock) && station.foundingRevision <= previous.revision()) return false;
+    }
     for (const auto& [id, ship] : previous.board_.ships())
     {
         const auto* current = board_.historicalShip(id);

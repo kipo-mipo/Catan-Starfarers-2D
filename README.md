@@ -1,7 +1,9 @@
 # Catan Starfarers 2D
 
-Current multiplayer protocol: **CSF16**. The latest gameplay milestone adds
-[Trade Stations, Freight Pods and friendship markers](docs/trade-stations.md), building on
+Current multiplayer protocol: **CSF18**. The latest gameplay milestone adds
+[ice planet terraforming and pirate base liberation](docs/special-planets.md), building on
+[all 20 Friendship Cards and their abilities](docs/friendship-cards.md),
+[Trade Stations, Freight Pods and friendship markers](docs/trade-stations.md) and
 [authoritative discovery and real fog of war](docs/discovery.md) and preserving
 [context-aware actions, resource notifications and colony founding](docs/colony-founding-and-ui.md)
 on top of [host-authoritative Flight](docs/flight.md). Older milestone descriptions
@@ -360,7 +362,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The current wire format uses **CSF16** for discovery and TCP messages, so
+The current wire format uses **CSF17** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <public JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Subsequent ready-state
@@ -686,7 +688,7 @@ opponent counts/equipment and ordinary supply stay visible above the tabs.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF16**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF17**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Building Colony Ships and Trade Ships
@@ -718,7 +720,7 @@ adjacent nodes, edit with **Undo Step** / **Clear Route**, and **Confirm Movemen
 Each ship has its own full allowance and one accepted route. **Finish Flight**
 advances to the next pilot or normal Production.
 
-Movement is host-authoritative and synchronized using **CSF16**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF17**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
 rules. Colony-site landings carry a visible next-opportunity departure obligation;
 colony founding is now explicit; exploration, encounters and animations remain unimplemented.

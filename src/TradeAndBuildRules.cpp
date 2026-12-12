@@ -90,11 +90,11 @@ UpgradeCost upgradeCost(ShipUpgrade upgrade)
     default: throw std::invalid_argument("Invalid upgrade type.");
     }
 }
-std::string supplyTradeRejection(SupplyTrade trade, const ResourceHand& hand, const ResourceHand& supply)
+std::string supplyTradeRejection(SupplyTrade trade, const ResourceHand& hand, const ResourceHand& supply, int rate)
 {
     if (!validResource(trade.offered) || !validResource(trade.requested)) return "Invalid resource type.";
     if (trade.offered == trade.requested) return "Choose two different resources.";
-    if (hand[static_cast<int>(trade.offered)] < supplyTradeRate(trade.offered))
+    if (hand[static_cast<int>(trade.offered)] < (rate ? rate : supplyTradeRate(trade.offered)))
         return std::string("Not enough ") + resourceName(trade.offered) + ".";
     if (supply[static_cast<int>(trade.requested)] < 1)
         return std::string("Supply has no ") + resourceName(trade.requested) + ".";
@@ -110,4 +110,12 @@ std::string upgradePurchaseRejection(ShipUpgrade upgrade, const ResourceHand& ha
     if (hand[static_cast<int>(cost.resource)] < cost.count)
         return std::string("Not enough ") + resourceName(cost.resource) + ".";
     return {};
+}
+
+int supplyTradeRate(ResourceCard resource, const BoardState& board, int player, bool goodsUsed)
+{
+    if (!validResource(resource)) return 0;
+    const auto ability = static_cast<FriendshipAbility>(static_cast<int>(FriendshipAbility::OreExchange) + static_cast<int>(resource));
+    if (!FriendshipCardRules::count(board, player, ability)) return supplyTradeRate(resource);
+    return resource == ResourceCard::Goods ? (goodsUsed ? 2 : 1) : 2;
 }

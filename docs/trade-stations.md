@@ -1,5 +1,9 @@
 # Alien outposts and Trade Stations (CSF16)
 
+Current extension: [Friendship Cards (CSF17)](friendship-cards.md). Card selection,
+abilities, 16-step Flight bounds and card snapshot fields supersede the earlier
+milestone descriptions below.
+
 During your resolved Flight, select a Trade Ship and plot a route to the center
 of a publicly discovered alien outpost. Select a free numbered dock in the Flight
 panel, then press **Dock & Establish Trade Station**. Selecting a route or a dock

@@ -2,6 +2,7 @@
 
 #include "board/BoardTopology.hpp"
 #include "DiscoveryState.hpp"
+#include "BoardState.hpp"
 #include <SDL3/SDL.h>
 
 // Doubles preserve local geometry near the board format's coordinate limits.
@@ -14,6 +15,7 @@ struct BoardPoint
 struct BoardPresentation
 {
     std::uint64_t highlightRevision = 0;
+    const BoardState* state = nullptr;
 };
 
 class BoardRenderer

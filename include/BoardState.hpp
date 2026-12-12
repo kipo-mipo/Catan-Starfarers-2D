@@ -2,6 +2,8 @@
 
 #include "board/HexCoord.hpp"
 #include "GameTypes.hpp"
+#include "FriendshipCardRules.hpp"
+#include "SectorCatalog.hpp"
 #include <map>
 #include <optional>
 #include <vector>
@@ -22,8 +24,10 @@ struct TradeStation
     int foundedTurn = 0;
     std::uint64_t foundingRevision = 0;
     int freightPodsAtFounding = 0;
-    // Exactly one saved entitlement per station. No card effects exist yet.
+    // Claim identity and revision belong to the founding station forever.
     bool friendshipCardClaimed = false;
+    std::optional<FriendshipCardId> friendshipCard;
+    std::uint64_t claimRevision = 0;
     bool operator==(const TradeStation&) const = default;
 };
 struct FriendshipCardEntitlement
@@ -47,6 +51,19 @@ struct ColonyFounding
 };
 
 enum class SettlementType { Colony, Spaceport };
+// The axial hex is a stable planet ID within a match. Setup retains its original
+// resource and special disc; this permanent record is the runtime replacement.
+struct PlanetLiberation
+{
+    int player = 0;
+    std::uint32_t ship = 0;
+    int turn = 0;
+    std::uint64_t revision = 0;
+    board::VertexCoord reached;
+    int strength = 0;
+    NumberDisc production;
+    bool operator==(const PlanetLiberation&) const = default;
+};
 struct Settlement
 {
     int ownerPlayerId = 0; // Stable LAN roster ID, never a vector index.
@@ -58,6 +75,19 @@ struct Settlement
 class BoardState
 {
 public:
+    const std::map<board::HexCoord, PlanetLiberation>& liberations() const { return liberations_; }
+    const PlanetLiberation* liberation(board::HexCoord hex) const
+    {
+        const auto found = liberations_.find(hex);
+        return found == liberations_.end() ? nullptr : &found->second;
+    }
+    int liberationVictoryPoints(int player, int beforeTurn = 1000001) const
+    {
+        int points = 0;
+        for (const auto& [hex, record] : liberations_)
+            if (record.player == player && record.turn < beforeTurn) ++points;
+        return points;
+    }
     const std::map<board::VertexCoord, Settlement>& settlements() const { return settlements_; }
     bool occupied(board::VertexCoord node) const { return settlements_.contains(node); }
     int colonyCount(int playerId) const;
@@ -88,6 +118,7 @@ private:
     friend class MatchTurnController;
     friend struct ShipConstructionTestAccess; // Tests for future stock release without adding gameplay actions.
     friend struct FlightTestAccess;
+    std::map<board::HexCoord, PlanetLiberation> liberations_;
     std::map<board::VertexCoord, Settlement> settlements_;
     std::map<std::uint32_t, Ship> ships_;
     std::map<TradeStationDock, TradeStation> tradeStations_;

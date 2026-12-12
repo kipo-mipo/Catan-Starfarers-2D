@@ -12,7 +12,7 @@ ShipMoveRequest TurnPanel::selectedMove() const
     return {selectedShip_, route_, dock};
 }
 bool TurnPanel::selectingFlight(const LanLobby& lobby) const
-{ return lobby.turn() && lobby.turn()->phase() == TurnPhase::Flight; }
+{ return lobby.turn() && lobby.turn()->phase() == TurnPhase::Flight && !friendshipPanel(lobby); }
 void TurnPanel::updateFlight(const LanLobby& lobby)
 {
     const auto& turn = *lobby.turn();
@@ -127,7 +127,7 @@ void TurnPanel::renderFlight(SDL_Renderer* renderer, const LanLobby& lobby) cons
         text(renderer, 505, "Friendship marker: " + name(state.boardState().friendshipMarkers().at(station->civilization)));
         text(renderer, 525, "Your victory points: " + std::to_string(state.setupVictoryPoints(lobby.localPlayerId())));
         text(renderer, 550, "Friendship Card earned: " + station->civilization);
-        text(renderer, 570, "Entitlement saved. Selection/effects coming later.");
+        text(renderer, 570, station->friendshipCard ? std::string(FriendshipCardRules::definition(*station->friendshipCard)->name) : "Choose the pending Friendship Card.");
         return;
     }
     if (flight.encounter == EncounterState::EncounterPending)
@@ -150,7 +150,8 @@ void TurnPanel::renderFlight(SDL_Renderer* renderer, const LanLobby& lobby) cons
         + " | Base speed: " + std::to_string(flight.result->baseSpeed));
     const int pilot = turn.decisionPlayer();
     text(renderer, 436, "Pilot #" + std::to_string(pilot) + " Boosters: " + std::to_string(state.players().at(pilot).equipment[0])
-        + " | Ship speed: " + std::to_string(turn.flightSpeed(pilot)));
+        + " | Scientist +" + std::to_string(FriendshipCardRules::speedBonus(state.boardState(),pilot))
+        + " | Speed: " + std::to_string(turn.flightSpeed(pilot)));
     std::string ships = "Ships:";
     for (const auto& [id, ship] : state.boardState().ships()) if (ship.ownerPlayerId == pilot)
         ships += " #" + std::to_string(id) + (flight.moved(id) ? " moved" : " ready");

@@ -28,6 +28,14 @@ const board::BoardTopology& TurnPanel::topology(const LanLobby& lobby) const
 }
 void TurnPanel::reset()
 {
+    cardsView_ = false; collectionView_ = true; cardsScroll_ = 0;
+    selectedCard_.reset(); selectedRelief_.reset(); selectedHelping_.clear();
+    cardOptions_.clear(); reliefOptions_.clear(); helpingOptions_.clear();
+    for(int i=0;i<5;++i) {
+        cardOptions_.emplace_back(SDL_FRect{80,450.0f+i*27,400,24}, "Card");
+        reliefOptions_.emplace_back(SDL_FRect{80.0f+i*81,490,76,28}, resources[i]);
+    }
+    for(int i=0;i<6;++i) helpingOptions_.emplace_back(SDL_FRect{80.0f+(i%2)*205,531.0f+(i/2)*23,195,21}, "Opponent");
     discard_ = {}; revision_ = 0; reportScroll_ = 0;
     selectedDock_.reset(); inspectedOutpost_.reset(); stationFeedback_ = 0; docks_.clear();
     for (int i = 0; i < stationDockCount; ++i)
@@ -76,6 +84,7 @@ void TurnPanel::update(const LanLobby& lobby)
     {
         revision_ = lobby.colonyDraft()->revision();
         if (!t.pendingDiscards().contains(local)) discard_ = {};
+        selectedHelping_.clear(); selectedRelief_.reset();
         cancelPresses();
     }
     enabled_ = actions.roll || actions.tradeAndBuild || actions.shake || actions.encounter || actions.finishFlight;
@@ -139,11 +148,17 @@ void TurnPanel::update(const LanLobby& lobby)
         if (!lobby.placementError().empty()) feedback_ = "Rejected: " + lobby.placementError();
         else if (revision_ > feedbackRevision_)
         {
-            if (feedbackRequest_->trade)
+            if (feedbackRequest_->friendshipCard)
+                feedback_ = "Claimed: " + std::string(FriendshipCardRules::definition(*feedbackRequest_->friendshipCard)->name) + ".";
+            else if (feedbackRequest_->action == TurnAction::BuyFame)
+                feedback_ = "Purchased one fame medal piece for 1 Goods.";
+            else if (feedbackRequest_->action == TurnAction::HelpingHand)
+                feedback_ = "Helping Hand completed. Your hand is updated.";
+            else if (feedbackRequest_->action == TurnAction::ChooseRelief)
+                feedback_ = feedbackRequest_->reliefResource ? "Galactic Relief resource received." : "Galactic Relief declined.";
+            else if (feedbackRequest_->trade)
             {
-                const auto choice = *feedbackRequest_->trade;
-                feedback_ = "Trade: -" + std::to_string(supplyTradeRate(choice.offered)) + " " + resourceName(choice.offered)
-                    + ", +1 " + resourceName(choice.requested) + ".";
+                feedback_ = "Supply trade accepted at the applicable rate.";
             }
             else if (feedbackRequest_->shipBuild)
             {
@@ -177,6 +192,7 @@ void TurnPanel::update(const LanLobby& lobby)
     }
     const int visible = t.phase() == TurnPhase::TradeAndBuild ? 11 : 13;
     reportScroll_ = std::clamp(reportScroll_, 0, std::max(0, static_cast<int>(reportLines(lobby).size()) - visible));
+    updateFriendship(lobby);
 }
 void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
 {
@@ -187,6 +203,7 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
     if (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x < 490 && event.wheel.mouse_y >= 450 && event.wheel.mouse_y < 650
         && (lobby.turn()->phase() != TurnPhase::TradeAndBuild || tradeView_ == 3))
     { reportScroll_ -= static_cast<int>(event.wheel.y * 3); update(lobby); }
+    if (handleFriendship(event,lobby)) return;
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
     if (t.phase() == TurnPhase::Flight)
     {
@@ -291,6 +308,10 @@ std::vector<std::string> TurnPanel::reportLines(const LanLobby& lobby) const
             for (int i = 0; i < 5; ++i)
                 if (awarded != report.awarded.end() && awarded->second[i])
                     lines.push_back(name(lobby,id) + ": +" + std::to_string(awarded->second[i]) + " " + resources[i]);
+        if (const auto bonus=report.friendshipBonuses.find(id); bonus!=report.friendshipBonuses.end())
+            for(int i=0;i<5;++i) if(bonus->second[i] && !report.shortages[i])
+                lines.push_back("  Includes +1 " + std::string(resources[i]) + " from Green Folk.");
+        if(report.relief.contains(id)) lines.push_back(name(lobby,id) + (report.relief.at(id)==0 ? ": relief pending" : report.relief.at(id)==1 ? ": +1 Galactic Relief card" : ": relief declined / supply empty"));
         const auto reserve = report.reserveCards.find(id);
         if (reserve != report.reserveCards.end() && reserve->second)
             lines.push_back(name(lobby,id) + ": +" + std::to_string(reserve->second) + " reserve cards");
@@ -321,7 +342,7 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     }
     if (t.phase() == TurnPhase::Flight || t.phase() == TurnPhase::TradeAndBuild)
         text(r, 338, "Stations: " + std::to_string(state.boardState().tradeStationCount(local))
-            + " | Saved cards (inactive): " + std::to_string(state.boardState().tradeStationCount(local)));
+            + " | Friendship cards: " + std::to_string(FriendshipCardRules::claimCount(state.boardState())));
     text(r, 154, t.decisionPlayer() == local ? "YOUR TURN" : "Current pilot: " + name(lobby,t.decisionPlayer()));
     const auto roster = lobby.roster();
     for (std::size_t i = 0; i < roster.size(); ++i)
@@ -369,6 +390,8 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     text(r,391,supply);
     SDL_SetRenderDrawColor(r,255,180,150,255); text(r,405,lobby.placementError().substr(0,50));
     SDL_SetRenderDrawColor(r,210,220,235,255);
+    cardsButton_.render(r);
+    if (friendshipPanel(lobby)) { renderFriendship(r,lobby); return; }
     reportButton_.render(r);
     if (t.phase() == TurnPhase::Flight && !flightReport_) { renderFlight(r, lobby); return; }
     if (t.phase() == TurnPhase::TradeAndBuild)
@@ -389,6 +412,8 @@ void TurnPanel::cancelPresses()
     undo_.handleEvent(lost); clear_.handleEvent(lost); deselect_.handleEvent(lost); confirmMove_.handleEvent(lost);
     found_.handleEvent(lost); stop_.handleEvent(lost);
     reportButton_.handleEvent(lost);
+    for(auto* button : {&cardsButton_, &collectionButton_, &confirmCard_, &confirmRelief_, &declineRelief_, &buyFame_, &confirmHelping_}) button->handleEvent(lost);
+    for(auto* buttons : {&cardOptions_, &reliefOptions_, &helpingOptions_}) for(auto& button:*buttons) button.handleEvent(lost);
     pressedFlightNode_.reset();
     for (auto* buttons : {&minus_, &plus_, &targets_, &tabs_, &offers_, &requests_, &upgrades_, &shipTypes_, &docks_})
         for (auto& button : *buttons) button.handleEvent(lost);
@@ -400,7 +425,7 @@ bool TurnPanel::canTransact(const LanLobby& lobby) const
 bool TurnPanel::canTrade(const LanLobby& lobby) const
 {
     return canTransact(lobby) && supplyTradeRejection({offered_,requested_},
-        *lobby.colonyDraft()->privateHand(lobby.localPlayerId()),lobby.turn()->supply()).empty();
+        *lobby.colonyDraft()->privateHand(lobby.localPlayerId()),lobby.turn()->supply(),lobby.turn()->tradeRate(*lobby.colonyDraft(),lobby.localPlayerId(),offered_)).empty();
 }
 bool TurnPanel::canBuy(const LanLobby& lobby, ShipUpgrade upgrade) const
 {
@@ -426,11 +451,13 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
         SDL_SetRenderDrawColor(r,240,240,250,255); text(r,507,"You receive:");
         for (const auto& button : requests_) button.render(r);
         SDL_SetRenderDrawColor(r,240,240,250,255);
-        text(r,558,std::to_string(supplyTradeRate(offered_)) + " " + resourceName(offered_) + " for 1 " + resourceName(requested_));
+        text(r,558,std::to_string(lobby.turn()->tradeRate(state,local,offered_)) + " " + resourceName(offered_) + " for 1 " + resourceName(requested_));
         if (const auto* hand = state.privateHand(local))
             text(r,576,"Your " + std::string(resourceName(offered_)) + ": " + std::to_string(hand->at(static_cast<int>(offered_)))
                 + " | Supply " + resourceName(requested_) + ": " + std::to_string(lobby.turn()->supply()[static_cast<int>(requested_)]));
         trade_.render(r);
+        if(offered_ == ResourceCard::Goods && FriendshipCardRules::count(state.boardState(),local,FriendshipAbility::GoodsExchange))
+            text(r,628,lobby.turn()->used(local,FriendshipUse::Goods) ? "Merchant special used; ordinary Goods rate 2:1." : "Merchant special exchange remaining: 1");
     }
     else if (tradeView_ == 1)
     {

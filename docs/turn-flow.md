@@ -1,5 +1,13 @@
 # Multiplayer turn flow
 
+Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
+Liberation, permanent medals, reserve number discs, and match victory are now implemented.
+The earlier milestone notes below retain their historical scope.
+
+Current extension: [Friendship Cards (CSF17)](friendship-cards.md). Card selection,
+abilities, 16-step Flight bounds and card snapshot fields supersede the earlier
+milestone descriptions below.
+
 Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
 
 Flight is implemented in [flight.md](flight.md), with colony founding and the current **CSF16**

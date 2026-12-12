@@ -1,5 +1,13 @@
 # Host-authoritative Flight
 
+Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
+Liberation, permanent medals, reserve number discs, and match victory are now implemented.
+The earlier milestone notes below retain their historical scope.
+
+Current extension: [Friendship Cards (CSF17)](friendship-cards.md). Card selection,
+abilities, 16-step Flight bounds and card snapshot fields supersede the earlier
+milestone descriptions below.
+
 Finish Trade & Build, then **Shake Mothership**. Pilot 1 performs the single
 shared shake. In 5–6-player matches, Pilot 1 moves and finishes before Pilot 2
 moves with the same base result plus their own Boosters. After the last pilot

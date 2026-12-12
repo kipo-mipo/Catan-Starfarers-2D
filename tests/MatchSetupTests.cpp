@@ -217,8 +217,11 @@ void renderChecks(const board::BoardDefinition& board, const ResolvedMatchSetup&
             SDL_Color pixel;
             check(SDL_ReadSurfacePixel(surface, static_cast<int>(position.x), static_cast<int>(position.y + scale * 0.55 * 0.75),
                 &pixel.r, &pixel.g, &pixel.b, &pixel.a), "Read planet pixel");
-            const auto expected = colors[static_cast<int>(planet.resource)];
-            check(pixel.r == expected.r && pixel.g == expected.g && pixel.b == expected.b, "All 36 markers use their resource colors at their hex centers");
+            auto expected = colors[static_cast<int>(planet.resource)];
+            if (std::holds_alternative<IcePlanetDisc>(planet.disc.content)) expected = {115,200,235,255};
+            if (std::holds_alternative<PirateBaseDisc>(planet.disc.content)) expected = {105,25,40,255};
+            check(pixel.r == expected.r && pixel.g == expected.g && pixel.b == expected.b,
+                "Ordinary planets retain resource colors; special planets display their overlay");
         }
     if (preview) check(SDL_SavePNG(surface, preview), "Save resolved board preview");
     const auto hidden = publicMatchSetup(setup, DiscoveryState(board));

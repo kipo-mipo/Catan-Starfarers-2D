@@ -5,6 +5,11 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
 {
     LocalActionContext result;
     result.pending = pending;
+    if (turn && turn->winner(state))
+    {
+        result.activity = "Game over: Player " + std::to_string(turn->winner(state)) + " wins!";
+        return result;
+    }
     result.decisionPlayer = turn ? turn->decisionPlayer() : state.activePlayer();
     const bool own = local > 0 && local == result.decisionPlayer && !pending;
     if (!turn)
@@ -17,6 +22,19 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
         case MatchSetupPhase::StartingMothershipUpgrades: result.activity = "select a mothership upgrade"; result.setupBonus = own; break;
         default: result.activity = "Waiting for synchronized starting resources..."; break;
         }
+        return result;
+    }
+    if (const auto choice = turn->pendingFriendship(state)) {
+        result.decisionPlayer = choice->ownerPlayerId;
+        result.friendshipChoice = local == choice->ownerPlayerId && !pending;
+        result.activity = "choose a Friendship Card";
+        return result;
+    }
+    if (turn->step() == ProductionStep::GalacticRelief) {
+        result.relief = !pending && turn->report().relief.contains(local) && turn->report().relief.at(local) == 0;
+        result.decisionPlayer = 0;
+        for (const auto& [id,status] : turn->report().relief) if (!status) { result.decisionPlayer = id; break; }
+        result.activity = "choose a Galactic Relief resource";
         return result;
     }
     switch (turn->phase())
@@ -44,6 +62,7 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
 std::string LocalActionContext::message(const std::string& name, int local) const
 {
     if (pending) return "Waiting for host confirmation...";
+    if (relief) return "GALACTIC RELIEF - choose one resource or decline.";
     if (discard) return "YOU MUST DISCARD - choose the required cards.";
     if (!decisionPlayer)
         return discardComplete ? "Discard complete. Waiting for the remaining players..." : activity;

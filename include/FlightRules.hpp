@@ -26,6 +26,7 @@ struct FlightMove
     int turn = 0, pilot = 0;
     std::uint64_t revision = 0;
     bool interrupted = false;
+    int speed = 0; // Effective allowance at this accepted segment revision.
     int cost() const { return static_cast<int>(path.size()); }
     board::VertexCoord destination() const { return path.back(); }
     bool operator==(const FlightMove&) const = default;
@@ -44,7 +45,7 @@ struct FlightState
     bool moved(std::uint32_t id) const;
     bool operator==(const FlightState&) const = default;
 };
-inline constexpr int maximumFlightSpeed = 11; // Base 5 + the existing six-Booster cap.
+inline constexpr int maximumFlightSpeed = 16; // Base 5 + six physical Boosters + five Scientist speed.
 MothershipResult interpretMovementBalls(MovementBall, MovementBall);
 MothershipResult shakeMothership(std::mt19937&);
 const char* movementBallName(MovementBall);

@@ -126,9 +126,9 @@ void capacityAndStock(const board::BoardDefinition& board, const ResolvedMatchSe
     check(readTurnRequest(input).shipMove->stationDock == request.shipMove->stationDock, "Typed dock choice roundtrips on wire");
     rejects([&] { std::istringstream input(packet.str() + " junk"); readTurnRequest(input); }, "Trailing docking data rejected");
 }
-void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int count, int rounds = 1)
+void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int count, int rounds = 1, std::string civilization = {})
 {
-    for (auto& sector : full.sectors) for (auto& planet : sector.planets) planet.disc.content = IcePlanetDisc{1};
+    for (auto& sector : full.sectors) for (auto& planet : sector.planets) planet.disc.content = IcePlanetDisc{100}; // Suppress production and incidental liberation in station-only fixtures.
     auto settings = config(); settings.startingBoosters = 6; settings.startingFreightPods = 5;
     settings.customStartingPlacementRounds = rounds;
     settings.startingOre = settings.startingFuel = settings.startingGoods = count == 2 ? 2 : 0;
@@ -147,6 +147,12 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
         if (!path.empty() && (shortest.empty() || path.size() < shortest.size())) { target = sector.node; shortest = path; }
     }
     check(!shortest.empty(), "Reachable outpost fixture");
+    if(!civilization.empty()) {
+        auto chosen=std::find_if(full.sectors.begin(),full.sectors.end(),[&](const auto& s){return s.node==target;});
+        auto original=std::find_if(full.sectors.begin(),full.sectors.end(),[&](const auto& s){return s.civilization==civilization;});
+        check(original!=full.sectors.end(),"Civilization fixture exists"); std::swap(chosen->civilization,original->civilization);
+    }
+
     const auto snapshot = [&](const StartingColonyDraft& before, const MatchTurnController& oldTurn) {
         std::istringstream ds(wire(state)); auto remote = StartingColonyDraft::read(ds, board, state.plan(), state.order(), settings, true);
         std::istringstream ts(wire(turn)); auto remoteTurn = MatchTurnController::read(ts, remote);
@@ -187,11 +193,20 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
         if (turn.step() == ProductionStep::Steal)
             for (int id : state.order()) if (id != turn.pilot1() && state.players().at(id).resourceCount)
             { TurnRequest r{TurnAction::Steal}; r.target = id; apply(r, turn.pilot1()); break; }
+        while(turn.step()==ProductionStep::GalacticRelief) {
+            const auto pending=std::find_if(turn.report().relief.begin(),turn.report().relief.end(),[](const auto& e){return e.second==0;});
+            apply({TurnAction::ChooseRelief},pending->first);
+        }
         if (turn.step() == ProductionStep::ReserveBlocked) std::cerr << "count=" << count << " turn=" << turn.turnNumber() << " completed=" << completed << " wanted=" << owners[completed] << " ships=" << state.boardState().shipCount(owners[completed]) << " hand=" << handSize(*state.privateHand(owners[completed])) << '\n';
         check(turn.step() != ProductionStep::ReserveBlocked, "Station fixture reserve remains available");
         while (turn.phase() == TurnPhase::TradeAndBuild)
         {
             const int owner = turn.decisionPlayer();
+            if(turn.fameRejection(state,owner).empty()) {
+                const int oldFame=state.players().at(owner).fameMedalPieces;
+                apply({TurnAction::BuyFame},owner); reject({TurnAction::BuyFame},owner);
+                check(state.players().at(owner).fameMedalPieces==oldFame+1,"Fame purchase recovers in complete snapshots");
+            }
             if (owner == owners[completed] && !state.boardState().shipCount(owner, ShipType::Trade))
             {
                 const auto cost = shipConstructionCost(ShipType::Trade);
@@ -278,13 +293,13 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
                     const auto cards = state.boardState().friendshipCardEntitlements();
                     check(cards.size() == static_cast<std::size_t>(completed), "Exactly one inactive entitlement per station");
                     for (const auto& card : savedEntitlements) check(std::find(cards.begin(), cards.end(), card) != cards.end(), "Marker transfer never transfers earned cards");
-                    savedEntitlements = cards;
+
                     const auto* station = state.boardState().tradeStationFounding(id);
                     const auto markers = state.boardState().friendshipMarkers();
                     const int expected = count == 2 && (completed == 3 || completed == 4) ? second : first;
                     check(markers.at(station->civilization) == expected, "First/strict-majority/tie-incumbent marker rule");
                     check(state.boardState().friendshipVictoryPoints(expected) == 2, "One marker contributes exactly two VP");
-                    check(state.setupVictoryPoints(expected) == initial.setupVictoryPoints(expected) + 2, "All existing score components preserved");
+                    check(state.setupVictoryPoints(expected) == initial.setupVictoryPoints(expected) + 2 + state.players().at(expected).fameVictoryPoints() - initial.players().at(expected).fameVictoryPoints(), "All existing score components preserved");
                     check(requiredFreightPods(state.boardState(), target) == completed + 1, "Freight requirement includes every owner's stations");
                     observer.observe(91, first, state, &turn, &view); const auto events = observer.activity().size();
                     observer.observe(91, first, state, &turn, &view); check(observer.activity().size() == events, "Public notifications deduplicate");
@@ -297,7 +312,7 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
                         if (mutation == 2) stations.begin()->second.foundingRevision = before.revision();
                         if (mutation == 3) stations.begin()->second.civilization = "invented";
                         if (mutation == 4) stations.begin()->second.freightPodsAtFounding = 0;
-                        if (mutation == 5) stations.begin()->second.friendshipCardClaimed = true;
+                        if (mutation == 5) stations.begin()->second.friendshipCardClaimed = !stations.begin()->second.friendshipCardClaimed;
                         if (mutation == 6) { auto value = stations.begin()->second; stations.clear(); stations.emplace(TradeStationDock{target,5}, value); }
                         if (mutation == 7) stations.erase(key);
                         if (mutation == 8) stations.begin()->second.ship.ownerPlayerId = 99;
@@ -311,6 +326,20 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
                         } catch (const std::exception&) { invalid = true; }
                         check(invalid, "Forged station snapshot rejected");
                     }
+                    check(turn.pendingFriendship(state).has_value(), "Station creates a mandatory card choice");
+                    reject({TurnAction::FinishFlight},owner);
+                    const auto pending=*turn.pendingFriendship(state);
+                    const auto available=FriendshipCardRules::available(state.boardState(),pending.civilization);
+                    check(available.size()==static_cast<std::size_t>(6-completed),"Physical cards disappear after claiming");
+                    TurnRequest claim{TurnAction::ClaimFriendshipCard}; claim.friendshipCard=available.front();
+                    reject(claim,owner==first?second:first);
+                    auto wrong=claim; wrong.friendshipCard=static_cast<FriendshipCardId>((static_cast<int>(*claim.friendshipCard)+5)%20); reject(wrong,owner);
+                    const auto historical=turn.flight().moves;
+                    const auto equipment=state.players().at(owner).equipment;
+                    apply(claim,owner); reject(claim,owner);
+                    check(turn.flight().moves==historical && state.players().at(owner).equipment==equipment,"Claim preserves accepted routes and physical equipment");
+                    check(!turn.pendingFriendship(state),"Claim resolves mandatory decision");
+                    savedEntitlements=state.boardState().friendshipCardEntitlements();
                     break;
                 }
             }
@@ -341,6 +370,7 @@ int main(int argc, char** argv)
         const auto setup = generateMatchSetup(board, SectorCatalogLoader::load(argv[2]), 42);
         capacityAndStock(board, setup);
         for (int count : {2,5,6}) stations(board, setup, count);
+        for (const auto* civilization : {"Diplomats","Merchants","Green Folk","Scientists"}) stations(board,setup,2,1,civilization);
         stations(board, setup, 2, 6); // Seven starting VP crosses the reserve brackets on marker award/transfer.
         std::cout << "Trade Stations, pods, stock, markers, entitlements, discovery and snapshot recovery passed\n";
     }

@@ -1,5 +1,9 @@
 # Colony founding and multiplayer presentation
 
+Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
+Liberation, permanent medals, reserve number discs, and match victory are now implemented.
+The earlier milestone notes below retain their historical scope.
+
 Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
 
 This milestone uses **CSF16**. All instances must run the same build. Board JSON,
