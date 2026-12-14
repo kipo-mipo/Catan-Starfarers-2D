@@ -3,6 +3,24 @@
 #include <algorithm>
 #include <set>
 
+int availableShipyards(const BoardState& board, int player)
+{
+    return std::max(0, shipyardStock - board.spaceportCount(player));
+}
+std::string spaceportPurchaseRejection(SpaceportBuildRequest request, int player, const BoardState& board,
+    const ResourceHand& hand)
+{
+    const auto found = board.settlements().find(request.colonyNode);
+    if (found == board.settlements().end() || found->second.ownerPlayerId != player)
+        return "Select one of your colonies.";
+    if (found->second.type != SettlementType::Colony) return "Already a Spaceport.";
+    if (!availableShipyards(board, player)) return "No shipyards left.";
+    for (int i = 0; i < 5; ++i)
+        if (hand[i] < spaceportCost[i])
+            return "Need " + std::to_string(spaceportCost[i] - hand[i]) + " more " + resourceName(static_cast<ResourceCard>(i)) + ".";
+    return {};
+}
+
 bool validShipType(ShipType type) { return type == ShipType::Colony || type == ShipType::Trade; }
 const char* shipName(ShipType type) { return type == ShipType::Colony ? "Colony Ship" : type == ShipType::Trade ? "Trade Ship" : "Unknown ship"; }
 ResourceHand shipConstructionCost(ShipType type)
@@ -50,6 +68,10 @@ std::vector<board::VertexCoord> legalShipConstructionSites(const BoardState& boa
         for (auto node : found->second)
             if (!board.occupied(node) && !board.shipOccupied(node)) sites.insert(node);
     }
+    // Shared outward vertices cannot be used to create a new blockade.
+    for (const auto& [port, settlement] : board.settlements())
+        if (settlement.type == SettlementType::Spaceport && settlement.ownerPlayerId != player && geometry.contains(port))
+            for (auto node : geometry.at(port)) sites.erase(node);
     return {sites.begin(), sites.end()};
 }
 std::string shipConstructionRejection(ShipBuildRequest request, int player, const BoardState& board,

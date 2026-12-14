@@ -1,11 +1,13 @@
 # Friendship Cards (CSF17)
 
-Current extension: [Encounters and combat (CSF19)](encounters.md). Encounter
-effects now change physical equipment and ordinary fame; permanent rewards and
-Scientist bonuses remain intact. Older testing-only skip instructions are obsolete.
+[CSF20 Production](turn-flow.md) completes Galactic Relief before any reserve
+draws. A reserve shortage reduces the award and play continues.
 
-Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
-Liberation, permanent medals, reserve number discs, and match victory are now implemented.
+[Encounters and combat (CSF19)](encounters.md) affect physical equipment
+and ordinary fame. Permanent rewards and Scientist bonuses remain intact.
+
+[Ice Planets and Pirate Bases (CSF18)](special-planets.md) introduced liberation,
+permanent medals, reserve number discs and match victory.
 The earlier milestone notes below retain their historical scope.
 
 Rules reference: the official [2019 almanac, page 20](https://www.catan.de/sites/default/files/2021-06/catan_starfarers_almanac_eng_190823s_0.pdf).
@@ -99,8 +101,7 @@ station test selects and confirms cards through real controls and compares synch
 Existing suites remain enabled. Build/test results and remaining manual checks are recorded in
 the implementation report.
 
-Live F5/F7 sessions on separate LAN computers remain a manual acceptance check. The existing
-ReserveBlocked behavior is unchanged; no new finite-reserve refill rule is invented.
+Live F5/F7 sessions on separate LAN computers remain a manual acceptance check.
 
 ## File manifest
 

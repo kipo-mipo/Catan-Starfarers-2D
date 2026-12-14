@@ -21,7 +21,7 @@ HostResourceReserve::HostResourceReserve(int playerCount, std::optional<std::uin
     }
     if (playerCount < 2 || playerCount > 6) throw std::invalid_argument("Invalid reserve player count.");
     physicalCount_ = playerCount <= 4 ? 20 : 28;
-    refillCount_ = playerCount <= 4 ? 8 : 10;
+    playerCount_ = playerCount;
     supply_.fill(physicalCount_ - (playerCount <= 4 ? 8 : 12));
     if (seed) random_.seed(*seed);
     else
@@ -94,6 +94,12 @@ void HostResourceReserve::returnSupply(const ResourceHand& cards)
             throw std::runtime_error("Invalid supply return.");
     for (int i = 0; i < 5; ++i) supply_[i] += cards[i];
 }
+ResourceHand HostResourceReserve::refillFrom(const ResourceHand& supply, int players)
+{
+    ResourceHand refill{};
+    for (int i = 0; i < 5; ++i) refill[i] = std::min(players <= 4 ? 8 : 10, supply[i]);
+    return refill;
+}
 ResourceHand HostResourceReserve::draw(int count)
 {
     if (count < 0 || count > 3) throw std::invalid_argument("Invalid reserve draw.");
@@ -103,13 +109,11 @@ ResourceHand HostResourceReserve::draw(int count)
     {
         if (next.cards_.empty())
         {
-            ResourceHand refill; refill.fill(refillCount_);
-            for (int i = 0; i < 5; ++i)
-                if (next.supply_[i] < refill[i])
-                    throw std::runtime_error("Reserve blocked: full refill unavailable. Partial-refill rule needs clarification.");
+            const auto refill = refillFrom(next.supply_, playerCount_);
+            if (!handSize(refill)) break;
             next.takeSupply(refill);
             for (int i = 0; i < 5; ++i)
-                next.cards_.insert(next.cards_.end(), refillCount_, static_cast<ResourceCard>(i));
+                next.cards_.insert(next.cards_.end(), refill[i], static_cast<ResourceCard>(i));
             std::shuffle(next.cards_.begin(), next.cards_.end(), next.random_);
         }
         ++result[static_cast<int>(next.cards_.back())]; next.cards_.pop_back();

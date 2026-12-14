@@ -37,7 +37,7 @@ void TurnPanel::updateFriendship(const LanLobby& lobby)
     confirmHelping_.setVisible(abilities && !selectedHelping_.empty());
     cardsScroll_=std::clamp(cardsScroll_,0,std::max(0,static_cast<int>(friendshipLines(lobby).size())-11));
     if(friendshipPanel(lobby)) {
-        for(auto* button:{&reportButton_,&trade_,&build_,&undo_,&clear_,&deselect_,&confirmMove_,&found_,&stop_}) button->setVisible(false);
+        for(auto* button:{&reportButton_,&trade_,&build_,&buildPort_,&undo_,&clear_,&deselect_,&confirmMove_,&found_,&stop_}) button->setVisible(false);
         for(auto* buttons:{&tabs_,&offers_,&requests_,&upgrades_,&shipTypes_,&docks_}) for(auto& button:*buttons) button.setVisible(false);
     }
 }

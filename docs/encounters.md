@@ -1,5 +1,10 @@
 # Encounters and combat (CSF19)
 
+CSF20 preserves encounter choices and adds the [mandatory Spaceport
+departure exception](flight.md). Tethered Cargo cannot prevent a ship
+from clearing a newly restricted launch site. Other ships remain subject
+to their restrictions.
+
 **Prototype Encounters — Not Official 2019 Card Text.** The ten cards in this
 milestone are original scenarios for exercising the engine. They are not the
 32-card official deck. The included 2019 rulebook (Flight, pages 6–8), almanac

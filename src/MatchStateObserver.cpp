@@ -46,7 +46,8 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
                     update.cause = "Random theft / private reserve resolution.";
                 else if (turn_->phase() == TurnPhase::TradeAndBuild && turn->transactionCount() == turn_->transactionCount() + 1)
                 {
-                    if (board.shipHistory().size() > board_.shipHistory().size()) update.cause = "Ship construction.";
+                    if (board.spaceportCount(local) > board_.spaceportCount(local)) update.cause = "Spaceport construction.";
+                    else if (board.shipHistory().size() > board_.shipHistory().size()) update.cause = "Ship construction.";
                     else if (state.players().at(local).equipment != players_.at(local).equipment) update.cause = "Mothership upgrade purchased.";
                     else update.cause = "Supply trade completed.";
                 }
@@ -107,7 +108,7 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
                 if(bonuses[i] && !turn->report().shortages[i]) add(id,"received +1 " + std::string(resourceName(static_cast<ResourceCard>(i))) + " from Green Folk.");
         if(consecutive && turn && turn_ && turn->transactionCount()>turn_->transactionCount()) {
             const int actor=turn_->decisionPlayer();
-            if(actor && state.players().at(actor).equipment==players_.at(actor).equipment && board.shipHistory().size()==board_.shipHistory().size()) {
+            if(actor && board.paidSpaceportCount()==board_.paidSpaceportCount() && state.players().at(actor).equipment==players_.at(actor).equipment && board.shipHistory().size()==board_.shipHistory().size()) {
                 // A single accepted supply exchange has one positive payment pile.
                 // Use public pile changes; never inspect another player's hand.
                 bool merchantRate=false;
@@ -130,7 +131,15 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
         {
             const auto old = board_.settlements().find(node);
             if (old == board_.settlements().end()) add(settlement.ownerPlayerId, settlement.founding ? "established a colony (+1 VP)." : "placed a starting colony.");
-            else if (old->second.type != settlement.type) add(settlement.ownerPlayerId, "chose a spaceport.");
+            if (settlement.upgrade && settlement.upgrade->revision > revision_)
+            {
+                add(settlement.ownerPlayerId, "built a Spaceport (+1 VP).");
+                for (auto site : state.launchGeometry().at(node))
+                    if (const auto* ship = board.shipAt(site); ship && ship->ownerPlayerId != settlement.ownerPlayerId)
+                        add(ship->ownerPlayerId, "must vacate with ship #" + std::to_string(ship->id) + " next Flight if able.");
+            }
+            else if (old != board_.settlements().end() && old->second.type != settlement.type)
+                add(settlement.ownerPlayerId, "chose a spaceport.");
         }
     }
     if (view) for (const auto& [center, record] : view->discovery.records())
@@ -170,7 +179,9 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             for (const auto& effect : record.effects) {
                 if (effect.fame) add(effect.player, "fame pieces " + std::string(effect.fame > 0 ? "+" : "") + std::to_string(effect.fame) + ".");
                 for (int i=0;i<3;++i) if (effect.equipment[i]) add(effect.player, std::string(effect.equipment[i]>0?"gained ":"lost ")+upgradeName(static_cast<ShipUpgrade>(i))+".");
-                if (effect.restrictedShip) add(effect.player, "ship #"+std::to_string(effect.restrictedShip)+" cannot move this Flight.");
+                if (const auto* ship = board.findShip(effect.restrictedShip))
+                    add(effect.player, "ship #" + std::to_string(ship->id) + (FlightRules::blockingSpaceport(state, *ship)
+                        ? " must still leave the Spaceport." : " cannot move this Flight."));
             }
             if (encounter.complete && record.revision == encounter.history.back().revision) add(record.actor, "completed the encounter.");
         }
@@ -180,6 +191,13 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
         if (const auto* record = board.liberation(planet.hex); record && !board_.liberation(planet.hex))
             add(record->player, std::holds_alternative<IcePlanetDisc>(planet.disc.content)
                 ? "terraformed ice (+1 permanent VP)." : "defeated pirates (+1 permanent VP).");
+    if (turn && turn->report().completedRevision > revision_)
+        for (const auto& [id, requested] : turn->report().reserveRequested)
+        {
+            const int actual = turn->report().reserveCards.at(id);
+            if (actual < requested)
+                add(id, "received " + std::to_string(actual) + "/" + std::to_string(requested) + " reserve cards. Supply low.");
+        }
     if (turn && turn->winner(state))
         add(turn->winner(state), "won the game!");
     match_ = match; local_ = local; revision_ = state.revision();

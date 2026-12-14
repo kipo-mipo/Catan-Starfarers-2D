@@ -24,6 +24,15 @@ UpgradeCost upgradeCost(ShipUpgrade); // Throws for an invalid enum.
 std::string supplyTradeRejection(SupplyTrade, const ResourceHand&, const ResourceHand& supply, int rate = 0);
 std::string upgradePurchaseRejection(ShipUpgrade, const ResourceHand&, const MatchPlayerState&);
 
+struct SpaceportBuildRequest
+{
+    board::VertexCoord colonyNode;
+};
+inline constexpr int shipyardStock = 3;
+inline constexpr ResourceHand spaceportCost{0, 0, 3, 2, 0};
+int availableShipyards(const BoardState&, int player);
+std::string spaceportPurchaseRejection(SpaceportBuildRequest, int player, const BoardState&, const ResourceHand&);
+
 struct ShipBuildRequest
 {
     ShipType type = ShipType::Colony;

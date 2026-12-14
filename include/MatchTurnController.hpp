@@ -7,9 +7,9 @@
 #include "EncounterRules.hpp"
 
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
-enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete, GalacticRelief };
+enum class ProductionStep { None, Discards, Steal, GalacticRelief, Complete };
 enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, FinishFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip,
-    ShakeMothership, ChooseEncounter, MoveShip, FoundColony, StopShip, ClaimFriendshipCard, BuyFame, HelpingHand, ChooseRelief };
+    ShakeMothership, ChooseEncounter, MoveShip, FoundColony, StopShip, ClaimFriendshipCard, BuyFame, HelpingHand, ChooseRelief, BuildSpaceport };
 struct TurnRequest
 {
     TurnAction action = TurnAction::Roll;
@@ -23,6 +23,7 @@ struct TurnRequest
     std::vector<int> helpingTargets;
     std::optional<ResourceCard> reliefResource; // Absent means decline.
     std::optional<EncounterDecision> encounterChoice;
+    std::optional<SpaceportBuildRequest> spaceportBuild;
     std::optional<std::uint32_t> foundingShip; // Ship-only decision: FoundColony or StopShip.
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
@@ -35,7 +36,11 @@ struct ProductionReport
     std::map<int, ResourceHand> claims, awarded, friendshipBonuses;
     std::map<int, int> relief; // 0 pending, 1 received, 2 declined / empty supply.
     ResourceHand shortages{};
-    std::map<int, int> reserveCards, discarded;
+    std::map<int, int> reserveRequested, reserveCards, discarded; // reserveCards = actual public awards.
+    // Frozen public counts allow a replica to check a refill even after purchases.
+    std::uint64_t completedRevision = 0;
+    ResourceHand supplyBeforeReserve{};
+    std::map<int, int> handsAfterProduction;
     int stolenFrom = 0;
     bool stealSkipped = false;
     bool operator==(const ProductionReport&) const = default;
@@ -77,7 +82,6 @@ public:
     const ResourceHand& supply() const { return supply_; }
     const std::map<int, int>& pendingDiscards() const { return discards_; }
     const ProductionReport& report() const { return report_; }
-    const std::string& explanation() const { return explanation_; }
     std::optional<FriendshipCardEntitlement> pendingFriendship(const StartingColonyDraft&) const;
     const std::map<int, FriendshipUsage>& friendshipUsage() const { return friendshipUsage_; }
     bool used(int player, FriendshipUse) const;
@@ -154,8 +158,10 @@ private:
     ResourceHand supply_{};
     std::map<int, int> discards_;
     ProductionReport report_;
-    std::string explanation_;
     std::uint64_t transactions_ = 0, turnTransactions_ = 0;
+    std::vector<int> reserveRecipients(int firstCount, int secondCount) const;
+    ResourceHand supplyAfterProduction() const;
+    void validateProductionPayments(const StartingColonyDraft& state, const ResourceHand& supplyAfterRoll) const;
     void afterDiscards(StartingColonyDraft&, HostResourceReserve&);
     void finishProduction(StartingColonyDraft&, HostResourceReserve&);
     void applyChecked(const TurnRequest&, int, StartingColonyDraft&,

@@ -1,6 +1,9 @@
 # Ice Planets and Pirate Bases (CSF18)
 
-Current extension: [Encounters and combat (CSF19)](encounters.md). Encounter
+The [CSF20 partial refill rule](turn-flow.md) applies only to resource cards.
+The separate reserve of number discs for liberation is unchanged.
+
+[Encounters and combat (CSF19)](encounters.md) remain in effect. Encounter
 effects now change physical equipment and ordinary fame; permanent rewards and
 Scientist bonuses remain intact. Older testing-only skip instructions are obsolete.
 

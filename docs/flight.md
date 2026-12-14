@@ -1,6 +1,19 @@
 # Host-authoritative Flight
 
-Current behavior: [Encounters and combat (CSF19)](encounters.md). Five physical
+## CSF20 and new Spaceports
+
+An opponent already at a newly created launch site must leave at their next
+eligible Flight if a legal endpoint is reachable. This applies even if an
+encounter restricts that ship. The host checks reachable endpoints before
+accepting Finish Flight. With no legal endpoint, the ship stays and the
+obligation carries forward. An interrupted departure may continue through
+discovery. The exception applies only to that departure.
+
+The arrival or launch revision must precede the opposing shipyard. Moving
+onto an existing opposing site remains illegal. Replaying a previous Flight
+uses the ports that existed then. See the included almanac, page 17.
+
+Earlier behavior: [Encounters and combat (CSF19)](encounters.md). Five physical
 balls replace four-color sampling, and real encounters replace the old test skip.
 The earlier notes below are historical where superseded by that guide.
 
@@ -72,16 +85,10 @@ randomness. Rejected actions discard scratch RNG state. Restarting recreates the
 stream; fixed seeds reproduce results in the supported build environment.
 Clients receive results and never shake locally.
 
-Select one of four balls uniformly, then one of the remaining three:
-Black, Blue (1), Yellow (2), Red (3). Non-black values sum to 3, 4 or 5.
-Black always means base speed 3 and `EncounterPending`. Movement and Finish
-Flight are blocked until Pilot 1 chooses **Skip Encounter - Testing Only**.
-The encounter remains recorded; skipping awards nothing.
-
-Effective speed is base speed plus authoritative `equipment[Booster]`.
-Cannons and Freight Pods contribute nothing. `effectiveShipSpeed` has a TODO
-for future Scientist friendship bonuses. The six-Booster cap gives a maximum
-route length of 11. Pilot 1 still shakes if only Pilot 2 has ships. If neither
+The host draws two distinct physical balls from a pool of five. When the
+result triggers an encounter, [encounter decisions](encounters.md) must
+finish before movement. The pilot's effective speed includes physical Boosters
+and Scientist bonuses, up to 16 steps per ship. Pilot 1 still shakes if only Pilot 2 has ships. If neither
 pilot has ships, their opportunities can finish without shaking.
 
 ## Routes and No Blockade
@@ -198,6 +205,5 @@ For the subsequent colony-founding milestone's results, see
 [colony founding and multiplayer presentation](colony-founding-and-ui.md#code-and-verification).
 
 Live F5/F7 windows and separate LAN computers still need manual acceptance.
-Discovery and Trade Stations are implemented; real encounters, animations and friendship
-card effects remain unimplemented. Board/catalog data, BoardEditor, settings and
+Board/catalog data, BoardEditor, settings and
 F5/F6/F7 shortcuts are unchanged.

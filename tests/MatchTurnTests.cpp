@@ -62,6 +62,96 @@ std::uint32_t seedFor(int total)
         if (first + second == total) return seed;
     }
 }
+void partialReserve(const board::BoardDefinition& board, ResolvedMatchSetup setup)
+{
+    for (int count : {2,4,5,6})
+    {
+        for (ResourceHand supply : {ResourceHand{3,12,12,12,12}, ResourceHand{3,8,1,0,6}, ResourceHand{0,0,0,0,0}})
+        {
+            HostResourceReserve bank(count, 743);
+            const int tokens = static_cast<int>(bank.productionTokensRemaining());
+            ResourceHand taken = bank.supply();
+            for (int i=0;i<5;++i) taken[i] -= supply[i];
+            bank.takeSupply(taken);
+            while (bank.remaining().size()>1) bank.draw(1);
+            const auto last = bank.remaining().back();
+            for (int n : {2,3})
+            {
+                auto a = bank, b = bank;
+                const auto cards = a.draw(n);
+                check(cards == b.draw(n) && a.remaining() == b.remaining(), "Repeatable private shuffle");
+                check(handSize(cards)==(handSize(supply) ? n : 1), "Draw across reserve boundary");
+                auto refill = cards;
+                --refill[static_cast<int>(last)];
+                for (auto card : a.remaining()) ++refill[static_cast<int>(card)];
+                for (int i=0;i<5;++i) check(refill[i]==std::min(supply[i],count<=4?8:10)
+                    && refill[i]+a.supply()[i]==supply[i], "No invented cards in partial refill");
+                while (handSize(a.draw(3))) {}
+                check(a.draw(2)==ResourceHand{} && a.remaining().empty() && a.supply()==ResourceHand{}, "Empty draw terminates");
+                a.returnSupply({0,0,1,0,0});
+                check(a.draw(2)==ResourceHand{0,0,1,0,0} && !handSize(a.draw(1)), "Future draw can use returned card once");
+                check(a.productionTokensRemaining()==tokens, "Resource exhaustion never spends number discs");
+            }
+        }
+    }
+    // Start with only two ordinary Fuel cards and choose a run without sevens.
+    for(auto& sector:setup.sectors) for(auto& planet:sector.planets) planet.disc.content=IcePlanetDisc{1};
+    GameSettings settings; settings.startingPlacementMode=StartingPlacementMode::CustomRounds; settings.customStartingPlacementRounds=1;
+    settings.startingOre=settings.startingCarbon=settings.startingFood=settings.startingGoods=6;
+    settings.startingFuel=5;
+    HostResourceReserve reserve(2,73); auto state=ready(board,2,reserve,settings);
+    const board::BoardTopology topology(board);
+    std::uint32_t seed=0;
+    for (;;++seed)
+    {
+        std::mt19937 dice(seed^0x44494345u);
+        std::uniform_int_distribution<int> die(1,6);
+        int n=0; for (;n<25;++n) { const int a=die(dice), b=die(dice); if(a+b==7) break; }
+        if(n==25) break;
+    }
+    MatchTurnController turn(state,seed,reserve.supply()); std::string error;
+    const auto act=[&](TurnRequest r) {
+        if(!turn.apply(r,turn.decisionPlayer(),state,reserve,topology,setup,error)) throw std::runtime_error(error);
+    };
+    bool partial=false, empty=false;
+    for(int n=0;n<25 && !empty;++n)
+    {
+        const auto old=state; const auto prev=turn;
+        act({TurnAction::Roll});
+        check(turn.phase()==TurnPhase::TradeAndBuild && turn.report().reserveRequested.at(turn.pilot1())==2,
+            "Shortage always enters Trade & Build");
+        std::istringstream in(wire(turn)); const auto replica=MatchTurnController::read(in,state);
+        check(replica.report()==turn.report() && replica.extends(prev,state,old),"Production snapshot including empty awards");
+        conserved(state,reserve);
+        if (n == 0)
+        {
+            // Return two Goods and take one Fuel, leaving an odd refill.
+            TurnRequest trade{TurnAction::TradeWithSupply};
+            trade.trade = SupplyTrade{ResourceCard::Goods, ResourceCard::Fuel};
+            act(trade);
+        }
+        partial |= turn.report().reserveCards.at(turn.pilot1()) == 1;
+        empty=turn.report().reserveCards.at(turn.pilot1())==0;
+        if(empty)
+        {
+            check(turn.report().shortages==ResourceHand{},"Empty reserve is separate from planetary shortages");
+            auto forged=wire(turn);
+            std::istringstream fields(forged); std::ostringstream changed; std::string token;
+            const int offset=20+13*((turn.turnNumber()-1)%2);
+            for(int i=0;fields>>token;++i) changed << (i==offset?"1":token) << ' ';
+            bool rejected=false;
+            try { std::istringstream bad(changed.str()); rejected=!MatchTurnController::read(bad,state).extends(prev,state,old); }
+            catch(const std::exception&) { rejected=true; }
+            check(rejected,"Empty deck cannot pay a forged award");
+        }
+        act({TurnAction::FinishTradeAndBuild}); act({TurnAction::ShakeMothership});
+        resolveTestEncounter(turn,state,reserve,topology,setup);
+        act({TurnAction::FinishFlight});
+        conserved(state,reserve);
+    }
+    check(partial,"One of two reserve cards awarded during Production");
+    check(empty,"All physical cards can enter hands without stalling Production");
+}
 void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& setup)
 {
     const board::BoardTopology topology(board);
@@ -109,6 +199,9 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
         check(!turn.apply(TurnAction::Steal, turn.pilot1(), turn.pilot1(), {}, state, reserve, topology, setup, error), "Cannot steal from self");
         check(!turn.apply(TurnAction::Steal, turn.pilot1(), 99, {}, state, reserve, topology, setup, error), "Unknown target");
         const int target = state.order()[1];
+        const auto beforeTheft = state;
+        const auto pending = turn;
+        auto deck = reserve.remaining();
         check(turn.apply(TurnAction::Steal, turn.pilot1(), target, {}, state, reserve, topology, setup, error), "Host random theft");
         check(turn.phase() == TurnPhase::TradeAndBuild && turn.report().stolenFrom == target, "Seven complete");
         for (int id : state.order())
@@ -116,6 +209,22 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
             const int normal = id == turn.pilot1() || id == turn.pilot2() ? 2 : 0;
             check(turn.report().reserveCards.at(id) == normal + (id != turn.pilot1()), "Separate seven bonus and pilot entitlement");
         }
+        // Theft uses the private RNG but cannot change the reserve order.
+        std::map<int, ResourceHand> expected;
+        const auto takeNext = [&](int id) {
+            ++expected[id][static_cast<int>(deck.back())];
+            deck.pop_back();
+        };
+        for (int i = 1; i < count; ++i) takeNext(state.order()[i]);
+        for (int pilot : {turn.pilot1(), turn.pilot2()})
+            if (pilot) { takeNext(pilot); takeNext(pilot); }
+        for (int id : state.order())
+            check(state.privateReserveDraw(id) == expected.at(id), "Seven awards in circular order before pilots");
+        check(deck == reserve.remaining(), "Each entitlement consumed exactly once");
+        std::istringstream seven(wire(turn));
+        const auto resolved = MatchTurnController::read(seven, state);
+        check(resolved.extends(pending, state, beforeTheft) && resolved.extends(repeated, state, state2),
+            "Recover theft and skipped mandatory discards on seven");
         conserved(state,reserve);
         for (int round = 1; round <= 3; ++round)
         {
@@ -153,7 +262,7 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
                 int victim = 0; for (int id : state.order()) if (id != turn.pilot1() && state.players().at(id).resourceCount) { victim = id; break; }
                 check(turn.apply(TurnAction::Steal,turn.pilot1(),victim,{},state,reserve,topology,setup,error), "Later steal");
             }
-            if (turn.step() == ProductionStep::ReserveBlocked) break;
+            check(turn.phase() == TurnPhase::TradeAndBuild, "Production always finishes");
             conserved(state,reserve);
         }
         std::istringstream publicState(wire(state));
@@ -297,7 +406,7 @@ void transactions(const board::BoardDefinition& board, ResolvedMatchSetup setup)
         check(checked,"Fixture includes an unaffordable upgrade");
         for(const auto suffix : {" 1 0", " 0 1", " -1 0", " 2147483648 0", " 20000000 20000000"})
         {
-            auto data=wire(turn); const auto start=data.rfind('"')+1;
+            auto data=wire(turn); const auto start=data.find(" TX ")+3;
             const auto first=data.find(' ',start+1), end=data.find(' ',first+1);
             data=data.substr(0,start)+suffix+data.substr(end);
             bool rejected=false; try { std::istringstream in(data); MatchTurnController::read(in,state); } catch(const std::exception&) { rejected=true; }
@@ -358,6 +467,7 @@ int main(int argc, char** argv)
         const auto setup = generateMatchSetup(board,catalog,42);
         check(reserveEntitlement(0)==2 && reserveEntitlement(7)==2 && reserveEntitlement(8)==1
             && reserveEntitlement(9)==1 && reserveEntitlement(10)==0,"VP brackets including Custom Rounds");
+        partialReserve(board,setup);
         progression(board,setup); production(board,setup); transactions(board,setup);
         for (int cards : {7,9,10})
         {
@@ -377,9 +487,14 @@ int main(int argc, char** argv)
             check(reserve.remaining().size() == (count==2 ? 39u : 49u),"Correct base/extension refill size");
             for (int i=0;i<5;++i) check(reserve.supply()[i] == supply[i]-(count==2 ? 8 : 10),"Refill consumes supply");
             while (!reserve.remaining().empty()) reserve.draw(1);
-            const auto before = reserve.supply(); bool rejected = false;
-            try { reserve.draw(2); } catch (const std::runtime_error&) { rejected = true; }
-            check(rejected && reserve.remaining().empty() && reserve.supply()==before,"Unavailable refill fails atomically");
+            const auto before = reserve.supply();
+            const auto partial = reserve.draw(2);
+            check(handSize(partial)==2 && reserve.remaining().size()==handSize(before)-2 && reserve.supply()==ResourceHand{},
+                "Short refill uses only remaining cards");
+            const auto deck = reserve.remaining();
+            bool rejected = false;
+            try { reserve.draw(4); } catch (const std::invalid_argument&) { rejected = true; }
+            check(rejected && reserve.remaining()==deck && reserve.supply()==ResourceHand{},"Invalid draw fails atomically");
         }
         for (int total = 2; total <= 12; ++total)
         {

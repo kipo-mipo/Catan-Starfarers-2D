@@ -198,8 +198,7 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
             const auto pending=std::find_if(turn.report().relief.begin(),turn.report().relief.end(),[](const auto& e){return e.second==0;});
             apply({TurnAction::ChooseRelief},pending->first);
         }
-        if (turn.step() == ProductionStep::ReserveBlocked) std::cerr << "count=" << count << " turn=" << turn.turnNumber() << " completed=" << completed << " wanted=" << owners[completed] << " ships=" << state.boardState().shipCount(owners[completed]) << " hand=" << handSize(*state.privateHand(owners[completed])) << '\n';
-        check(turn.step() != ProductionStep::ReserveBlocked, "Station fixture reserve remains available");
+        check(turn.step() == ProductionStep::Complete, "Station fixture Production completes");
         while (turn.phase() == TurnPhase::TradeAndBuild)
         {
             const int owner = turn.decisionPlayer();

@@ -213,7 +213,11 @@ const ResourceHand* StartingColonyDraft::privateHand(int playerId) const
     const auto found = privateHands_.find(playerId);
     return found == privateHands_.end() ? nullptr : &found->second;
 }
-bool StartingColonyDraft::applyPrivateHand(int playerId, const ResourceHand& hand)
+ResourceHand StartingColonyDraft::privateReserveDraw(int playerId) const
+{
+    return reserveDraws_.contains(playerId) ? reserveDraws_.at(playerId) : ResourceHand{};
+}
+bool StartingColonyDraft::applyPrivateHand(int playerId, const ResourceHand& hand, const ResourceHand& reserveDraw)
 {
     if (phase_ != MatchSetupPhase::ReadyForFirstTurn || !players_.contains(playerId)) return false;
     const auto configured = configuredHand();
@@ -222,7 +226,10 @@ bool StartingColonyDraft::applyPrivateHand(int playerId, const ResourceHand& han
         if (hand[type] < 0 || hand[type] > (plan_.playerCount <= 4 ? 20 : 28)
             || (initial && (hand[type] < configured[type] || hand[type] > configured[type] + 3))) return false;
     if (handSize(hand) != players_.at(playerId).resourceCount) return false;
-    if (const auto* old = privateHand(playerId); old && *old != hand) return false;
+    for (int n : reserveDraw) if (n < 0 || n > 3) return false;
+    if (handSize(reserveDraw) > 3 || (initial && handSize(reserveDraw))) return false;
+    if (const auto* old = privateHand(playerId); old && (*old != hand || privateReserveDraw(playerId) != reserveDraw)) return false;
+    if (handSize(reserveDraw)) reserveDraws_[playerId] = reserveDraw;
     privateHands_[playerId] = hand;
     return true;
 }

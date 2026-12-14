@@ -287,7 +287,7 @@ void obligations(const board::BoardDefinition& board,const ResolvedMatchSetup& s
         if(turn.step()==ProductionStep::Steal)
             for(int id:state.order()) if(id!=turn.pilot1()&&state.players().at(id).resourceCount)
             { check(turn.apply(TurnAction::Steal,turn.pilot1(),id,{},state,reserve,topology,setup,error),error); break; }
-        check(turn.step()!=ProductionStep::ReserveBlocked,"Fixture reserve available");
+        check(turn.step() == ProductionStep::Complete,"Fixture Production complete");
         if(turn.phase()==TurnPhase::TradeAndBuild) act(TurnAction::FinishTradeAndBuild);
         if(turn.phase()==TurnPhase::Flight&&turn.turnNumber()<3)
         {
@@ -369,7 +369,9 @@ void rngIsolation(const board::BoardDefinition& board,const ResolvedMatchSetup& 
     for(int n=0;n<4;++n)
     {
         produce(ta,a,ra); produce(tb,b,rb);
-        check(ta.die1()==tb.die1()&&ta.die2()==tb.die2()&&ta.report()==tb.report(),"Flight RNG leaves production sequence unchanged");
+        auto report = ta.report();
+        report.completedRevision = tb.report().completedRevision; // Flight actions change the revision, not the awards.
+        check(ta.die1()==tb.die1()&&ta.die2()==tb.die2()&&report==tb.report(),"Flight RNG leaves production sequence unchanged");
         check(tb.apply({TurnAction::ShakeMothership},tb.pilot1(),b,rb,topology,setup,error),error);
         check(*tb.flight().result==shakeMothership(expected),"Controller uses persistent independent Flight stream");
         resolveTestEncounter(tb,b,rb,topology,setup);
@@ -389,6 +391,7 @@ void founding(const board::BoardDefinition& board, ResolvedMatchSetup setup, int
     // Real topology and real host actions, including travel over multiple turns.
     for (auto& sector : setup.sectors) for (auto& planet : sector.planets) planet.disc.content = ProductionDisc{{2}};
     auto settings = config(); settings.startingBoosters = 6;
+    if (count == 2) settings.startingCarbon = settings.startingFood = settings.startingOre = settings.startingFuel = 6;
     HostResourceReserve reserve(count, 734); auto state = ready(board, count, reserve, settings);
     const board::BoardTopology topology(board); const FlightRules rules(topology, setup);
     MatchTurnController turn(state, seedFor(false), reserve.supply());
@@ -407,7 +410,7 @@ void founding(const board::BoardDefinition& board, ResolvedMatchSetup setup, int
         if (turn.step() == ProductionStep::Steal)
             for (int id : state.order()) if (id != turn.pilot1() && state.players().at(id).resourceCount)
             { TurnRequest r{TurnAction::Steal}; r.target = id; apply(r, turn.pilot1()); break; }
-        check(turn.step() != ProductionStep::ReserveBlocked, "Founding fixture reserve available");
+        check(turn.step() == ProductionStep::Complete, "Founding fixture Production completes");
         if (stopAtTrade && turn.phase() == TurnPhase::TradeAndBuild) return;
         while (turn.phase() == TurnPhase::TradeAndBuild) apply({TurnAction::FinishTradeAndBuild}, turn.decisionPlayer());
         if (turn.phase() == TurnPhase::Flight && !turn.flight().result) apply({TurnAction::ShakeMothership}, turn.pilot1());
@@ -498,6 +501,14 @@ void founding(const board::BoardDefinition& board, ResolvedMatchSetup setup, int
             apply({TurnAction::FinishFlight}, turn.decisionPlayer());
         }
         check(turn.phase() == TurnPhase::TradeAndBuild && turn.decisionPlayer() == owner, "Future owning Trade & Build");
+        const auto original = state.boardState().settlements().at(target);
+        const auto production = calculateProduction(topology, setup, state.boardState(), 2);
+        TurnRequest upgrade{TurnAction::BuildSpaceport}; upgrade.spaceportBuild = SpaceportBuildRequest{target};
+        apply(upgrade,owner);
+        check(state.boardState().settlements().at(target).founding == original.founding
+            && state.boardState().settlements().at(target).upgrade->turn > original.founding->turn
+            && calculateProduction(topology,setup,state.boardState(),2)==production, "Distant upgrade preserves founding and production");
+        snapshot();
         const auto cost = shipConstructionCost(ShipType::Colony);
         for (int resource = 0; resource < 5; ++resource)
             while (state.privateHand(owner)->at(resource) < cost[resource])
@@ -514,12 +525,90 @@ void founding(const board::BoardDefinition& board, ResolvedMatchSetup setup, int
                 check(traded, "Fixture can fund the replacement purchase");
             }
         const auto nextId = state.boardState().nextShipId();
-        TurnRequest build{TurnAction::BuildShip}; build.shipBuild = ShipBuildRequest{ShipType::Colony, state.constructionSites(owner).front()};
+        TurnRequest build{TurnAction::BuildShip}; build.shipBuild = ShipBuildRequest{ShipType::Colony, state.launchGeometry().at(target).front()};
         apply(build, owner);
         check(state.boardState().findShip(nextId) && !state.boardState().findShip(1)
             && state.boardState().nextShipId() == nextId + 1, "Released transport can be purchased again without reusing the retired ID");
         snapshot();
     }
+}
+
+void paidPortBlockade(const board::BoardDefinition& board, const ResolvedMatchSetup& setup)
+{
+    auto settings = config();
+    settings.customStartingPlacementRounds=3;
+    settings.startingCarbon=3; settings.startingFood=2; settings.startingBoosters=6;
+    HostResourceReserve reserve(2,734);
+    auto state=ready(board,2,reserve,settings);
+    const board::BoardTopology topology(board);
+    const FlightRules rules(topology,setup);
+    // The third Flight draws Tethered Cargo. Use actual dice and encounter choices.
+    std::uint32_t seed=0;
+    for (;;++seed)
+    {
+        std::mt19937 dice(seed^0x44494345u), flight(seed^0x464c5954u);
+        std::uniform_int_distribution<int> die(1,6);
+        bool seven=false;
+        for (int n=0;n<3;++n) { const int a=die(dice), b=die(dice); seven |= a+b==7; }
+        if (!seven && !shakeMothership(flight).encounter && !shakeMothership(flight).encounter
+            && shakeMothership(flight).encounter) break;
+    }
+    std::uint32_t encounterSeed=0;
+    while (EncounterDeck(encounterSeed).draw()!=7) ++encounterSeed;
+    MatchTurnController turn(state,seed,reserve.supply(),encounterSeed);
+    std::string error;
+    const auto act=[&](TurnRequest request) {
+        if(!turn.apply(request,turn.decisionPlayer(),state,reserve,topology,setup,error)) throw std::runtime_error(error);
+    };
+    const auto snapshot=[&] {
+        std::istringstream in(wire(state)), progress(wire(turn));
+        const auto replica=StartingColonyDraft::read(in,board,state.plan(),state.order(),settings);
+        const auto remote=MatchTurnController::read(progress,replica);
+        check(remote.validFlightSnapshot(replica,topology,setup),"Grandfathered arrival and forced departure replay");
+    };
+    act({TurnAction::Roll}); act({TurnAction::FinishTradeAndBuild}); act({TurnAction::ShakeMothership});
+    const auto ship=*state.boardState().findShip(1);
+    const int builder=state.order()[1];
+    board::VertexCoord colony{};
+    std::vector<board::VertexCoord> route;
+    for(const auto& [node,s]:state.boardState().settlements())
+        if(s.ownerPlayerId==builder && s.type==SettlementType::Colony)
+            for(auto site:state.launchGeometry().at(node))
+            {
+                const auto path=pathTo(rules,ship.position,site,turn.flightSpeed(ship.ownerPlayerId));
+                if (!path.empty() && turn.moveRejection({1,path},ship.ownerPlayerId,state,topology,setup).empty())
+                { route=path; colony=node; }
+            }
+    check(!route.empty(),"Reach an opponent's future Spaceport site");
+    act(move(1,route)); act({TurnAction::FinishFlight}); act({TurnAction::Roll});
+    const auto old=state; const auto previous=turn;
+    TurnRequest upgrade{TurnAction::BuildSpaceport}; upgrade.spaceportBuild=SpaceportBuildRequest{colony};
+    act(upgrade);
+    const auto blocked=*state.boardState().findShip(1);
+    const auto open=state.constructionSites(builder);
+    check(FlightRules::blockingSpaceport(state,blocked) && std::find(open.begin(),open.end(),blocked.position)==open.end()
+        && turn.extends(previous,state,old), "Occupied site permits upgrade but prevents overlapping launch");
+    snapshot();
+    MatchStateObserver observer;
+    observer.observe(1,4,old,&previous); observer.observe(1,4,state,&turn);
+    const auto events=observer.activity().size(); observer.observe(1,4,state,&turn);
+    check(observer.activity().size()==events && std::any_of(observer.activity().begin(),observer.activity().end(),
+        [](const auto& e){return e.description.find("vacate")!=std::string::npos;}),"Single public blockade warning");
+    act({TurnAction::FinishTradeAndBuild}); act({TurnAction::ShakeMothership}); act({TurnAction::FinishFlight});
+    act({TurnAction::Roll}); act({TurnAction::FinishTradeAndBuild}); act({TurnAction::ShakeMothership});
+    while(turn.encounter().active()) act(encounterTestRequest(turn,state,1));
+    check(turn.encounterRestricted(1) && !turn.apply({TurnAction::FinishFlight},ship.ownerPlayerId,state,reserve,topology,setup,error),
+        "Encounter restriction does not excuse departure");
+    check(!rules.destinationRejection(blocked,blocked.position,state).empty(),"Returning to opposing launch site remains illegal");
+    for(auto node:rules.nextSteps(blocked.position))
+        if(rules.destinationRejection(blocked,node,state).empty())
+        {
+            act(move(1,{node})); snapshot();
+            check(!FlightRules::blockingSpaceport(state,*state.boardState().findShip(1)), "Departure clears obligation");
+            act({TurnAction::FinishFlight}); snapshot();
+            return;
+        }
+    throw std::runtime_error("Expected a legal departure");
 }
 
 void presentation(const board::BoardDefinition& board, ResolvedMatchSetup setup)
@@ -861,6 +950,7 @@ int main(int argc,char** argv)
         for(auto& sector:setup.sectors) for(auto& planet:sector.planets) planet.disc.content=IcePlanetDisc{1};
         balls(); geometry(board,setup); shape();
         for(int count:{2,5,6}) for(bool black:{false,true}) sequence(board,setup,count,black);
+        paidPortBlockade(board,setup);
         obligations(board,setup); noShips(board,setup); rngIsolation(board,setup);
         for (int count : {2, 3, 5, 6}) founding(board, setup, count);
         presentation(board, setup);

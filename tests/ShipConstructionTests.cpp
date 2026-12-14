@@ -228,7 +228,7 @@ void transactions(const board::BoardDefinition& definition, const ResolvedMatchS
         auto future=decode(futureData);
         rejects([&] { std::istringstream in(wire(turn)); MatchTurnController::read(in,future); },"Turn validates construction time");
         auto freeShips=wire(turn);
-        const auto counters=freeShips.rfind('"')+2;
+        const auto counters=freeShips.find(" TX ")+4;
         const auto afterCounters=freeShips.find(' ',freeShips.find(' ',counters)+1);
         freeShips.replace(counters,afterCounters-counters,"0 0");
         rejects([&] { std::istringstream in(freeShips); MatchTurnController::read(in,replica); },"No ships without construction transactions");
@@ -305,8 +305,139 @@ void unavailableResources(const board::BoardDefinition& definition,const Resolve
         board::BoardTopology(custom),emptyProduction,error) && error=="No colony piece available."
         && wire(customState)==before && customReserve.supply()==supply && *customState.privateHand(4)==hand,"Custom stock rejection atomic");
 }
+TurnRequest port(board::VertexCoord node)
+{
+    TurnRequest request{TurnAction::BuildSpaceport};
+    request.spaceportBuild = SpaceportBuildRequest{node};
+    return request;
+}
+void paidPorts(const board::BoardDefinition& definition, ResolvedMatchSetup setup)
+{
+    const board::BoardTopology topology(definition);
+    for (auto& sector : setup.sectors) for (auto& planet : sector.planets) planet.disc.content = ProductionDisc{{2}};
+    for (int count : {2, 5, 6})
+    {
+        std::vector<int> order{4,2,1,6,5,3}; order.resize(count);
+        auto config = settings();
+        config.customStartingPlacementRounds = count == 2 ? 6 : 2;
+        config.startingCarbon = count == 2 ? 6 : count == 5 ? 3 : 2;
+        config.startingFood = count == 2 ? 5 : 2;
+        HostResourceReserve reserve(count, 734);
+        auto state = ready(definition, order, reserve, config);
+        MatchTurnController turn(state, rollSeed(), reserve.supply());
+        const auto initial = state;
+        const auto unrolled = turn;
+        std::string error;
+        const auto apply = [&](TurnRequest r, int actor) { return turn.apply(r, actor, state, reserve, topology, setup, error); };
+        const auto reject = [&](TurnRequest request, int actor) {
+            const auto draft = wire(state), progress = wire(turn);
+            const auto inventory = reserve;
+            check(!apply(request, actor) && draft == wire(state) && progress == wire(turn)
+                && reserve.supply() == inventory.supply() && reserve.remaining() == inventory.remaining(), "Atomic Spaceport rejection");
+        };
+        std::map<int, std::vector<board::VertexCoord>> colonies;
+        for (const auto& [node,s] : state.boardState().settlements())
+            if (s.type == SettlementType::Colony) colonies[s.ownerPlayerId].push_back(node);
+        const int first = turn.pilot1();
+        const auto node = colonies.at(first).front();
+        reject(port(node),first);
+        check(apply({TurnAction::Roll},first),"Roll before port");
+        const auto rolled = turn;
+        const auto before = state;
+        reject(port(node),0); reject(port(node),order[1]); reject(port(colonies.at(order[1]).front()),first);
+        reject(port({99999,99999}),first);
+        for (const auto& [p,s] : initial.boardState().settlements())
+            if (s.type == SettlementType::Spaceport && s.ownerPlayerId == first) reject(port(p),first);
+        check(spaceportCost == ResourceHand{0,0,3,2,0}
+            && !spaceportPurchaseRejection({node},first,state.boardState(),{1,1,2,2,1}).empty()
+            && !spaceportPurchaseRejection({node},first,state.boardState(),{1,1,3,1,1}).empty(),"Carbon and Food both required");
+        for (int actor : {first, turn.pilot2()})
+        {
+            if (!actor) continue;
+            if (actor != first) {
+                check(apply({TurnAction::FinishTradeAndBuild}, first) && turn.tradingPermission()==TradingPermission::SupplyOnly,
+                    "Pilot 2 retains supply-only trading");
+                reject(port(colonies.at(actor).front()),first);
+            }
+            if (count == 6 && state.privateHand(actor)->at(2) < 3)
+            {
+                TurnRequest trade{TurnAction::TradeWithSupply};
+                trade.trade = SupplyTrade{ResourceCard::Goods,ResourceCard::Carbon};
+                check(apply(trade,actor),"Trade to afford sixth-player port");
+            }
+            const auto site = colonies.at(actor).front();
+            const auto supply = reserve.supply(), hand = *state.privateHand(actor);
+            const auto deck = reserve.remaining();
+            const auto revision = state.revision(), transactions = turn.transactionCount();
+            const auto stock = availableColonyPieces(state.boardState(),actor);
+            const int points = state.setupVictoryPoints(actor);
+            const auto production = calculateProduction(topology,setup,state.boardState(),2);
+            check(apply(port(site),actor),"Buy Spaceport");
+            check(state.revision()==revision+1 && turn.transactionCount()==transactions+1 && state.paidUpgradeCount()==0
+                && state.completedSpaceports()==count && availableShipyards(state.boardState(),actor)==1
+                && state.setupVictoryPoints(actor)==points+1 && stock==availableColonyPieces(state.boardState(),actor)
+                && reserve.remaining()==deck && turn.report()==rolled.report()
+                && calculateProduction(topology,setup,state.boardState(),2)==production, "In-place upgrade, frozen Production and VP");
+            for(int i=0;i<5;++i) check(reserve.supply()[i]==supply[i]+spaceportCost[i]
+                && state.privateHand(actor)->at(i)==hand[i]-spaceportCost[i],"Five cards returned to supply");
+            reject(port(site),actor);
+            if (count==2)
+            {
+                check(apply(port(colonies.at(actor)[1]),actor) && !availableShipyards(state.boardState(),actor),"Second paid port in same opportunity");
+                reject(port(colonies.at(actor)[2]),actor);
+                check(!spaceportPurchaseRejection({colonies.at(actor)[2]},actor,state.boardState(),spaceportCost).empty(),"No fourth shipyard");
+                const auto sites = state.constructionSites(actor);
+                const auto launch = state.launchGeometry().at(site).front();
+                check(std::find(sites.begin(),sites.end(),launch)!=sites.end() && apply(build(ShipType::Trade,launch),actor),
+                    "Immediate new port launch");
+            }
+            conservation(state,reserve);
+        }
+        const auto decode = [&](std::string wire) {
+            std::istringstream in(wire); return StartingColonyDraft::read(in,definition,state.plan(),order,config);
+        };
+        const auto replica = decode(wire(state));
+        std::istringstream input(wire(turn)); const auto remote = MatchTurnController::read(input,replica);
+        check(replica.boardState()==state.boardState() && remote.extends(rolled,replica,before)
+            && remote.extends(unrolled,replica,initial) && remote.validFlightSnapshot(replica,topology,setup)
+            && !before.extends(replica), "Skip roll, transactions, paid upgrades and new launch together");
+        const auto data = wire(state);
+        const auto index = static_cast<std::size_t>(std::count(data.begin(),data.end(),' ')) - 9;
+        const auto& a = state.boardState().settlements().at(node);
+        rejects([&] { decode(changeField(data,index,"1")); },"Missing upgrade record");
+        rejects([&] { decode(changeField(data,index+3,"0")); },"Zero upgrade turn");
+        rejects([&] { decode(changeField(data,index+4,"1")); },"Upgrade before setup");
+        auto duplicate = changeField(data,index+1,std::to_string(node.x));
+        duplicate = changeField(duplicate,index+2,std::to_string(node.y));
+        duplicate = changeField(duplicate,index+5,std::to_string(node.x));
+        duplicate = changeField(duplicate,index+6,std::to_string(node.y));
+        rejects([&] { decode(duplicate); },"Duplicate Spaceport");
+        check(a.upgrade.has_value(),"Upgrade attached to original node");
+        auto wrongSupply = changeField(wire(turn),8,std::to_string(turn.supply()[0]+1));
+        wrongSupply = changeField(wrongSupply,10,std::to_string(turn.supply()[2]-1));
+        std::istringstream wrong(wrongSupply);
+        rejects([&] { MatchTurnController::read(wrong,replica); }, "Cannot pay Ore instead of Carbon");
+        for (const auto* count : {"-1", "3"})
+            rejects([&] {
+                std::istringstream forged(changeField(wire(turn),20,count));
+                MatchTurnController::read(forged, replica);
+            }, "Negative and excess reserve awards rejected");
+    }
+    auto config = settings(); config.customStartingPlacementRounds=3; config.startingCarbon=3; config.victoryPointsToWin=5;
+    HostResourceReserve bank(2,734); auto state=ready(definition,{4,2},bank,config);
+    MatchTurnController turn(state,rollSeed(),bank.supply()); std::string error;
+    check(turn.apply({TurnAction::Roll},4,state,bank,topology,setup,error),"Victory roll");
+    for(const auto& [node,s] : state.boardState().settlements()) if(s.ownerPlayerId==4 && s.type==SettlementType::Colony)
+    {
+        check(turn.apply(port(node),4,state,bank,topology,setup,error) && turn.winner(state)==4
+            && !turn.apply({TurnAction::FinishTradeAndBuild},4,state,bank,topology,setup,error),"Spaceport wins at target and ends play");
+        break;
+    }
+}
 void wireShape()
 {
+    std::ostringstream packet; writeTurnRequest(packet,port({12,-8})); std::istringstream input(packet.str());
+    check(readTurnRequest(input).spaceportBuild->colonyNode==board::VertexCoord{12,-8},"Spaceport intent round trip");
     for(auto type:{ShipType::Colony,ShipType::Trade})
     {
         std::ostringstream out; writeTurnRequest(out,build(type,{12,-8})); std::istringstream in(out.str());
@@ -326,6 +457,7 @@ int main(int argc,char** argv)
         check(argc==3,"Board/catalog arguments"); const auto board=board::BoardSerializer::load(argv[1]);
         auto setup=generateMatchSetup(board,SectorCatalogLoader::load(argv[2]),42);
         for(auto& sector:setup.sectors) for(auto& planet:sector.planets) planet.disc.content=IcePlanetDisc{1};
+        paidPorts(board,setup);
         geometryAndStock(board); transactions(board,setup); unavailableResources(board,setup); wireShape();
         std::cout << "Ship construction tests passed\n"; return 0;
     }

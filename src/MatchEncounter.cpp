@@ -457,6 +457,8 @@ void MatchTurnController::readEncounter(std::istream& in, const StartingColonyDr
                 std::erase_if(scoring.board_.liberations_,[&](const auto& entry){return entry.second.revision>r.revision;});
                 std::erase_if(scoring.board_.settlements_,[&](const auto& entry){return entry.second.founding && entry.second.founding->revision>r.revision;});
                 std::erase_if(scoring.board_.tradeStations_,[&](const auto& entry){return entry.second.foundingRevision>r.revision;});
+                for (auto& [node, settlement] : scoring.board_.settlements_)
+                    if (settlement.upgrade && settlement.upgrade->revision > r.revision) settlement.type = SettlementType::Colony;
                 const int points=scoring.setupVictoryPoints(actor);
                 if(points>=state.settings_.victoryPointsToWin) won=actor;
             }

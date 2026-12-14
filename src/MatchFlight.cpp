@@ -50,7 +50,8 @@ std::string MatchTurnController::moveRejection(const ShipMoveRequest& request, i
     const auto* ship = state.boardState().findShip(request.shipId);
     if (!ship) return "Unknown ship ID.";
     if (ship->ownerPlayerId != sender) return "You may only move your own ship.";
-    if (encounterRestricted(ship->id)) return "This ship cannot move during this Flight.";
+    // A forced departure may span several segments separated by discoveries.
+    if (encounterRestricted(ship->id) && !FlightRules::blockingSpaceport(state, *ship) && !flight_.interrupted(ship->id)) return "This ship cannot move during this Flight.";
     if (flight_.moved(ship->id)) return "This ship already moved during this Flight.";
     for (const auto& [id, other] : state.boardState().ships())
         if (id != ship->id && other.ownerPlayerId == sender && flight_.interrupted(id)
@@ -70,6 +71,10 @@ std::string MatchTurnController::finishFlightRejection(const StartingColonyDraft
         if (ship.ownerPlayerId == decisionPlayer() && flight_.interrupted(id)
             && !rules.destinationRejection(ship, ship.position, state).empty())
             return "Ship #" + std::to_string(id) + " must continue to a legal stopping point.";
+    for (const auto& [id, ship] : state.boardState().ships())
+        if (ship.ownerPlayerId == decisionPlayer() && FlightRules::blockingSpaceport(state, ship)
+            && rules.canVacate(ship, flightSpeed(ship.ownerPlayerId), state))
+            return "Ship #" + std::to_string(id) + " must leave the opposing Spaceport site.";
     for (const auto& [id, ship] : state.boardState().ships())
         if (ship.ownerPlayerId == decisionPlayer() && mustVacate(id) && !flight_.moved(id)
             && !encounterRestricted(id) && rules.canVacate(ship, flightSpeed(ship.ownerPlayerId), state))
@@ -271,7 +276,12 @@ void MatchTurnController::readFlight(std::istream& in, const StartingColonyDraft
         costs[move.shipId] += steps;
         latest[move.shipId] = move;
         const auto* ship = state.boardState().historicalShip(move.shipId);
-        require(!encounterRestricted(move.shipId), "Restricted ship moved.");
+        if (encounterRestricted(move.shipId) && prior == latest.end())
+        {
+            const auto since = FlightRules::opposingPortSince(state, move.pilot, move.start);
+            require(ship && since && *since > ship->builtRevision && *since < flight_.shakeRevision,
+                "Restricted ship moved without a mandatory departure.");
+        }
         require(ship && ship->ownerPlayerId == move.pilot && (move.pilot == first || move.pilot == second)
             && move.turn == flight_.turn && costs[move.shipId] <= move.speed
             && move.revision > lastRevision && move.revision > ship->builtRevision
@@ -442,13 +452,17 @@ bool MatchTurnController::validFlightSnapshot(const StartingColonyDraft& state, 
     std::erase_if(resting.board_.ships_, [&](const auto& entry) { return inTransit(entry.first); });
     for (const auto& [id, ship] : state.boardState().ships())
     {
-        if (!inTransit(id) && !rules.destinationRejection(ship, ship.position, resting).empty()) return false;
+        const auto arrived = ship.lastFlight ? ship.lastFlight->revision : ship.builtRevision;
+        if (!inTransit(id) && !rules.destinationRejection(ship, ship.position, resting, {}, arrived).empty()) return false;
         if (!rules.traversable(ship.position)) return false;
         if ((ship.type == ShipType::Colony && rules.colonySite(ship.position)) != pendingFounding_.contains(id)) return false;
         if ((ship.builtTurn == number_ && phase_ != TurnPhase::Flight) || (number_ == 1 && phase_ != TurnPhase::Flight))
             if (ship.position != ship.launchPosition) return false;
     }
     auto replay = state;
+    // The preceding Flight can still be retained during the next Trade & Build.
+    for (auto& [node, settlement] : replay.board_.settlements_)
+        if (settlement.upgrade && settlement.upgrade->turn > flight_.turn) settlement.type = SettlementType::Colony;
     std::map<std::uint64_t, ColonyFounding> foundings;
     for (const auto& [node, settlement] : state.boardState().settlements())
         if (settlement.founding && settlement.founding->turn == flight_.turn)
@@ -493,11 +507,26 @@ bool MatchTurnController::validFlightSnapshot(const StartingColonyDraft& state, 
         }
         return true;
     };
+    // Pilot 2 can open or occupy destinations after Pilot 1 has finished.
+    // Evaluate the fallback against occupancy at each pilot's own boundary.
+    const int firstPilot = flight_.turn ? order_[(flight_.turn - 1) % order_.size()] : 0;
+    const auto hasUnresolvedBlockade = [&](int owner) {
+        for (const auto& [id, ship] : replay.boardState().ships())
+            if (ship.ownerPlayerId == owner && FlightRules::blockingSpaceport(replay, ship)
+                && rules.canVacate(ship, flightSpeed(owner), replay)) return true;
+        return false;
+    };
+    bool secondStarted = false;
     std::map<std::uint32_t, int> replaySpent;
     for (const auto& move : flight_.moves)
     {
         if (foundings.contains(move.revision) || !applyFoundings(move.revision)) return false;
         auto& ship = replay.board_.ships_.at(move.shipId);
+        if (ship.ownerPlayerId != firstPilot && !secondStarted)
+        {
+            if (hasUnresolvedBlockade(firstPilot)) return false;
+            secondStarted = true;
+        }
         replaySpent[move.shipId] += move.cost();
         const auto* station = state.boardState().tradeStationFounding(move.shipId);
         const bool docking = station && station->foundingRevision == move.revision;
@@ -524,6 +553,8 @@ bool MatchTurnController::validFlightSnapshot(const StartingColonyDraft& state, 
     if (!applyFoundings(state.revision() + 1)) return false;
     for (const auto& [id, ship] : replay.boardState().ships())
         if (!state.boardState().findShip(id) || ship != *state.boardState().findShip(id)) return false;
+    if (!secondStarted && (flight_.turn < number_ || pilotStage_ == 1) && hasUnresolvedBlockade(firstPilot)) return false;
+    if (flight_.turn && flight_.turn < number_ && pilot2() && hasUnresolvedBlockade(order_[(flight_.turn + 2) % order_.size()])) return false;
     for (const auto& [id, arrived] : pendingFounding_)
     {
         const auto& ship = *state.boardState().findShip(id);

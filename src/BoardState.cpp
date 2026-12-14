@@ -127,6 +127,12 @@ int BoardState::spaceportCount(int playerId) const
             && entry.second.type == SettlementType::Spaceport; }));
 }
 
+int BoardState::paidSpaceportCount() const
+{
+    return static_cast<int>(std::count_if(settlements_.begin(), settlements_.end(),
+        [](const auto& entry) { return entry.second.upgrade.has_value(); }));
+}
+
 int BoardState::settlementCount(int playerId) const
 {
     return colonyCount(playerId) + spaceportCount(playerId);

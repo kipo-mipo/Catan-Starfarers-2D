@@ -129,6 +129,8 @@ void MatchTurnController::readFriendship(std::istream& in, const StartingColonyD
     for(const auto& [ship,revision]:flight_.stopped) revisions.insert(revision);
     for(const auto& [node,settlement]:state.boardState().settlements()) if(settlement.founding) revisions.insert(settlement.founding->revision);
     for(const auto& [dock,station]:state.boardState().tradeStations()) revisions.insert(station.foundingRevision);
+    for (const auto& [node, settlement] : state.boardState().settlements())
+        if (settlement.upgrade) require(revisions.insert(settlement.upgrade->revision).second, "Reused Spaceport revision.");
     // Docking is itself a Flight move; claims must have their own revision.
     int unclaimed=0;
     for(const auto& [dock,station]:state.boardState().tradeStations()) if(!station.friendshipCard) {

@@ -19,7 +19,8 @@ public:
     const ResourceHand& supply() const { return supply_; }
     void takeSupply(const ResourceHand& cards);
     void returnSupply(const ResourceHand& cards);
-    ResourceHand draw(int count); // Atomic, including replenishment; throws if a full refill is impossible.
+    static ResourceHand refillFrom(const ResourceHand& supply, int players);
+    ResourceHand draw(int count); // Atomic. handSize(result) can be less than count.
     ResourceCard randomCard(const ResourceHand& hand);
     const std::vector<ResourceCard>& remaining() const { return cards_; }
 private:
@@ -27,6 +28,6 @@ private:
     std::vector<ResourceCard> cards_;
     std::vector<NumberDisc> productionTokens_;
     ResourceHand supply_{};
-    int refillCount_ = 8;
+    int playerCount_;
     int physicalCount_ = 20;
 };

@@ -68,7 +68,7 @@ int StartingColonyDraft::round() const
 int StartingColonyDraft::completedSpaceports() const
 {
     return static_cast<int>(std::count_if(board_.settlements().begin(), board_.settlements().end(),
-        [](const auto& entry) { return entry.second.type == SettlementType::Spaceport; }));
+        [](const auto& entry) { return entry.second.type == SettlementType::Spaceport && !entry.second.upgrade; }));
 }
 int StartingColonyDraft::activePlayer() const
 {
@@ -139,7 +139,7 @@ void StartingColonyDraft::write(std::ostream& output) const
     output << ' ' << plan_.roundsPerPlayer << ' ' << completedPlacements();
     for (const auto& [node, settlement] : board_.settlements())
         if (!settlement.founding) output << ' ' << node.x << ' ' << node.y << ' ' << settlement.ownerPlayerId
-               << ' ' << static_cast<int>(settlement.type);
+               << ' ' << static_cast<int>(settlement.upgrade ? SettlementType::Colony : settlement.type);
     const auto history = board_.shipHistory();
     output << ' ' << history.size();
     for (const auto& ship : history)
@@ -181,6 +181,10 @@ void StartingColonyDraft::write(std::ostream& output) const
             << ' ' << f.revision << ' ' << f.path.size();
         for (auto node : f.path) output << ' ' << node.x << ' ' << node.y;
     }
+    output << ' ' << board_.paidSpaceportCount();
+    for (const auto& [node, settlement] : board_.settlements())
+        if (settlement.upgrade)
+            output << ' ' << node.x << ' ' << node.y << ' ' << settlement.upgrade->turn << ' ' << settlement.upgrade->revision;
     output << ' ' << board_.liberations().size();
     for (const auto& [hex, record] : board_.liberations())
         output << ' ' << hex.q << ' ' << hex.r << ' ' << record.player << ' ' << record.ship
@@ -423,6 +427,27 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
         if (ship.lastFlight && !result.board_.tradeStationFounding(ship.id) && !actionRevisions.insert(ship.lastFlight->revision).second)
             throw std::runtime_error("Arrival reuses an action revision.");
     }
+    // Replay paid shipyards only after the original setup and founded colonies
+    // have been verified, but before validating later ships' launch origins.
+    int paid = -1;
+    if (!(input >> paid) || paid < 0 || paid > count * (shipyardStock - 1) || (paid && !granted))
+        throw std::runtime_error("Invalid paid Spaceport count.");
+    for (int i = 0; i < paid; ++i)
+    {
+        board::VertexCoord node;
+        SpaceportUpgrade upgrade;
+        if (!(input >> node.x >> node.y >> upgrade.turn >> upgrade.revision)
+            || upgrade.turn < 1 || upgrade.turn > 1000000 || upgrade.revision <= setupRevision
+            || upgrade.revision > revision || !actionRevisions.insert(upgrade.revision).second
+            || !result.board_.occupied(node) || !result.launchSites_.contains(node))
+            throw std::runtime_error("Invalid Spaceport history.");
+        auto& settlement = result.board_.settlements_.at(node);
+        if (!spaceportPurchaseRejection({node}, settlement.ownerPlayerId, result.board_, spaceportCost).empty()
+            || (settlement.founding && (upgrade.turn <= settlement.founding->turn || upgrade.revision <= settlement.founding->revision)))
+            throw std::runtime_error("Invalid colony upgrade.");
+        settlement.type = SettlementType::Spaceport;
+        settlement.upgrade = upgrade;
+    }
     result.board_.ships_.clear();
     result.board_.nextShipId_ = static_cast<std::uint32_t>(nextId);
     for (const auto& ship : receivedShips)
@@ -434,7 +459,8 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
             if (!granted || ship.builtRevision <= setupRevision) throw std::runtime_error("Construction before completed setup.");
             bool validLaunch = false;
             for (const auto& [port, settlement] : result.board_.settlements())
-                if (settlement.ownerPlayerId == ship.ownerPlayerId && settlement.type == SettlementType::Spaceport)
+                if (settlement.ownerPlayerId == ship.ownerPlayerId && settlement.type == SettlementType::Spaceport
+                    && (!settlement.upgrade || (settlement.upgrade->revision < ship.builtRevision && settlement.upgrade->turn <= ship.builtTurn)))
                 {
                     const auto& sites = result.launchSites_.at(port);
                     if (std::find(sites.begin(), sites.end(), ship.launchPosition) != sites.end()) validLaunch = true;
@@ -529,7 +555,8 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
         const auto found = board_.settlements().find(node);
         if (found == board_.settlements().end() || found->second.ownerPlayerId != settlement.ownerPlayerId
             || found->second.founding != settlement.founding
-            || (settlement.type == SettlementType::Spaceport && found->second.type != settlement.type))
+            || (settlement.type == SettlementType::Spaceport && found->second != settlement)
+            || (found->second.upgrade && !settlement.upgrade && found->second.upgrade->revision <= previous.revision()))
             return false;
     }
     for (const auto& [node, settlement] : board_.settlements())

@@ -61,7 +61,8 @@ public:
     int paidUpgradeCount() const; // Derived from equipment minus frozen setup grants.
     const ResourceHand* privateHand(int playerId) const;
     // The transport checks match/revision/recipient before this validates counts.
-    bool applyPrivateHand(int playerId, const ResourceHand& hand);
+    bool applyPrivateHand(int playerId, const ResourceHand& hand, const ResourceHand& reserveDraw = {});
+    ResourceHand privateReserveDraw(int playerId) const;
 
     // Bounded complete snapshot, excluding geometry/catalog. Throws on invalid data.
     void write(std::ostream& output) const;
@@ -82,6 +83,7 @@ private:
     GameSettings settings_;
     std::map<int, MatchPlayerState> players_;
     std::map<int, ResourceHand> privateHands_;
+    std::map<int, ResourceHand> reserveDraws_; // Last Production receipt, never part of DRAFT.
     std::array<int, 3> bonusPool_{};
     ResourceHand configuredHand() const;
     bool launchFeasible(std::optional<board::VertexCoord> extraPort = std::nullopt,

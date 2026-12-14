@@ -109,7 +109,26 @@ std::vector<board::VertexCoord> FlightRules::nextSteps(board::VertexCoord from) 
             if (traversable(topology_.nodes()[id].coord)) result.push_back(topology_.nodes()[id].coord);
     return result;
 }
-std::string FlightRules::destinationRejection(const Ship& ship, board::VertexCoord node, const StartingColonyDraft& state, std::optional<TradeStationDock> dock) const
+std::optional<std::uint64_t> FlightRules::opposingPortSince(const StartingColonyDraft& state, int owner, board::VertexCoord node)
+{
+    std::optional<std::uint64_t> first;
+    for (const auto& [port, settlement] : state.boardState().settlements())
+    {
+        if (settlement.type != SettlementType::Spaceport || settlement.ownerPlayerId == owner) continue;
+        const auto sites = state.launchGeometry().find(port);
+        if (sites == state.launchGeometry().end() || std::find(sites->second.begin(), sites->second.end(), node) == sites->second.end()) continue;
+        const auto revision = settlement.upgrade ? settlement.upgrade->revision : 0;
+        if (!first || revision < *first) first = revision;
+    }
+    return first;
+}
+bool FlightRules::blockingSpaceport(const StartingColonyDraft& state, const Ship& ship)
+{
+    const auto since = opposingPortSince(state, ship.ownerPlayerId, ship.position);
+    return since && *since > (ship.lastFlight ? ship.lastFlight->revision : ship.builtRevision);
+}
+std::string FlightRules::destinationRejection(const Ship& ship, board::VertexCoord node, const StartingColonyDraft& state,
+    std::optional<TradeStationDock> dock, std::uint64_t atRevision) const
 {
     if (!traversable(node)) return "Not a traversable board intersection.";
     const auto& board = state.boardState();
@@ -117,13 +136,8 @@ std::string FlightRules::destinationRejection(const Ship& ship, board::VertexCoo
         return entry.first != ship.id && entry.second.position == node;
     });
     if (board.occupied(node) || otherShip) return "Destination is occupied by another piece.";
-    for (const auto& [port, settlement] : board.settlements())
-        if (settlement.type == SettlementType::Spaceport && settlement.ownerPlayerId != ship.ownerPlayerId)
-        {
-            const auto sites = state.launchGeometry().find(port);
-            if (sites != state.launchGeometry().end() && std::find(sites->second.begin(), sites->second.end(), node) != sites->second.end())
-                return "Cannot finish on another player's spaceport site.";
-        }
+    if (const auto since = opposingPortSince(state, ship.ownerPlayerId, node); since && *since <= atRevision)
+        return "Cannot finish on another player's spaceport site.";
     if (state.closedStartingSite(node)) return "This starting colony site is closed.";
     if (colonySite(node) && ship.type == ShipType::Trade) return "Trade Ships cannot finish at colony sites.";
     if (dock && dock->outpostCenter != node) return "Route must end at the selected outpost docking point.";
@@ -160,6 +174,9 @@ bool FlightRules::canVacate(const Ship& ship, int speed, const StartingColonyDra
             if (visited.insert(node).second)
             {
                 if (destinationRejection(ship, node, state).empty()) return true;
+                if (ship.type == ShipType::Trade && docks_.contains(node))
+                    for (int index = 0; index < stationDockCount; ++index)
+                        if (destinationRejection(ship, node, state, TradeStationDock{node, index}).empty()) return true;
                 next.push_back(node);
             }
         frontier = std::move(next);

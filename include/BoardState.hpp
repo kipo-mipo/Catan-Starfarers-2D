@@ -66,11 +66,19 @@ struct PlanetLiberation
     int equipmentLossesAtLiberation = 0;
     bool operator==(const PlanetLiberation&) const = default;
 };
+struct SpaceportUpgrade
+{
+    int turn = 0;
+    std::uint64_t revision = 0;
+    bool operator==(const SpaceportUpgrade&) const = default;
+};
 struct Settlement
 {
     int ownerPlayerId = 0; // Stable LAN roster ID, never a vector index.
     SettlementType type = SettlementType::Colony;
     std::optional<ColonyFounding> founding;
+    // Owner and node are already immutable on the settlement and its map key.
+    std::optional<SpaceportUpgrade> upgrade;
     bool operator==(const Settlement&) const = default;
 };
 
@@ -94,6 +102,7 @@ public:
     bool occupied(board::VertexCoord node) const { return settlements_.contains(node); }
     int colonyCount(int playerId) const;
     int spaceportCount(int playerId) const;
+    int paidSpaceportCount() const;
     int settlementCount(int playerId) const;
     const std::map<std::uint32_t, Ship>& ships() const { return ships_; }
     const Ship* findShip(std::uint32_t id) const;

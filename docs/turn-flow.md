@@ -1,19 +1,20 @@
 # Multiplayer turn flow
 
-Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
-Liberation, permanent medals, reserve number discs, and match victory are now implemented.
-The earlier milestone notes below retain their historical scope.
+## CSF20
 
-Current extension: [Friendship Cards (CSF17)](friendship-cards.md). Card selection,
-abilities, 16-step Flight bounds and card snapshot fields supersede the earlier
-milestone descriptions below.
+All peers need CSF20 for discovery and TCP. The earlier wire descriptions
+below are historical. See [construction](ship-construction.md), [Flight](flight.md),
+[encounters](encounters.md), [special planets](special-planets.md),
+[Friendship Cards](friendship-cards.md) and [discovery](discovery.md).
 
-Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
-
-Flight is implemented in [flight.md](flight.md), with colony founding and the current **CSF16**
-wire format, movement history and revision accounting. Production and Trade &
-Build behavior below is preserved. The CSF12 protocol description records the
-previous construction milestone; CSF16 also carries arrival and founding provenance.
+The host sends a single revision across DRAFT, VIEW, TURN and HAND. TURN
+includes the ordinary supply before reserve distribution, the actual awards,
+the completion revision and public hand sizes at completion. The reader derives
+entitlements from scores at the roll and checks that the available cards went
+to the first recipients in order. It can therefore check the refill and the
+next purchases even when a client missed the Production completion packet.
+HAND includes only that recipient's hand and their five resource counts from
+this turn's reserve draw. The host keeps the deck and random streams private.
 
 `MatchTurnController` is SDL-independent. `StartingColonyDraft` retains the single
 committed board, public player records, and private hands after setup. The host
@@ -49,16 +50,18 @@ from the ordinary supply; the existing three-card starting draws come from the
 reserve. An unaffordable configuration is rejected before setup begins, with an
 instruction to reduce starting resources. Settings ranges are unchanged.
 
-Reserve draws replenish when another card is needed from an empty deck, consuming
-8 of each resource for 2-4 players or 10 for 5-6. All reserve awards in one
-production sequence commit together. If a complete refill is impossible,
-production enters `ReserveBlocked`: ordinary production/discards/theft already
-resolved remain committed, reserve grants do not partially commit, and no phase
-skip is allowed. **TODO:** agree on a finite-supply partial-refill rule before
-adding a recovery action. For now, leave and restart with fewer starting grants
-if this situation occurs. No resources are invented or silently substituted.
+**House rule for shortages.** When a draw needs another card and the reserve
+is empty, take up to 8 cards of each type for 2-4 players or 10 for 5-6.
+For each pile take the smaller of that limit and the available supply.
+Shuffle these cards with the host's existing private RNG. If both sources
+are empty, the remaining requests receive zero. Finish Production normally.
+A later draw retries with any returned cards. There is no outstanding debt.
 
-Normal reserve entitlement uses current settlement and fame VP: below 8 gets
+The **Report** tab shows awarded and requested counts separately. Planet
+shortages are still reported by resource. The initial deal still requires
+three cards per player. Reserve number discs follow their own rules.
+
+Normal reserve entitlement uses total VP at the roll. Below 8 gets
 two cards, 8-9 gets one, and 10+ gets none. Extending the two-card bracket below
 four VP is the explicitly requested Custom Rounds house rule.
 
@@ -75,7 +78,7 @@ four VP is the explicitly requested Custom Rounds house rule.
    2's seven bonus and normal entitlement are separate effects.
 5. Production completes and Trade & Build becomes available.
 
-Pending discards, stealing, or a blocked reserve cannot be bypassed by the
+Pending discards, theft and Galactic Relief cannot be bypassed by the
 phase buttons or supply/purchase actions.
 
 ## Randomness and CSF12
@@ -131,7 +134,7 @@ The setup area becomes a turn panel with numeric dice, RGB player labels, public
 hand sizes/VP, the local hand, discard selectors and steal-target buttons. The
 production report remains accessible through Trade & Build and Flight; long reports
 scroll in the left panel. During Trade & Build, the lower area has Supply,
-Upgrades, Ships, and Production tabs. The upper area retains the local hand, all public
+Upgrades, Ships, Report and Spaceports tabs. The upper area retains the local hand, all public
 hand counts, equipment (B: boosters, C: cannons, F: freight pods), pilot/actor,
 dice, Finish Trade & Build, and ordinary supply. The supply tab has five choices
 for each direction, an automatic rate, affordability/availability counts and a

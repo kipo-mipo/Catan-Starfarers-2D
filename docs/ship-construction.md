@@ -2,7 +2,7 @@
 
 Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
 
-Flight is implemented in [flight.md](flight.md). All peers use **CSF16**.
+Flight is implemented in [flight.md](flight.md). All peers use **CSF20**.
 Ship positions may change through validated Flight records; launch origins,
 IDs, owners, cargo types and construction turn/revision remain immutable.
 Costs and stock rules below still apply. The CSF12 protocol discussion and
@@ -15,6 +15,25 @@ The hand remains visible. The panel shows active and available transports,
 the selected ship's cost, coordinates, rejection reason, and accepted ship ID.
 Pending requests disable confirmation; the ship appears only after host approval.
 
+## Paid Spaceports
+
+During either pilot's own Trade & Build opportunity, open **Spaceports**,
+select an owned colony and confirm. The host checks the node, ownership,
+phase, hand and remaining shipyards. Each purchase costs 3 Carbon and 2 Food
+returned to ordinary supply. The three shipyards include the starting one.
+Multiple purchases and launches may share an opportunity.
+
+The colony stays at its vertex and retains its original founding record.
+Its shipyard adds one VP. Production still counts the settlement once per
+matching planet. The host checks victory at the usual pilot opportunity.
+See the included rulebook page 5 and almanac page 17.
+
+DRAFT serializes the original setup types, then the colony and ship history
+and a bounded list of paid upgrades by vertex, turn and revision. Ownership
+comes from the underlying colony. Setup progress excludes these purchases.
+A launch requires a Spaceport already present at the construction revision.
+An opposing ship already on a launch site follows [No Blockade](flight.md).
+
 ## Costs and physical pieces
 
 | Ship | Ore | Fuel | Carbon | Food | Goods |
@@ -24,7 +43,7 @@ Pending requests disable confirmation; the ship appears only after host approval
 
 `TradeAndBuildRules` owns the typed costs and shared validation. Payment goes
 from the exact private hand into ordinary supply. The reserve pile is unchanged.
-Construction awards no VP, equipment or production effects, and does not finish
+Ship construction awards no VP, equipment or production effects, and does not finish
 the opportunity. Either pilot in a five/six-player match can build during their
 own opportunity, as determined by `decisionPlayer()`.
 
@@ -57,14 +76,14 @@ planetary site's ordinary inward neighbor and returns the outward topology
 neighbors, excluding all sector centers. Wormholes never participate. Geometry
 works for non-starting sectors too; the cached map contains coordinates, never
 temporary node indices. Construction collects every owned spaceport's sites,
-deduplicates them and excludes ships and settlements.
+deduplicates them and excludes occupied sites and opposing launch sites.
 
 Starting deployment still uses its one-ship limit and assignment feasibility
 check. Normal construction does not use either setup restriction.
 
 One starting spaceport has two launch sites. After ships fly away, those sites
 can be reused for further construction, subject to transport/cargo stock.
-Additional spaceports remain outside this milestone.
+Each paid Spaceport makes its open sites available immediately.
 The rules support repeated purchases when sites exist; a test fixture with a
 second owned port verifies two purchases in one opportunity and rejection of a
 fourth active ship. No alternate placement or automatic relocation is performed.
@@ -98,13 +117,14 @@ immutable construction metadata remain unchanged.
 
 Clients can skip intermediate accepted snapshots. New construction records must
 postdate the previously accepted revision. Current-turn counters distinguish
-four-card ship payments from two-card upgrades and one/two-card exchange losses.
+five-card Spaceports, four-card ships, two-card equipment and supply exchanges.
+An exchange loses zero to two cards depending on Friendship Card discounts.
 Known construction/equipment payments also constrain per-resource supply deltas.
 Each pilot's public hand reduction must cover that pilot's own visible purchases.
 Private-hand affordability remains the host's responsibility; replicas validate
 public consistency without learning opponents' resource compositions.
 
-The incompatible wire version is **CSF12** for discovery and TCP traffic:
+The original **CSF12** ship request below is included for historical reference.
 
 ```
 CSF12 TURN_ACTION matchId revision actionId action target ore fuel carbon food goods offered requested upgrade shipType launchX launchY
@@ -120,13 +140,13 @@ carries the next ship ID after the ship records.
 
 Socket identity, match identity, expected revision, action sequence and one
 pending request retain their existing checks. Host-local actions take the same
-validation path. `DRAFT`, `TURN` and recipient-only `HAND` commit together on a
+validation path. `DRAFT`, `VIEW`, `TURN` and recipient-only `HAND` commit together on a
 client. Only the owner receives the updated exact hand. Disconnect/restart clears
 construction state with the rest of the match.
 
 ## UI and scope
 
-Supply, Upgrades, Ships and Production share the lower panel. `BoardNodePicker`
+Supply, Upgrades, Ships, Report and Spaceports share the lower panel. `BoardNodePicker`
 handles construction selection using SDL logical coordinates and the existing
 camera. UI clicks cannot become board selections; middle drag, zoom, Fit Board,
 resize, Leave Lobby and Quit retain their existing paths. The setup panel's
@@ -134,8 +154,8 @@ shared ship renderer draws both starting and purchased ships with their existing
 type shapes and synchronized owner colors.
 
 Finish Flight now follows the rules in [flight.md](flight.md). Construction turn
-metadata imposes no next-turn movement delay. Real encounters,
-new spaceports remain unimplemented. Trade Stations are documented in [trade-stations.md](trade-stations.md). Board JSON, sector
+metadata imposes no next-turn movement delay. See [encounters](encounters.md)
+and [Trade Stations](trade-stations.md) for related Flight rules. Board JSON, sector
 catalog, editor features and VS Code F5/F6/F7 configuration are unchanged.
 
 ## Changed files and verification

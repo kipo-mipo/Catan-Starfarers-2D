@@ -62,6 +62,11 @@ struct GameBoardIntegrationTest
             {
                 game.update(0.005f);
                 otherGame.update(0.005f);
+                if (game.lobby.state()==LanLobby::State::Error || peer.state()==LanLobby::State::Error)
+                {
+                    std::cerr << "LAN error at " << location.line() << " " << game.lobby.status() << " / " << peer.status() << '\n';
+                    check(false,"Unexpected synchronization failure");
+                }
                 if (done()) return;
                 std::this_thread::sleep_for(5ms);
             } while (std::chrono::steady_clock::now() < deadline);
@@ -430,7 +435,7 @@ struct GameBoardIntegrationTest
                 && !waiting.turnPanel.build_.isVisible(), "Waiting player has no Trade & Build actions");
             const int id = actor.lobby.localPlayerId();
             const auto report = actor.lobby.turn()->report();
-            clickAcrossFrames(actor,325,433); // Ships tab.
+            clickAcrossFrames(actor,280,433); // Ships tab.
             check(actor.turnPanel.selectingShips(actor.lobby),"Ships tab activates board selection");
             const auto beforeSelect=actor.lobby.colonyDraft()->revision();
             clickAcrossFrames(actor,200,614);
@@ -536,7 +541,7 @@ struct GameBoardIntegrationTest
             lost.type=SDL_EVENT_WINDOW_RESIZED; actor.turnPanel.handleEvent(lost,actor.lobby);
             held.type=SDL_EVENT_MOUSE_BUTTON_UP; const auto beforeLost=actor.lobby.colonyDraft()->revision(); actor.turnPanel.handleEvent(held,actor.lobby);
             check(actor.lobby.colonyDraft()->revision()==beforeLost && !actor.lobby.placementPending(),"Focus loss and resize cancel purchase press");
-            clickAcrossFrames(actor,410,433); // Report is preserved separately.
+            clickAcrossFrames(actor,360,433); // Report is preserved separately.
             SDL_Event scroll{}; scroll.type=SDL_EVENT_MOUSE_WHEEL; scroll.wheel.mouse_x=200; scroll.wheel.mouse_y=500; scroll.wheel.y=-20;
             const auto boardOrigin=actor.boardRenderer.toScreen({0,0},Game::boardViewport);
             actor.turnPanel.handleEvent(scroll,actor.lobby); actor.boardRenderer.handleEvent(scroll,Game::boardViewport);
@@ -855,12 +860,114 @@ struct GameBoardIntegrationTest
         pump([&] { return game.lobby.canStart() && peer.roster().size() == 2; });
         auto custom = game.lobby.settings(); custom.startingPlacementMode = StartingPlacementMode::CustomRounds;
         custom.customStartingPlacementRounds = 4;
+        custom.startingOre = custom.startingFuel = custom.startingGoods = custom.startingCarbon = custom.startingFood = 6;
+        custom.victoryPointsToWin = 25;
+        // Choose a repeatable sequence with no sevens so discards do not refill
+        // the supply before both real clients experience a shortage.
+        std::uint32_t drySeed = 0;
+        for (;; ++drySeed)
+        {
+            if (shuffledDraftOrder({1,2}, drySeed).front() != 2) continue;
+            std::mt19937 dice(drySeed ^ 0x44494345u);
+            std::uniform_int_distribution<int> die(1,6);
+            int n = 0;
+            for (; n < 27; ++n) { const int a = die(dice), b = die(dice); if (a + b == 7) break; }
+            if (n == 27) break;
+        }
         check(game.lobby.setSettings(custom), "Configure four-round restart");
-        check(game.lobby.startMatch(), "Restart retains the chosen layout");
+        check(game.lobby.startMatch(drySeed), "Restart retains the chosen layout");
         pump([&] { return peer.matchStarted() && game.matchBoard.data().has_value(); });
         check(game.matchBoard.data()->definition == hostDefinition, "Restart preserves authoritative layout");
         check(game.lobby.colonyDraft()->revision() == 0, "Restart starts with empty occupancy");
         playDraft();
+        bool shortage = false;
+        for (int n=0; n<27 && !shortage; ++n)
+        {
+            Game& actor = game.lobby.turn()->pilot1()==game.lobby.localPlayerId() ? game : otherGame;
+            Game& waiting = &actor==&game ? otherGame : game;
+            const int id = actor.lobby.localPlayerId();
+            synchronizedAction(actor, {TurnAction::Roll});
+            const auto report = game.lobby.turn()->report();
+            check(report == peer.turn()->report() && peer.turn()->phase()==TurnPhase::TradeAndBuild,
+                "Both clients have the same completed public Production");
+            check(peer.colonyDraft()->privateReserveDraw(1)==ResourceHand{} && !peer.colonyDraft()->privateHand(1)
+                && peer.colonyDraft()->privateReserveDraw(2)==game.lobby.colonyDraft()->privateReserveDraw(2),
+                "Only recipient sees the exact draw");
+            if (!n)
+            {
+                const auto revision = peer.colonyDraft()->revision();
+                const int vp = peer.colonyDraft()->setupVictoryPoints(id);
+                const auto& settlements = peer.colonyDraft()->boardState().settlements();
+                const auto node = std::find_if(settlements.begin(),settlements.end(),[&](const auto& item) {
+                    return item.second.ownerPlayerId==id && item.second.type==SettlementType::Colony;
+                })->first;
+                clickAcrossFrames(waiting,445,433);
+                clickAcrossFrames(waiting,200,614);
+                check(!waiting.turnPanel.buildPort_.isVisible() && waiting.lobby.colonyDraft()->revision()==revision,
+                    "Waiting player has no Spaceport purchase control");
+                clickAcrossFrames(actor,445,433);
+                const auto point = actor.boardRenderer.toScreen(BoardRenderer::world(node),Game::boardViewport);
+                clickAcrossFrames(actor,static_cast<float>(point.x),static_cast<float>(point.y));
+                actor.turnPanel.update(actor.lobby);
+                check(actor.turnPanel.portPicker_.selected()==node && !actor.turnPanel.shipPicker_.selected()
+                    && actor.turnPanel.buildPort_.isVisible() && peer.colonyDraft()->revision()==revision,
+                    "Select an owned colony without buying it");
+                if (preview)
+                {
+                    actor.render(); auto* image=SDL_RenderReadPixels(actor.renderer,nullptr);
+                    check(image && SDL_SavePNG(image,(std::string(preview)+"-paid-port.png").c_str()),"Save paid Spaceport tab");
+                    SDL_DestroySurface(image);
+                }
+                clickAcrossFrames(actor,200,614);
+                pump([&]{return game.lobby.colonyDraft()->revision()==revision+1 && peer.colonyDraft()->revision()==revision+1;});
+                check(actor.observer.resources().front().delta==ResourceHand{0,0,-3,-2,0}
+                    && actor.observer.resources().front().cause=="Spaceport construction.", "Local Spaceport payment history");
+                for(Game* view : {&game,&otherGame})
+                {
+                    check(view->lobby.colonyDraft()->setupVictoryPoints(id)==vp+1
+                        && view->lobby.colonyDraft()->boardState().settlements().at(node).upgrade.has_value(),
+                        "Both clients see paid Spaceport provenance and VP");
+                    view->render();
+                    auto* image=SDL_RenderReadPixels(view->renderer,nullptr);
+                    const auto center=view->boardRenderer.toScreen(BoardRenderer::world(node),Game::boardViewport);
+                    Uint8 r=0,g=0,b=0,a=0;
+                    const auto roster=view->lobby.roster();
+                    const auto owner=std::find_if(roster.begin(),roster.end(),[&](const auto& p){return p.id==id;});
+                    check(image && SDL_ReadSurfacePixel(image,int(center.x),int(center.y),&r,&g,&b,&a)
+                        && PlayerColor{r,g,b}==owner->color && SDL_ReadSurfacePixel(image,int(center.x)+12,int(center.y),&r,&g,&b,&a)
+                        && r==245 && g==245 && b==250, "Owner color and Spaceport diamond in both windows");
+                    SDL_DestroySurface(image);
+                }
+                clickAcrossFrames(actor,280,433);
+                const auto launch=peer.colonyDraft()->launchGeometry().at(node).front();
+                const auto p=actor.boardRenderer.toScreen(BoardRenderer::world(launch),Game::boardViewport);
+                clickAcrossFrames(actor,static_cast<float>(p.x),static_cast<float>(p.y));
+                clickAcrossFrames(actor,200,614);
+                pump([&]{return game.lobby.colonyDraft()->revision()==revision+2 && peer.colonyDraft()->revision()==revision+2;});
+                check(peer.colonyDraft()->boardState().shipAt(launch) && game.lobby.colonyDraft()->boardState()==peer.colonyDraft()->boardState(),
+                    "Immediate ship purchase at paid Spaceport");
+            }
+            shortage = report.reserveCards != report.reserveRequested;
+            if (shortage)
+                for (Game* view : {&game,&otherGame})
+                {
+                    const auto& events=view->observer.activity();
+                    const auto size=events.size();
+                    view->update(0.016f); view->render();
+                    check(events.size()==size && std::count_if(events.begin(),events.end(),[](const auto& event) {
+                        return event.description.find("Supply low")!=std::string::npos;
+                    })==1,"One shortage notification on each Game");
+                }
+            synchronizedAction(actor,{TurnAction::FinishTradeAndBuild});
+            synchronizedAction(actor,{TurnAction::ShakeMothership});
+            while (actor.lobby.turn()->encounter().active())
+            {
+                auto& responder=game.lobby.turn()->decisionPlayer()==game.lobby.localPlayerId()?game:otherGame;
+                synchronizedAction(responder,encounterTestRequest(*responder.lobby.turn(),*responder.lobby.colonyDraft()));
+            }
+            synchronizedAction(actor,{TurnAction::FinishFlight});
+        }
+        check(shortage,"Finite supply exhausted on loopback without blocking Production or Flight");
         peer.leave();
         pump([&] { return !game.gameRules; });
         game.lobby.leave();

@@ -1,6 +1,7 @@
 # Catan Starfarers 2D
 
-Current multiplayer protocol: **CSF19**. The latest gameplay milestone adds
+All players need **CSF20**. This version adds [paid Spaceports](docs/ship-construction.md)
+and [partial reserve refills](docs/turn-flow.md). Earlier milestones include
 [prototype encounters, combat and shared multiplayer decisions](docs/encounters.md), building on
 [ice planet terraforming and pirate base liberation](docs/special-planets.md), building on
 [all 20 Friendship Cards and their abilities](docs/friendship-cards.md),
@@ -363,7 +364,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The current wire format uses **CSF17** for discovery and TCP messages, so
+The current wire format uses **CSF20** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <public JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Subsequent ready-state
@@ -669,8 +670,8 @@ are changed by this milestone.
 ## Multiplayer turns and production
 
 See [turn-flow documentation](docs/turn-flow.md) for the controller, finite resource
-accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF12 messages, controls,
-tests, and the explicit reserve-shortage clarification still needed.
+accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF20 messages, controls,
+tests, and the finite reserve shortage house rule.
 
 
 ## Supply trading and mothership purchases
@@ -684,13 +685,20 @@ add to existing equipment and do not consume the free starting-bonus pool.
 
 Trade and buy repeatedly in any order, then choose **Finish Trade & Build**.
 Both pilots can do this in their respective opportunities in 5-6 player matches.
-The **Production** tab preserves the roll report; exact local cards, public
+The **Report** tab preserves the roll report. Exact local cards, public
 opponent counts/equipment and ordinary supply stay visible above the tabs.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF17**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF20**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
+
+## Upgrading a colony
+
+In **Trade & Build**, open **Spaceports**, select your colony, then choose
+**Confirm Spaceport Upgrade**. Pay 3 Carbon and 2 Food for one extra VP and
+two outward launch sites. The starting Spaceport counts toward the limit of
+three. You can use open launch sites immediately in **Ships**.
 
 ## Building Colony Ships and Trade Ships
 
@@ -707,7 +715,7 @@ colony cargo. Only open outward sites at owned spaceports are legal.
 
 Each spaceport has two outward launch sites. Flight can free them for later
 construction. Multiple purchases are supported whenever stock and sites permit.
-Founding and new spaceports remain unimplemented.
+A colony founded in Flight can be upgraded during a later Trade & Build opportunity.
 
 See [ship construction documentation](docs/ship-construction.md) for the physical
 piece model, rules, serializer/protocol changes, file list, tests and limitations.
@@ -715,16 +723,16 @@ piece model, rules, serializer/protocol changes, file list, tests and limitation
 ## Spaceship Flight
 
 Choose **Shake Mothership** after Trade & Build. Both pilots share the base result
-in 5–6-player games and add their own Boosters. Black requires the explicit
-**Skip Encounter - Testing Only** acknowledgment. Select an owned ship, click
+in 5–6-player games and add their own Boosters. If the shake triggers an encounter,
+resolve the required decisions before moving. Select an owned ship, click
 adjacent nodes, edit with **Undo Step** / **Clear Route**, and **Confirm Movement**.
 Each ship has its own full allowance and one accepted route. **Finish Flight**
 advances to the next pilot or normal Production.
 
-Movement is host-authoritative and synchronized using **CSF17**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF20**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
-rules. Colony-site landings carry a visible next-opportunity departure obligation;
-colony founding is now explicit; exploration, encounters and animations remain unimplemented.
+rules. Ships already on an opposing launch site when its Spaceport is built
+must leave during their next eligible Flight if a legal stop is reachable.
 See [Flight documentation](docs/flight.md) for controls, state design, RNG,
 snapshot validation, protocol changes, file list and tests. Earlier milestone
 sections mentioning CSF12 or unmoving ships are historical.

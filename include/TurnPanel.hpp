@@ -11,6 +11,7 @@ public:
     void update(const LanLobby&);
     void handleEvent(const SDL_Event&, LanLobby&);
     void render(SDL_Renderer*, const LanLobby&) const;
+    bool selectingSpaceports(const LanLobby&) const;
     bool selectingShips(const LanLobby&) const;
     bool selectingFlight(const LanLobby&) const;
     void handleBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);
@@ -78,8 +79,10 @@ private:
     Button action_{{80, 350, 400, 34}, "Roll Dice"};
     std::vector<Button> minus_, plus_, targets_;
     bool enabled_ = false;
-    int tradeView_ = 0; // Supply, upgrades, ships, production report.
-    BoardNodePicker shipPicker_;
+    int tradeView_ = 0; // Supply, upgrades, ships, production report, Spaceports.
+    BoardNodePicker shipPicker_, portPicker_;
+    Button buildPort_{{80, 601, 400, 28}, "Confirm Spaceport Upgrade"};
+    std::string portRejection(const LanLobby&) const;
     ShipType shipType_ = ShipType::Colony;
     std::vector<Button> shipTypes_;
     Button build_{{80, 601, 400, 28}, "Confirm Build Ship"};
