@@ -1,3 +1,4 @@
+#include "EncounterTestSupport.hpp"
 #include "Game.hpp"
 #include "TradeStationRules.hpp"
 #include "board/BoardSerializer.hpp"
@@ -144,7 +145,10 @@ struct GameBoardIntegrationTest
             }
             synchronized(game, {TurnAction::FinishTradeAndBuild});
             if (game.lobby.turn()->shakeRequired(*game.lobby.colonyDraft())) synchronized(game, {TurnAction::ShakeMothership});
-            if (game.lobby.turn()->flight().encounter == EncounterState::EncounterPending) synchronized(game, {TurnAction::SkipEncounterForTesting});
+            while(game.lobby.turn()->encounter().active()) {
+                auto& responder=gameFor(game.lobby.turn()->decisionPlayer());
+                synchronized(responder,encounterTestRequest(*responder.lobby.turn(),*responder.lobby.colonyDraft()));
+            }
             if (owner == owners[established])
             {
                 const auto& topology = game.matchBoard.data()->topology;

@@ -64,6 +64,14 @@ private:
     void handleFlightBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);
     void renderFlight(SDL_Renderer*, const LanLobby&) const;
     void renderRoute(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
+    void updateEncounter(const LanLobby&);
+    bool handleEncounter(const SDL_Event&, LanLobby&);
+    void renderEncounter(SDL_Renderer*, const LanLobby&) const;
+    std::vector<Button> encounterOptions_, encounterMinus_, encounterPlus_;
+    Button confirmEncounter_{{80,606,400,27}, "Confirm Encounter Choice"};
+    std::optional<int> encounterSelection_;
+    ResourceHand encounterPayment_{};
+    std::uint64_t encounterRevision_ = 0;
     ResourceHand discard_{};
     int reportScroll_ = 0;
     std::uint64_t revision_ = 0;

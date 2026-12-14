@@ -1,5 +1,9 @@
 # Ice Planets and Pirate Bases (CSF18)
 
+Current extension: [Encounters and combat (CSF19)](encounters.md). Encounter
+effects now change physical equipment and ordinary fame; permanent rewards and
+Scientist bonuses remain intact. Older testing-only skip instructions are obsolete.
+
 Ships automatically terraform discovered ice planets or defeat pirate bases when
 they move to an adjacent board vertex with sufficient equipment. Both ship types
 qualify, including when passing through an intersection. Discovery resolves first;

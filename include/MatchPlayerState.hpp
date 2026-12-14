@@ -15,6 +15,9 @@ struct MatchPlayerState
     std::array<int, 3> equipment{};
     int resourceCount = 0;
     int fameMedalPieces = 0;
+    // Cumulative encounter deltas are provenance, not a second inventory.
+    std::array<int, 3> encounterEquipment{}, encounterEquipmentLost{};
+    int encounterFame = 0, encounterResources = 0;
     StartingBonus bonus = StartingBonus::Pending;
     int fameVictoryPoints() const { return fameMedalPieces / 2; }
     bool operator==(const MatchPlayerState&) const = default;

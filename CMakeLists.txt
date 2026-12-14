@@ -33,13 +33,14 @@ add_executable(MyGame
     src/BoardNodePicker.cpp
     src/StartingColonyPanel.cpp
     src/TurnPanel.cpp
-    src/FlightPanel.cpp src/FriendshipPanel.cpp
+    src/FlightPanel.cpp src/FriendshipPanel.cpp src/EncounterPanel.cpp
     src/BoardSelectionPanel.cpp
 )
 
 add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp src/BoardState.cpp
     src/StartingColonyDraft.cpp src/StartingSetupActions.cpp src/HostResourceReserve.cpp src/MatchTurnController.cpp src/TradeAndBuildRules.cpp src/TradeStationRules.cpp src/FriendshipCardRules.cpp src/MatchFriendship.cpp src/FlightRules.cpp src/MatchFlight.cpp
-    src/LocalActionContext.cpp src/MatchStateObserver.cpp src/SpecialPlanets.cpp)
+    src/LocalActionContext.cpp src/MatchStateObserver.cpp src/SpecialPlanets.cpp
+    src/CombatRules.cpp src/EncounterRules.cpp src/MatchEncounter.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
 target_include_directories(MyGame PRIVATE
@@ -136,6 +137,10 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(EncounterTests tests/EncounterTests.cpp)
+    target_link_libraries(EncounterTests PRIVATE GameLogic)
+    add_test(NAME EncounterTests COMMAND EncounterTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json")
     add_executable(FriendshipCardTests tests/FriendshipCardTests.cpp)
     target_link_libraries(FriendshipCardTests PRIVATE GameLogic)
     add_test(NAME FriendshipCardTests COMMAND FriendshipCardTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
@@ -188,21 +193,21 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/seeded-board.png")
     add_executable(SpecialPlanetIntegrationTests tests/SpecialPlanetIntegrationTests.cpp
         src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
-        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp)
+        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp src/EncounterPanel.cpp)
     target_link_libraries(SpecialPlanetIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
     add_test(NAME SpecialPlanetIntegrationTests COMMAND SpecialPlanetIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/special-planets")
     set_tests_properties(SpecialPlanetIntegrationTests PROPERTIES TIMEOUT 120)
     add_executable(TradeStationIntegrationTests tests/TradeStationIntegrationTests.cpp
         src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
-        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp)
+        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp src/EncounterPanel.cpp)
     target_link_libraries(TradeStationIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
     add_test(NAME TradeStationIntegrationTests COMMAND TradeStationIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/trade-stations")
     set_tests_properties(TradeStationIntegrationTests PROPERTIES TIMEOUT 120)
     add_executable(GameBoardIntegrationTests tests/GameBoardIntegrationTests.cpp
         src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
-        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp)
+        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp src/EncounterPanel.cpp)
     target_link_libraries(GameBoardIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
     add_test(NAME GameBoardIntegrationTests COMMAND GameBoardIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards" "${CMAKE_CURRENT_BINARY_DIR}/seeded-match.png")
     # Headless SDL now also explores before founding; allow the bounded extra turns.

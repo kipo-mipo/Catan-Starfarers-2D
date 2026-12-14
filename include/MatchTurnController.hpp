@@ -4,11 +4,12 @@
 #include "TradeAndBuildRules.hpp"
 #include "FlightRules.hpp"
 #include "DiscoveryState.hpp"
+#include "EncounterRules.hpp"
 
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
 enum class ProductionStep { None, Discards, Steal, Reserve, ReserveBlocked, Complete, GalacticRelief };
 enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, FinishFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip,
-    ShakeMothership, SkipEncounterForTesting, MoveShip, FoundColony, StopShip, ClaimFriendshipCard, BuyFame, HelpingHand, ChooseRelief };
+    ShakeMothership, ChooseEncounter, MoveShip, FoundColony, StopShip, ClaimFriendshipCard, BuyFame, HelpingHand, ChooseRelief };
 struct TurnRequest
 {
     TurnAction action = TurnAction::Roll;
@@ -21,6 +22,7 @@ struct TurnRequest
     std::optional<FriendshipCardId> friendshipCard;
     std::vector<int> helpingTargets;
     std::optional<ResourceCard> reliefResource; // Absent means decline.
+    std::optional<EncounterDecision> encounterChoice;
     std::optional<std::uint32_t> foundingShip; // Ship-only decision: FoundColony or StopShip.
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
@@ -58,7 +60,8 @@ struct FriendshipUsage {
 class MatchTurnController
 {
 public:
-    explicit MatchTurnController(const StartingColonyDraft&, std::uint32_t publicSeed, const ResourceHand& supply);
+    explicit MatchTurnController(const StartingColonyDraft&, std::uint32_t publicSeed, const ResourceHand& supply,
+        std::optional<std::uint32_t> encounterSeed = std::nullopt);
     int turnNumber() const { return number_; }
     int pilot1() const { return order_[(number_ - 1) % order_.size()]; }
     int pilot2() const { return order_.size() >= 5 ? order_[(number_ + 2) % order_.size()] : 0; }
@@ -89,6 +92,10 @@ public:
         const board::BoardTopology&, SectorContentsView, std::string& error);
     std::uint64_t transactionCount() const { return transactions_; }
     const FlightState& flight() const { return flight_; }
+    const EncounterProgress& encounter() const { return encounter_; }
+    std::vector<std::pair<int, std::string>> encounterChoices(const StartingColonyDraft&) const;
+    EncounterDecision encounterDecision(int value = 0) const;
+    bool encounterRestricted(std::uint32_t ship) const;
     int flightSpeed(int player) const;
     int remainingSpeed(std::uint32_t ship, int player) const;
     bool applyDiscovery(const TurnRequest&, int sender, StartingColonyDraft&, HostResourceReserve&,
@@ -120,6 +127,18 @@ private:
     std::mt19937 dice_;
     std::mt19937 flightRandom_;
     FlightState flight_;
+    EncounterDeck encounterDeck_;
+    EncounterProgress encounter_;
+    std::uint64_t encounterDraws_ = 0;
+    std::vector<int> encounterCycle_; // Drawn identities only, never future order.
+    int encounterWinner_ = 0;
+    ResourceHand encounterSupply_{}; // Cumulative supply delta, for transaction validation.
+    void beginEncounter(StartingColonyDraft&);
+    void applyEncounter(const EncounterDecision&, int, StartingColonyDraft&, HostResourceReserve&);
+    void resolveEncounterNode(int value, const ResourceHand&, StartingColonyDraft&, HostResourceReserve&, EncounterRecord&);
+    void writeEncounter(std::ostream&) const;
+    void readEncounter(std::istream&, const StartingColonyDraft&);
+    bool extendsEncounter(const MatchTurnController&, const StartingColonyDraft&, const StartingColonyDraft&) const;
     std::map<std::uint32_t, int> pendingFounding_; // Ship -> turn it arrived at its current colony site.
     std::uint64_t flightActions_ = 0; // Shakes, encounter skips and moves; never paid transactions.
     std::uint64_t currentFlightActions() const;

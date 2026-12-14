@@ -28,6 +28,7 @@ struct TradeStation
     bool friendshipCardClaimed = false;
     std::optional<FriendshipCardId> friendshipCard;
     std::uint64_t claimRevision = 0;
+    int freightLossesAtFounding = 0;
     bool operator==(const TradeStation&) const = default;
 };
 struct FriendshipCardEntitlement
@@ -62,6 +63,7 @@ struct PlanetLiberation
     board::VertexCoord reached;
     int strength = 0;
     NumberDisc production;
+    int equipmentLossesAtLiberation = 0;
     bool operator==(const PlanetLiberation&) const = default;
 };
 struct Settlement

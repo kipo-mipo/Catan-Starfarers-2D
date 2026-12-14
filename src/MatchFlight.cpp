@@ -46,10 +46,11 @@ std::string MatchTurnController::moveRejection(const ShipMoveRequest& request, i
     if (pendingFriendship(state)) return "Choose your Friendship Card first.";
     if (phase_ != TurnPhase::Flight || sender != decisionPlayer()) return "Wait for your Flight opportunity.";
     if (!flight_.result) return "Pilot 1 must shake the mothership first.";
-    if (flight_.encounter == EncounterState::EncounterPending) return "Resolve the encounter placeholder first.";
+    if (flight_.encounter == EncounterState::EncounterPending) return "Resolve the encounter first.";
     const auto* ship = state.boardState().findShip(request.shipId);
     if (!ship) return "Unknown ship ID.";
     if (ship->ownerPlayerId != sender) return "You may only move your own ship.";
+    if (encounterRestricted(ship->id)) return "This ship cannot move during this Flight.";
     if (flight_.moved(ship->id)) return "This ship already moved during this Flight.";
     for (const auto& [id, other] : state.boardState().ships())
         if (id != ship->id && other.ownerPlayerId == sender && flight_.interrupted(id)
@@ -63,7 +64,7 @@ std::string MatchTurnController::finishFlightRejection(const StartingColonyDraft
     if (pendingFriendship(state)) return "Choose your Friendship Card first.";
     if (phase_ != TurnPhase::Flight) return "Flight is not active.";
     if (shakeRequired(state)) return "Pilot 1 must determine the shared speed first.";
-    if (flight_.encounter == EncounterState::EncounterPending) return "Pilot 1 must acknowledge the encounter first.";
+    if (flight_.encounter == EncounterState::EncounterPending) return "Resolve all encounter decisions first.";
     const FlightRules rules(topology, setup);
     for (const auto& [id, ship] : state.boardState().ships())
         if (ship.ownerPlayerId == decisionPlayer() && flight_.interrupted(id)
@@ -71,7 +72,7 @@ std::string MatchTurnController::finishFlightRejection(const StartingColonyDraft
             return "Ship #" + std::to_string(id) + " must continue to a legal stopping point.";
     for (const auto& [id, ship] : state.boardState().ships())
         if (ship.ownerPlayerId == decisionPlayer() && mustVacate(id) && !flight_.moved(id)
-            && rules.canVacate(ship, flightSpeed(ship.ownerPlayerId), state))
+            && !encounterRestricted(id) && rules.canVacate(ship, flightSpeed(ship.ownerPlayerId), state))
             return "Ship #" + std::to_string(id) + " must leave its previous colony site.";
     // Safe fallback: no legal endpoint within speed -> retain the obligation for
     // the next opportunity. Never invent a colony, discard a ship or teleport it.
@@ -84,16 +85,12 @@ void MatchTurnController::applyFlight(const TurnRequest& request, int sender, St
     if (request.action == TurnAction::ShakeMothership)
     {
         require(sender == pilot1() && !flight_.result, "Only Pilot 1 shakes once per Flight.");
+        require(shakeRequired(state), "No ships require a shake.");
         flight_.result = shakeMothership(flightRandom_);
         flight_.shakeRevision = state.revision() + 1;
         flight_.encounter = flight_.result->encounter ? EncounterState::EncounterPending : EncounterState::None;
+        if (flight_.result->encounter) beginEncounter(state);
         for (int id : {pilot1(), pilot2()}) if (id) flight_.speeds[id] = effectiveShipSpeed(flight_.result->baseSpeed, state.players().at(id)) + FriendshipCardRules::speedBonus(state.boardState(),id);
-    }
-    else if (request.action == TurnAction::SkipEncounterForTesting)
-    {
-        require(sender == pilot1() && flight_.encounter == EncounterState::EncounterPending, "Only Pilot 1 can skip the pending encounter.");
-        flight_.encounter = EncounterState::SkippedForTesting;
-        flight_.acknowledgmentRevision = state.revision() + 1;
     }
     else if (request.action == TurnAction::StopShip)
     {
@@ -160,8 +157,9 @@ void MatchTurnController::applyFlight(const TurnRequest& request, int sender, St
             const auto dock = *request.shipMove->stationDock;
             const auto* outpost = visibleOutpost(setup, dock.outpostCenter);
             require(outpost != nullptr, "Outpost must be publicly discovered.");
-            const TradeStation station{ship, outpost->civilization, number_, state.revision() + 1,
+            TradeStation station{ship, outpost->civilization, number_, state.revision() + 1,
                 state.players().at(sender).equipment[static_cast<int>(ShipUpgrade::Freightpod)]};
+            station.freightLossesAtFounding = state.players().at(sender).encounterEquipmentLost[1];
             require(state.board_.tradeStations_.emplace(dock, station).second, "Station dock occupied.");
             state.board_.ships_.erase(station.ship.id);
         }
@@ -171,7 +169,7 @@ void MatchTurnController::applyFlight(const TurnRequest& request, int sender, St
 }
 std::uint64_t MatchTurnController::currentFlightActions() const
 {
-    return (flight_.result ? 1u : 0u) + (flight_.encounter == EncounterState::SkippedForTesting ? 1u : 0u) + flight_.moves.size() + flight_.stopped.size();
+    return (flight_.result ? 1u : 0u) + encounter_.history.size() + flight_.moves.size() + flight_.stopped.size();
 }
 void MatchTurnController::writeFlight(std::ostream& out) const
 {
@@ -205,20 +203,37 @@ void MatchTurnController::readFlight(std::istream& in, const StartingColonyDraft
     require(flight_.turn == (phase_ == TurnPhase::Flight ? number_ : number_ - 1), "Invalid Flight turn.");
     if (read(0, 1))
     {
-        const auto first = static_cast<MovementBall>(read(0, 3));
-        const auto second = static_cast<MovementBall>(read(0, 3));
-        flight_.result = interpretMovementBalls(first, second);
+        const auto first = static_cast<MothershipBall>(read(0, 4));
+        const auto second = static_cast<MothershipBall>(read(0, 4));
+        flight_.result = interpretPhysicalBalls(first, second);
         require(read(3, 5) == flight_.result->baseSpeed, "Incorrect mothership base speed.");
     }
     flight_.encounter = static_cast<EncounterState>(read(0, 2));
     flight_.shakeRevision = read(0, static_cast<int>(state.revision()));
     flight_.acknowledgmentRevision = read(0, static_cast<int>(state.revision()));
     require(flight_.result.has_value() == (flight_.shakeRevision != 0)
-        && (flight_.encounter == EncounterState::SkippedForTesting) == (flight_.acknowledgmentRevision != 0),
+        && (flight_.encounter == EncounterState::Complete) == (flight_.acknowledgmentRevision != 0),
         "Invalid Flight decision revisions.");
     if (flight_.acknowledgmentRevision)
-        require(flight_.acknowledgmentRevision > flight_.shakeRevision, "Encounter acknowledgment precedes shake.");
+        require((flight_.acknowledgmentRevision > flight_.shakeRevision || (encounter_.complete && encounter_.actors.empty() && flight_.acknowledgmentRevision == flight_.shakeRevision)), "Encounter acknowledgment precedes shake.");
     require((flight_.result && flight_.result->encounter) == (flight_.encounter != EncounterState::None), "Encounter disagrees with balls.");
+    require(bool(encounter_.id) == (flight_.encounter != EncounterState::None), "Missing or unsolicited encounter.");
+    if (encounter_.id) {
+        require(encounter_.id == flight_.shakeRevision && encounter_.complete == (flight_.encounter == EncounterState::Complete), "Encounter/Flight mismatch.");
+        require(!encounter_.complete || (encounter_.history.empty() ? encounter_.actors.empty() && flight_.acknowledgmentRevision == flight_.shakeRevision : flight_.acknowledgmentRevision == encounter_.history.back().revision), "Invalid encounter completion revision.");
+        std::vector<int> eligible;
+        const int a = order_[(flight_.turn-1)%order_.size()];
+        const int b = pilot2() ? order_[(flight_.turn+2)%order_.size()] : 0;
+        for (int id : {a,b}) if (id) {
+            for (const auto& ship : state.boardState().shipHistory()) {
+                if (ship.ownerPlayerId != id || ship.builtRevision >= encounter_.id) continue;
+                const auto* founded = state.boardState().founding(ship.id);
+                const auto* station = state.boardState().tradeStationFounding(ship.id);
+                if ((!founded || founded->revision > encounter_.id) && (!station || station->foundingRevision > encounter_.id)) { eligible.push_back(id); break; }
+            }
+        }
+        require(encounter_.pilots == eligible, "Invalid encounter pilot eligibility.");
+    }
     const int first = flight_.turn ? order_[(flight_.turn - 1) % order_.size()] : 0;
     const int second = flight_.turn && pilot2() ? order_[(flight_.turn + 2) % order_.size()] : 0;
     std::uint64_t flightCardRevision = 0;
@@ -256,6 +271,7 @@ void MatchTurnController::readFlight(std::istream& in, const StartingColonyDraft
         costs[move.shipId] += steps;
         latest[move.shipId] = move;
         const auto* ship = state.boardState().historicalShip(move.shipId);
+        require(!encounterRestricted(move.shipId), "Restricted ship moved.");
         require(ship && ship->ownerPlayerId == move.pilot && (move.pilot == first || move.pilot == second)
             && move.turn == flight_.turn && costs[move.shipId] <= move.speed
             && move.revision > lastRevision && move.revision > ship->builtRevision
@@ -291,6 +307,8 @@ void MatchTurnController::readFlight(std::istream& in, const StartingColonyDraft
         const int turn = station.foundedTurn;
         const int firstPilot = order_[(turn - 1) % order_.size()];
         const int secondPilot = pilot2() ? order_[(turn + 2) % order_.size()] : 0;
+        if (turn == flight_.turn)
+            require(station.freightLossesAtFounding == state.players().at(ship.ownerPlayerId).encounterEquipmentLost[1], "Station equipment loss provenance changed.");
         require(turn <= flight_.turn && (ship.ownerPlayerId == firstPilot || ship.ownerPlayerId == secondPilot),
             "Station founded outside its owner's Flight.");
         const auto earliest = state.plan().totalPlacements + 3 * state.plan().playerCount + 1
@@ -317,7 +335,7 @@ void MatchTurnController::readFlight(std::istream& in, const StartingColonyDraft
                     "Flight skipped required shake.");
     }
     require(flightActions_ >= currentFlightActions()
-        && flightActions_ - currentFlightActions() <= static_cast<std::uint64_t>(std::max(0, flight_.turn - 1)) * (pilot2() ? 104u : 54u),
+        && flightActions_ - currentFlightActions() <= static_cast<std::uint64_t>(std::max(0, flight_.turn - 1)) * (1u + (pilot2() ? 6u : 3u) * (maximumFlightSpeed + 1u) + maximumEncounterActions(static_cast<int>(order_.size()))),
         "Invalid Flight action count.");
     const int pending = read(0, 18);
     for (int i = 0; i < pending; ++i)
@@ -512,7 +530,7 @@ bool MatchTurnController::validFlightSnapshot(const StartingColonyDraft& state, 
         const int first = flight_.turn ? order_[(flight_.turn - 1) % order_.size()] : 0;
         const bool finished = flight_.turn < number_ || (pilotStage_ == 1 && ship.ownerPlayerId == first);
         if (finished && arrived < flight_.turn && flightSpeed(ship.ownerPlayerId) && !flight_.moved(id)
-            && rules.canVacate(ship, flightSpeed(ship.ownerPlayerId), state)) return false;
+            && !encounterRestricted(id) && rules.canVacate(ship, flightSpeed(ship.ownerPlayerId), state)) return false;
     }
     return true;
 }

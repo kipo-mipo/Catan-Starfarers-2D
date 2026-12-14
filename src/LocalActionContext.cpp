@@ -24,6 +24,11 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
         }
         return result;
     }
+    if (turn->encounter().active()) {
+        result.encounter = own;
+        result.activity = "resolve the encounter";
+        return result;
+    }
     if (const auto choice = turn->pendingFriendship(state)) {
         result.decisionPlayer = choice->ownerPlayerId;
         result.friendshipChoice = local == choice->ownerPlayerId && !pending;

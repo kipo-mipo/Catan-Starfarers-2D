@@ -28,6 +28,8 @@ const board::BoardTopology& TurnPanel::topology(const LanLobby& lobby) const
 }
 void TurnPanel::reset()
 {
+    encounterOptions_.clear(); encounterMinus_.clear(); encounterPlus_.clear();
+    encounterSelection_.reset(); encounterPayment_ = {}; encounterRevision_ = 0;
     cardsView_ = false; collectionView_ = true; cardsScroll_ = 0;
     selectedCard_.reset(); selectedRelief_.reset(); selectedHelping_.clear();
     cardOptions_.clear(); reliefOptions_.clear(); helpingOptions_.clear();
@@ -76,7 +78,7 @@ void TurnPanel::update(const LanLobby& lobby)
     if (plus_.empty()) reset();
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
     const auto actions = context(lobby);
-    reportButton_.setVisible(t.phase() == TurnPhase::Flight);
+    reportButton_.setVisible(t.phase() == TurnPhase::Flight && !t.encounter().active());
     reportButton_.setText(flightReport_ ? "Flight" : "Production");
     if (!selectingShips(lobby) && !selectingFlight(lobby)) shipPicker_.reset();
     updateFlight(lobby);
@@ -87,14 +89,14 @@ void TurnPanel::update(const LanLobby& lobby)
         selectedHelping_.clear(); selectedRelief_.reset();
         cancelPresses();
     }
-    enabled_ = actions.roll || actions.tradeAndBuild || actions.shake || actions.encounter || actions.finishFlight;
+    enabled_ = actions.roll || actions.tradeAndBuild || actions.shake || actions.finishFlight;
     std::string label = t.phase() == TurnPhase::AwaitingProductionRoll ? "Roll Dice"
         : t.phase() == TurnPhase::TradeAndBuild ? "Finish Trade & Build"
         : t.phase() == TurnPhase::Flight ? "Finish Flight" : "Production pending";
     if (t.phase() == TurnPhase::Flight)
     {
         if (t.shakeRequired(*lobby.colonyDraft())) label = "Shake Mothership";
-        else if (t.flight().encounter == EncounterState::EncounterPending) label = "Skip Encounter - Testing Only";
+        else if (t.encounter().active()) enabled_ = false;
         else enabled_ = enabled_ && t.finishFlightRejection(*lobby.colonyDraft(),
             topology(lobby), *lobby.matchSetup()).empty();
     }
@@ -193,6 +195,7 @@ void TurnPanel::update(const LanLobby& lobby)
     const int visible = t.phase() == TurnPhase::TradeAndBuild ? 11 : 13;
     reportScroll_ = std::clamp(reportScroll_, 0, std::max(0, static_cast<int>(reportLines(lobby).size()) - visible));
     updateFriendship(lobby);
+    updateEncounter(lobby);
 }
 void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
 {
@@ -204,6 +207,7 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
         && (lobby.turn()->phase() != TurnPhase::TradeAndBuild || tradeView_ == 3))
     { reportScroll_ -= static_cast<int>(event.wheel.y * 3); update(lobby); }
     if (handleFriendship(event,lobby)) return;
+    if (handleEncounter(event,lobby)) return;
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
     if (t.phase() == TurnPhase::Flight)
     {
@@ -280,7 +284,7 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
             : t.phase() == TurnPhase::AwaitingProductionRoll ? TurnAction::Roll
             : t.phase() == TurnPhase::TradeAndBuild ? TurnAction::FinishTradeAndBuild
             : t.shakeRequired(*lobby.colonyDraft()) ? TurnAction::ShakeMothership
-            : t.flight().encounter == EncounterState::EncounterPending ? TurnAction::SkipEncounterForTesting : TurnAction::FinishFlight;
+            : TurnAction::FinishFlight;
         lobby.requestTurnAction(action, 0, action == TurnAction::Discard ? discard_ : ResourceHand{});
     }
     update(lobby);
@@ -343,7 +347,7 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     if (t.phase() == TurnPhase::Flight || t.phase() == TurnPhase::TradeAndBuild)
         text(r, 338, "Stations: " + std::to_string(state.boardState().tradeStationCount(local))
             + " | Friendship cards: " + std::to_string(FriendshipCardRules::claimCount(state.boardState())));
-    text(r, 154, t.decisionPlayer() == local ? "YOUR TURN" : "Current pilot: " + name(lobby,t.decisionPlayer()));
+    text(r, 154, t.decisionPlayer() == local ? "YOUR TURN" : std::string(t.encounter().active()?"Decision: ":"Current pilot: ") + name(lobby,t.decisionPlayer()));
     const auto roster = lobby.roster();
     for (std::size_t i = 0; i < roster.size(); ++i)
     {
@@ -393,6 +397,7 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     cardsButton_.render(r);
     if (friendshipPanel(lobby)) { renderFriendship(r,lobby); return; }
     reportButton_.render(r);
+    if (t.encounter().active()) { renderEncounter(r,lobby); return; }
     if (t.phase() == TurnPhase::Flight && !flightReport_) { renderFlight(r, lobby); return; }
     if (t.phase() == TurnPhase::TradeAndBuild)
     {
@@ -407,6 +412,8 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
 void TurnPanel::cancelPresses()
 {
     SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    for (auto* buttons : {&encounterOptions_, &encounterMinus_, &encounterPlus_}) for (auto& b : *buttons) b.handleEvent(lost);
+    confirmEncounter_.handleEvent(lost);
     action_.handleEvent(lost); trade_.handleEvent(lost);
     build_.handleEvent(lost);
     undo_.handleEvent(lost); clear_.handleEvent(lost); deselect_.handleEvent(lost); confirmMove_.handleEvent(lost);

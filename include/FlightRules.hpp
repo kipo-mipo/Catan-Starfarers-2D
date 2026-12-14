@@ -2,15 +2,9 @@
 #include "StartingColonyDraft.hpp"
 #include "MatchSetup.hpp"
 
-enum class MovementBall { Black, Blue, Yellow, Red };
-struct MothershipResult
-{
-    MovementBall first = MovementBall::Black, second = MovementBall::Blue;
-    int baseSpeed = 3;
-    bool encounter = true;
-    bool operator==(const MothershipResult&) const = default;
-};
-enum class EncounterState { None, EncounterPending, SkippedForTesting };
+#include "CombatRules.hpp"
+
+enum class EncounterState { None, EncounterPending, Complete };
 struct ShipMoveRequest
 {
     std::uint32_t shipId = 0;
@@ -46,9 +40,6 @@ struct FlightState
     bool operator==(const FlightState&) const = default;
 };
 inline constexpr int maximumFlightSpeed = 16; // Base 5 + six physical Boosters + five Scientist speed.
-MothershipResult interpretMovementBalls(MovementBall, MovementBall);
-MothershipResult shakeMothership(std::mt19937&);
-const char* movementBallName(MovementBall);
 int effectiveShipSpeed(int baseSpeed, const MatchPlayerState&);
 
 // A movement-specific view of immutable topology. Does not change editor geometry.

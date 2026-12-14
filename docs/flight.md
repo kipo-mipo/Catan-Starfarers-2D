@@ -1,5 +1,9 @@
 # Host-authoritative Flight
 
+Current behavior: [Encounters and combat (CSF19)](encounters.md). Five physical
+balls replace four-color sampling, and real encounters replace the old test skip.
+The earlier notes below are historical where superseded by that guide.
+
 Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
 Liberation, permanent medals, reserve number discs, and match victory are now implemented.
 The earlier milestone notes below retain their historical scope.

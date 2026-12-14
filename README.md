@@ -1,6 +1,7 @@
 # Catan Starfarers 2D
 
-Current multiplayer protocol: **CSF18**. The latest gameplay milestone adds
+Current multiplayer protocol: **CSF19**. The latest gameplay milestone adds
+[prototype encounters, combat and shared multiplayer decisions](docs/encounters.md), building on
 [ice planet terraforming and pirate base liberation](docs/special-planets.md), building on
 [all 20 Friendship Cards and their abilities](docs/friendship-cards.md),
 [Trade Stations, Freight Pods and friendship markers](docs/trade-stations.md) and

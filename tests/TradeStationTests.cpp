@@ -1,3 +1,4 @@
+#include "EncounterTestSupport.hpp"
 #include "MatchTurnController.hpp"
 #include "TradeStationRules.hpp"
 #include "LocalActionContext.hpp"
@@ -233,8 +234,8 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
             }
             apply({TurnAction::FinishTradeAndBuild}, owner);
         }
-        if (!turn.flight().result) apply({TurnAction::ShakeMothership}, turn.pilot1());
-        if (turn.flight().encounter == EncounterState::EncounterPending) apply({TurnAction::SkipEncounterForTesting}, turn.pilot1());
+        if (turn.shakeRequired(state)) apply({TurnAction::ShakeMothership}, turn.pilot1());
+        while (turn.encounter().active()) apply(encounterTestRequest(turn,state), turn.decisionPlayer());
         const int owner = turn.decisionPlayer();
         if (owner == owners[completed])
         {

@@ -156,6 +156,9 @@ void StartingColonyDraft::write(std::ostream& output) const
         const auto& player = players_.at(id);
         for (int value : player.equipment) output << ' ' << value;
         output << ' ' << player.resourceCount << ' ' << player.fameMedalPieces;
+        for (int n : player.encounterEquipment) output << ' ' << n;
+        for (int n : player.encounterEquipmentLost) output << ' ' << n;
+        output << ' ' << player.encounterFame << ' ' << player.encounterResources;
     }
     output << ' ' << board_.foundedCount();
     for (const auto& [node, settlement] : board_.settlements())
@@ -169,7 +172,7 @@ void StartingColonyDraft::write(std::ostream& output) const
         output << ' ' << station.ship.id << ' ' << dock.outpostCenter.x << ' ' << dock.outpostCenter.y
             << ' ' << dock.dockIndex << ' ' << std::quoted(station.civilization) << ' ' << station.foundedTurn
             << ' ' << station.foundingRevision << ' ' << station.freightPodsAtFounding << ' ' << station.friendshipCardClaimed
-            << ' ' << (station.friendshipCard ? static_cast<int>(*station.friendshipCard) : -1) << ' ' << station.claimRevision;
+            << ' ' << (station.friendshipCard ? static_cast<int>(*station.friendshipCard) : -1) << ' ' << station.claimRevision << ' ' << station.freightLossesAtFounding;
     output << ' ' << std::count_if(history.begin(), history.end(), [](const Ship& ship) { return ship.lastFlight.has_value(); });
     for (const auto& ship : history) if (ship.lastFlight)
     {
@@ -183,7 +186,7 @@ void StartingColonyDraft::write(std::ostream& output) const
         output << ' ' << hex.q << ' ' << hex.r << ' ' << record.player << ' ' << record.ship
             << ' ' << record.turn << ' ' << record.revision << ' ' << record.reached.x << ' ' << record.reached.y
             << ' ' << record.strength << ' ' << record.production.sourceIndex
-            << ' ' << std::get<ProductionDisc>(record.production.content).rolls.front();
+            << ' ' << std::get<ProductionDisc>(record.production.content).rolls.front() << ' ' << record.equipmentLossesAtLiberation;
 
 }
 StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::BoardDefinition& board,
@@ -290,16 +293,20 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
         for (std::size_t i = 0; i < player.equipment.size(); ++i)
         {
             int actual = -1;
-            if (!(input >> actual) || actual < player.equipment[i] || actual > equipmentCaps[i]
+            if (!(input >> actual) || actual < 0 || actual > equipmentCaps[i]
                 || (!turns && actual != player.equipment[i])) throw std::runtime_error("Invalid equipment.");
             player.equipment[i] = actual;
         }
         int cards = -1, fame = -1;
         if (!(input >> cards >> fame) || cards < 0 || cards > (count <= 4 ? 100 : 140)
-            || (!turns && cards != player.resourceCount) || fame < player.fameMedalPieces || fame > player.fameMedalPieces + 1000000
+            || (!turns && cards != player.resourceCount) || fame < 0 || fame > player.fameMedalPieces + 2 * revision
             || (!turns && fame != player.fameMedalPieces))
             throw std::runtime_error("Invalid public starting grants.");
         player.resourceCount = cards; player.fameMedalPieces = fame;
+        for (int* value : {&player.encounterEquipment[0], &player.encounterEquipment[1], &player.encounterEquipment[2], &player.encounterEquipmentLost[0], &player.encounterEquipmentLost[1], &player.encounterEquipmentLost[2], &player.encounterFame, &player.encounterResources})
+            if (!(input >> *value) || *value < -revision * 2 || *value > revision * 2 || (!turns && *value))
+                throw std::runtime_error("Invalid encounter accounting.");
+        for (int n : player.encounterEquipmentLost) if (n < 0) throw std::runtime_error("Invalid equipment loss count.");
     }
     int foundings = -1;
     if (!(input >> foundings) || foundings < 0 || foundings > count * colonyStock || (!granted && foundings))
@@ -332,7 +339,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
         std::int64_t claimRevision = 0;
         std::int64_t rev = 0;
         if (!(input >> id >> dock.outpostCenter.x >> dock.outpostCenter.y >> dock.dockIndex
-            >> std::quoted(station.civilization) >> station.foundedTurn >> rev >> station.freightPodsAtFounding >> claimed >> card >> claimRevision)
+            >> std::quoted(station.civilization) >> station.foundedTurn >> rev >> station.freightPodsAtFounding >> claimed >> card >> claimRevision >> station.freightLossesAtFounding)
             || id < 1 || id > ships || dock.dockIndex < 0 || dock.dockIndex >= stationDockCount
             || !result.isCenter(dock.outpostCenter) || !result.nodes_.contains(dock.outpostCenter)
             || station.civilization.empty() || station.civilization.size() > 64 || claimed < 0 || claimed > 1
@@ -400,7 +407,10 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
         for (const auto& [otherDock, other] : result.board_.tradeStations_)
             if (otherDock.outpostCenter == dock.outpostCenter && other.foundingRevision < station.foundingRevision) ++prior;
         if (station.freightPodsAtFounding <= prior
-            || station.freightPodsAtFounding > result.players_.at(station.ship.ownerPlayerId).equipment[static_cast<int>(ShipUpgrade::Freightpod)])
+            || station.freightLossesAtFounding < 0
+            || station.freightLossesAtFounding > result.players_.at(station.ship.ownerPlayerId).encounterEquipmentLost[1]
+            || station.freightPodsAtFounding > result.players_.at(station.ship.ownerPlayerId).equipment[1]
+                + result.players_.at(station.ship.ownerPlayerId).encounterEquipmentLost[1] - station.freightLossesAtFounding)
             throw std::runtime_error("Invalid founding Freight Pod capacity.");
     }
     // A revision belongs to one accepted action, never a build and an arrival
@@ -473,10 +483,11 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
     {
         board::HexCoord hex; PlanetLiberation record; int token = -1, roll = 0;
         if (!(input >> hex.q >> hex.r >> record.player >> record.ship >> record.turn >> record.revision
-            >> record.reached.x >> record.reached.y >> record.strength >> token >> roll)
+            >> record.reached.x >> record.reached.y >> record.strength >> token >> roll >> record.equipmentLossesAtLiberation)
             || !result.players_.contains(record.player) || !result.board_.historicalShip(record.ship)
             || record.turn < 1 || record.turn > 1000000 || record.revision <= setupRevision || record.revision > result.revision()
             || !result.nodes_.contains(record.reached) || record.strength < 1 || record.strength > 12
+            || record.equipmentLossesAtLiberation < 0 || record.equipmentLossesAtLiberation > revision
             || token < 0 || token >= 64 || !usedTokens.insert(token).second || roll < 2 || roll > 12 || roll == 7)
             throw std::runtime_error("Invalid liberation record.");
         record.production = {DiscPool::Reserve, token, ProductionDisc{{roll}}};
@@ -493,7 +504,8 @@ int StartingColonyDraft::paidUpgradeCount() const
     for (const auto& [id, player] : players_)
     {
         count += std::accumulate(player.equipment.begin(), player.equipment.end(), 0)
-            - settings_.startingBoosters - settings_.startingCannons - settings_.startingFreightPods;
+            - settings_.startingBoosters - settings_.startingCannons - settings_.startingFreightPods
+            - std::accumulate(player.encounterEquipment.begin(), player.encounterEquipment.end(), 0);
         if (player.bonus >= StartingBonus::Booster) --count;
     }
     return count;
@@ -556,7 +568,8 @@ bool StartingColonyDraft::extends(const StartingColonyDraft& previous) const
     {
         if (player.bonus != StartingBonus::Pending && players_.at(id).bonus != player.bonus) return false;
         for (std::size_t i = 0; i < player.equipment.size(); ++i)
-            if (players_.at(id).equipment[i] < player.equipment[i]) return false;
+            if (players_.at(id).equipment[i] - players_.at(id).encounterEquipment[i] < player.equipment[i] - player.encounterEquipment[i]
+                || players_.at(id).encounterEquipmentLost[i] < player.encounterEquipmentLost[i]) return false;
     }
     for (std::size_t i = 0; i < bonusPool_.size(); ++i)
         if (bonusPool_[i] > previous.bonusPool_[i]) return false;

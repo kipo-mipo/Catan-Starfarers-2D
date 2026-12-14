@@ -66,7 +66,7 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             if (old == players_.end()) continue;
             const int delta = player.resourceCount - old->second.resourceCount;
             if (delta && id != local) add(id, std::string(delta > 0 ? "gained " : "lost ") + std::to_string(std::abs(delta)) + " cards.");
-            if (player.equipment != old->second.equipment) add(id, "upgraded mothership equipment.");
+            if (player.equipment != old->second.equipment) add(id, "mothership equipment changed.");
             if (player.fameMedalPieces != old->second.fameMedalPieces) add(id, "fame medals changed.");
         }
         for (const auto& ship : board.shipHistory())
@@ -154,6 +154,27 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             // Keep the discovery summary visible at the top of the compact feed.
             add(record.player, description + " (ship #" + std::to_string(record.ship) + ").");
         }
+    if (turn && turn->encounter().id) {
+        const auto& encounter = turn->encounter();
+        if (!turn_ || turn_->encounter().id != encounter.id)
+            add(encounter.pilots.front(), std::string(encounterDefinition(encounter.card).global ? "began global encounter: " : "began prototype encounter: ") + encounterDefinition(encounter.card).title + ".");
+        if (encounter.complete && encounter.history.empty() && encounter.id > revision_)
+            add(encounter.pilots.front(), "global encounter complete: no mothership needed a response.");
+        for (const auto& record : encounter.history) if (record.revision > revision_) {
+            add(record.actor, record.kind == EncounterChoiceKind::Option ? "committed an encounter choice." : "resolved an encounter decision.");
+            if (record.combat) {
+                add(record.combat->pilot, "began encounter combat.");
+                const auto& c = *record.combat;
+                add(c.pilot, "combat " + std::to_string(c.active.strength()) + " vs " + std::to_string(c.opposing.strength()) + (c.won() ? ": victory." : ": defeat."));
+            }
+            for (const auto& effect : record.effects) {
+                if (effect.fame) add(effect.player, "fame pieces " + std::string(effect.fame > 0 ? "+" : "") + std::to_string(effect.fame) + ".");
+                for (int i=0;i<3;++i) if (effect.equipment[i]) add(effect.player, std::string(effect.equipment[i]>0?"gained ":"lost ")+upgradeName(static_cast<ShipUpgrade>(i))+".");
+                if (effect.restrictedShip) add(effect.player, "ship #"+std::to_string(effect.restrictedShip)+" cannot move this Flight.");
+            }
+            if (encounter.complete && record.revision == encounter.history.back().revision) add(record.actor, "completed the encounter.");
+        }
+    }
     // After discovery messages so the completed transition stays visible at the top.
     if (view) for (const auto& sector : view->sectors) for (const auto& planet : sector.planets)
         if (const auto* record = board.liberation(planet.hex); record && !board_.liberation(planet.hex))

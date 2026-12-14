@@ -10,6 +10,14 @@ void require(bool condition, const char* message) { if (!condition) throw std::r
 }
 std::string turnRequestRejection(const TurnRequest& request)
 {
+    if (request.encounterChoice.has_value() != (request.action == TurnAction::ChooseEncounter)) return "Unexpected encounter data.";
+    if (request.encounterChoice) {
+        const auto& c = *request.encounterChoice;
+        if (!c.encounter || c.encounter > 20000000 || c.step > static_cast<std::uint32_t>(maximumEncounterActions(6)) || static_cast<int>(c.kind) < 0 || static_cast<int>(c.kind) > 8
+            || c.value < -1 || c.value > 114) return "Invalid encounter intent.";
+        for (int n : c.cards) if (n < 0 || n > 28) return "Invalid encounter payment.";
+        if (c.kind != EncounterChoiceKind::Resources && c.cards != ResourceHand{}) return "Unexpected encounter payment.";
+    }
     const int action = static_cast<int>(request.action);
     if (action < 0 || action > static_cast<int>(TurnAction::ChooseRelief)) return "Invalid turn action.";
     if (request.friendshipCard.has_value() != (request.action == TurnAction::ClaimFriendshipCard)
@@ -70,6 +78,12 @@ void writeTurnRequest(std::ostream& out, const TurnRequest& request)
     out << ' ' << (request.friendshipCard ? static_cast<int>(*request.friendshipCard) : -1)
         << ' ' << (request.reliefResource ? static_cast<int>(*request.reliefResource) : -1) << ' ' << request.helpingTargets.size();
     for (int id : request.helpingTargets) out << ' ' << id;
+    out << ' ' << bool(request.encounterChoice);
+    if (request.encounterChoice) {
+        const auto& c = *request.encounterChoice;
+        out << ' ' << c.encounter << ' ' << c.step << ' ' << static_cast<int>(c.kind) << ' ' << c.value;
+        for (int n : c.cards) out << ' ' << n;
+    }
 }
 TurnRequest readTurnRequest(std::istream& in)
 {
@@ -111,6 +125,15 @@ TurnRequest readTurnRequest(std::istream& in)
     if (card != -1) request.friendshipCard = static_cast<FriendshipCardId>(card);
     if (relief != -1) request.reliefResource = static_cast<ResourceCard>(relief);
     for (int i=0;i<targets;++i) { int id; require(bool(in>>id),"Missing target."); request.helpingTargets.push_back(id); }
+    int hasEncounter = 0;
+    require(bool(in >> hasEncounter) && (hasEncounter == 0 || hasEncounter == 1), "Invalid encounter header.");
+    if (hasEncounter) {
+        EncounterDecision c; int kind = -1;
+        require(bool(in >> c.encounter >> c.step >> kind >> c.value), "Invalid encounter choice.");
+        c.kind = static_cast<EncounterChoiceKind>(kind);
+        for (int& n : c.cards) require(bool(in >> n), "Missing encounter payment.");
+        request.encounterChoice = c;
+    }
     const auto error = turnRequestRejection(request);
     if (!error.empty()) throw std::runtime_error(error);
     std::string extra; require(!(in >> extra), "Unexpected action data.");
@@ -176,18 +199,20 @@ ProductionReport calculateProduction(const board::BoardTopology& topology, const
     }
     return calculateProduction(topology, SectorContentsView{std::span<const ResolvedSector>{productive}}, state, total, productionTurn);
 }
-MatchTurnController::MatchTurnController(const StartingColonyDraft& state, std::uint32_t seed, const ResourceHand& supply)
-    : order_(state.order()), dice_(seed ^ 0x44494345u), flightRandom_(seed ^ 0x464c5954u), supply_(supply)
+MatchTurnController::MatchTurnController(const StartingColonyDraft& state, std::uint32_t seed, const ResourceHand& supply, std::optional<std::uint32_t> encounterSeed)
+    : order_(state.order()), dice_(seed ^ 0x44494345u), flightRandom_(seed ^ 0x464c5954u), encounterDeck_(encounterSeed.value_or(seed ^ 0x454e4354u)), supply_(supply)
 {
     require(state.phase() == MatchSetupPhase::ReadyForFirstTurn, "Finish setup before starting turns.");
 }
 int MatchTurnController::decisionPlayer() const
 {
+    if (encounter_.active()) return encounter_.decisionPlayer();
     if (step_ == ProductionStep::Discards || step_ == ProductionStep::ReserveBlocked) return 0;
     return pilotStage_ == 0 ? pilot1() : pilot2();
 }
 int MatchTurnController::winner(const StartingColonyDraft& state) const
 {
+    if (encounterWinner_) return encounterWinner_;
     const int pilot = pilotStage_ == 0 ? pilot1() : pilot2();
     return pilot && state.setupVictoryPoints(pilot) >= state.settings_.victoryPointsToWin ? pilot : 0;
 }
@@ -243,7 +268,9 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
     require(state.players_.contains(sender), "Unknown match player.");
     require(action == TurnAction::Discard || action == TurnAction::ChooseRelief || sender == decisionPlayer(), "Another player must act.");
     require(!pendingFriendship(state) || action == TurnAction::ClaimFriendshipCard, "Choose your Friendship Card first.");
-    if (action == TurnAction::ClaimFriendshipCard || action == TurnAction::BuyFame || action == TurnAction::HelpingHand || action == TurnAction::ChooseRelief)
+    require(!encounter_.active() || action == TurnAction::ChooseEncounter, "Resolve the encounter first.");
+    if (action == TurnAction::ChooseEncounter) applyEncounter(*request.encounterChoice, sender, state, reserve);
+    else if (action == TurnAction::ClaimFriendshipCard || action == TurnAction::BuyFame || action == TurnAction::HelpingHand || action == TurnAction::ChooseRelief)
         applyFriendship(request,sender,state,reserve);
     else if (action == TurnAction::Roll)
     {
@@ -351,7 +378,7 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
         state.board_.ships_.erase(ship.id);
         pendingFounding_.erase(ship.id);
     }
-    else if (action == TurnAction::ShakeMothership || action == TurnAction::SkipEncounterForTesting || action == TurnAction::MoveShip || action == TurnAction::StopShip)
+    else if (action == TurnAction::ShakeMothership || action == TurnAction::MoveShip || action == TurnAction::StopShip)
         applyFlight(request, sender, state, reserve, topology, setup, discovery, full);
     else if (action == TurnAction::FinishTradeAndBuild || action == TurnAction::FinishFlight)
     {
@@ -366,7 +393,7 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
         {
             pilotStage_ = 0;
             if (phase_ == TurnPhase::TradeAndBuild)
-            { phase_ = TurnPhase::Flight; flight_ = {}; flight_.turn = number_; }
+            { phase_ = TurnPhase::Flight; flight_ = {}; flight_.turn = number_; encounter_ = {}; }
             else
             {
                 require(number_ < 1000000, "Turn limit reached.");
@@ -429,6 +456,7 @@ void MatchTurnController::write(std::ostream& out) const
         }
     }
     out << ' ' << std::quoted(explanation_) << ' ' << transactions_ << ' ' << turnTransactions_;
+    writeEncounter(out);
     writeFlight(out);
     writeFriendship(out);
 }
@@ -461,6 +489,7 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     require(static_cast<bool>(in >> std::quoted(result.explanation_)) && result.explanation_.size() <= 128, "Invalid production explanation.");
     result.transactions_ = read(0, 20000000);
     result.turnTransactions_ = read(0, 20000000);
+    result.readEncounter(in, state);
     result.readFlight(in, state);
     result.readFriendship(in, state);
     std::string extra; require(!(in >> extra), "Unexpected turn data.");
@@ -562,8 +591,14 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
             + state.boardState().friendshipVictoryPoints(id, result.number_);
         for (const auto& [node, settlement] : state.boardState().settlements())
             if (settlement.ownerPlayerId == id && settlement.founding && settlement.founding->turn == result.number_) --productionPoints;
-        if (result.used(id,FriendshipUse::Fame)) {
+        if (result.encounter_.id && result.flight_.turn == result.number_) {
             const int medals = state.players().at(id).fameMedalPieces;
+            const int delta = state.players().at(id).encounterFame-result.encounter_.before.at(id).encounterFame;
+            productionPoints -= medals/2-(medals-delta)/2;
+        }
+        if (result.used(id,FriendshipUse::Fame)) {
+            const int medals = state.players().at(id).fameMedalPieces
+                - (result.encounter_.id && result.flight_.turn == result.number_ ? state.players().at(id).encounterFame - result.encounter_.before.at(id).encounterFame : 0);
             productionPoints -= medals / 2 - (medals - 1) / 2;
         }
         const int entitlement = (id == result.pilot1() || id == result.pilot2() ? reserveEntitlement(productionPoints) : 0)
@@ -598,7 +633,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous) const
         || transactions_ - previous.transactions_ != turnTransactions_ - previous.turnTransactions_) return false;
     if (previous.phase_ == TurnPhase::Flight && transactions_ != previous.transactions_) return false;
     if (previous.step_ == ProductionStep::Complete
-        && (report_ != previous.report_ || (transactions_ == previous.transactions_ && friendshipUsage_ == previous.friendshipUsage_ && supply_ != previous.supply_))) return false;
+        && (report_ != previous.report_ || (transactions_ == previous.transactions_ && friendshipUsage_ == previous.friendshipUsage_ && encounterSupply_ == previous.encounterSupply_ && supply_ != previous.supply_))) return false;
     if (previous.total() && (report_.claims != previous.report_.claims || report_.awarded != previous.report_.awarded
         || report_.shortages != previous.report_.shortages)) return false;
     for (const auto& [id, n] : previous.report_.discarded)
@@ -617,7 +652,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous) const
 bool MatchTurnController::extends(const MatchTurnController& previous, const StartingColonyDraft& state,
     const StartingColonyDraft& previousState) const
 {
-    if (!extends(previous) || !state.extends(previousState)) return false;
+    if (!extends(previous) || !state.extends(previousState) || !extendsEncounter(previous,state,previousState)) return false;
     for (int id : order_) {
         const auto get = [id](const auto& t) { const auto it=t.friendshipUsage_.find(id); return it==t.friendshipUsage_.end()?FriendshipUsage{}:it->second; };
         const auto old=get(previous), now=get(*this);
@@ -638,7 +673,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
                     const auto ability=FriendshipCardRules::definition(*station.friendshipCard)->ability;
                     increase += ability==FriendshipAbility::ScientistBoosters ? 2 : ability==FriendshipAbility::ScientistCombined ? 1 : 0;
                 }
-            if(!flight_.speeds.contains(id) || flight_.speeds.at(id)!=speed+increase) return false;
+            if(!flight_.speeds.contains(id) || flight_.speeds.at(id)!=speed+increase+state.players().at(id).encounterEquipment[0]-previousState.players().at(id).encounterEquipment[0]) return false;
         }
     }
     if (flight_.turn == previous.flight_.turn)
@@ -727,6 +762,15 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     const bool pilot2MayBuy = previous.phase_ <= TurnPhase::TradeAndBuild
         && (phase_ > TurnPhase::TradeAndBuild || (phase_ == TurnPhase::TradeAndBuild && decisionPlayer() == pilot2()));
     int oldHandCount = 0, newHandCount = 0, famePurchases = 0, goodsTrades = 0;
+    const auto normalized = [&](int id) {
+        auto p = state.players().at(id); const auto& old = previousState.players().at(id);
+        for (int i=0;i<3;++i) p.equipment[i] -= p.encounterEquipment[i]-old.encounterEquipment[i];
+        p.fameMedalPieces -= p.encounterFame-old.encounterFame;
+        p.resourceCount -= p.encounterResources-old.encounterResources;
+        return p;
+    };
+    ResourceHand normalizedSupply = supply_;
+    for (int i=0;i<5;++i) normalizedSupply[i] -= encounterSupply_[i]-previous.encounterSupply_[i];
     std::map<int,int> theftDelta;
     for (int id : order_) {
         const auto get=[id](const auto& t) { const auto it=t.friendshipUsage_.find(id); return it==t.friendshipUsage_.end()?FriendshipUsage{}:it->second; };
@@ -737,8 +781,9 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
         for (int i=0;i<3;++i) if(now.count[i]>old.count[i]
             && ((id!=pilot1() || !pilot1MayBuy) && (id!=pilot2() || !pilot2MayBuy))) return false;
     }
-    for (const auto& [id, player] : state.players())
+    for (const auto& [id, actual] : state.players())
     {
+        const auto player = normalized(id);
         const auto& old = previousState.players().at(id);
         const int newBuilds = state.boardState().shipCount(id) + state.boardState().foundedCount(id) + state.boardState().tradeStationCount(id)
             - previousState.boardState().shipCount(id) - previousState.boardState().foundedCount(id) - previousState.boardState().tradeStationCount(id);
@@ -769,7 +814,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
         const int spent = oldHandCount - newHandCount;
         if (spent < 0 || static_cast<std::uint64_t>(spent + goodsTrades) < transactions + 3 * builds + purchases + famePurchases
             || static_cast<std::uint64_t>(spent) > 2 * transactions + 2 * builds + famePurchases
-            || handSize(supply_) - handSize(previous.supply_) != spent) return false;
+            || handSize(normalizedSupply) - handSize(previous.supply_) != spent) return false;
         ResourceHand knownPayment{}; knownPayment[4] = famePurchases;
         for (const auto& ship : state.boardState().shipHistory())
             if (!previousState.boardState().historicalShip(ship.id))
@@ -782,12 +827,12 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
             {
                 const auto cost = upgradeCost(static_cast<ShipUpgrade>(i));
                 knownPayment[static_cast<int>(cost.resource)] += cost.count *
-                    (player.equipment[i] - previousState.players().at(id).equipment[i]);
+                    (normalized(id).equipment[i] - previousState.players().at(id).equipment[i]);
             }
         const auto exchanges = static_cast<int>(transactions) - builds - purchases;
         for (int i = 0; i < 5; ++i)
         {
-            const int delta = supply_[i] - previous.supply_[i] - knownPayment[i];
+            const int delta = normalizedSupply[i] - previous.supply_[i] - knownPayment[i];
             if (delta < -exchanges || delta > supplyTradeRate(static_cast<ResourceCard>(i)) * exchanges) return false;
         }
     }

@@ -130,16 +130,7 @@ void TurnPanel::renderFlight(SDL_Renderer* renderer, const LanLobby& lobby) cons
         text(renderer, 570, station->friendshipCard ? std::string(FriendshipCardRules::definition(*station->friendshipCard)->name) : "Choose the pending Friendship Card.");
         return;
     }
-    if (flight.encounter == EncounterState::EncounterPending)
-    {
-        text(renderer, 425, "ENCOUNTER TRIGGERED");
-        text(renderer, 445, "The black ball was revealed.");
-        text(renderer, 465, "Base movement speed: 3");
-        text(renderer, 480, std::string("Balls: ") + movementBallName(flight.result->first) + " + " + movementBallName(flight.result->second));
-        text(renderer, 505, "Encounter cards are not implemented yet.");
-        text(renderer, 530, "Pilot 1 must use the testing-only skip above.");
-        return;
-    }
+    if (turn.encounter().active()) { renderEncounter(renderer,lobby); return; }
     if (!flight.result)
     {
         text(renderer, 425, "FLIGHT - waiting for Pilot 1's mothership.");

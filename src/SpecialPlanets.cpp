@@ -35,7 +35,7 @@ void MatchTurnController::liberateAt(board::VertexCoord reached, const Ship& shi
         // Exhaustion throws before commit, including when several planets qualify.
         const auto token = reserve.drawProductionToken();
         state.board_.liberations_.emplace(planet.hex, PlanetLiberation{ship.ownerPlayerId, ship.id, number_,
-            state.revision() + 1, reached, available, token});
+            state.revision() + 1, reached, available, token, state.players().at(ship.ownerPlayerId).encounterEquipmentLost[std::holds_alternative<IcePlanetDisc>(planet.disc.content)?1:2]});
     }
 }
 
@@ -50,13 +50,18 @@ bool MatchTurnController::validLiberations(const StartingColonyDraft& state, con
             if (candidate.hex == hex && sector.type == SectorContentType::PlanetarySystem) planet = &candidate;
         const auto* ship = state.boardState().historicalShip(record.ship);
         const auto* node = topology.findNode(record.reached);
+        const int equipmentIndex = planet && std::holds_alternative<IcePlanetDisc>(planet->disc.content) ? 1 : 2;
+        const auto player = state.players().find(record.player);
+        if (player == state.players().end()) return false;
+        const int laterLosses = player->second.encounterEquipmentLost[equipmentIndex] - record.equipmentLossesAtLiberation;
+        if (laterLosses < 0) return false;
         if (!planet || !requirement(*planet) || !ship || ship->ownerPlayerId != record.player || !node
             || std::find(node->hexes.begin(), node->hexes.end(), hex) == node->hexes.end()
             || record.turn < 1 || record.turn > flight_.turn || record.turn < ship->builtTurn
             || record.revision <= ship->builtRevision || record.revision > state.revision()
             || !ship->lastFlight || ship->lastFlight->turn < record.turn || ship->lastFlight->revision < record.revision
             || record.strength < requirement(*planet)
-            || record.strength > strength(*planet, state.players().at(record.player), state.boardState(), record.revision - 1)
+            || record.strength > strength(*planet, player->second, state.boardState(), record.revision - 1) + laterLosses
             || !usedTokens.insert(record.production.sourceIndex).second) return false;
         const auto earliest = state.plan().totalPlacements + 3 * state.plan().playerCount + 1
             + static_cast<std::uint64_t>(record.turn - 1) * (pilot2() ? 5 : 3) + (pilot2() ? 5 : 4);
@@ -70,6 +75,7 @@ bool MatchTurnController::validLiberations(const StartingColonyDraft& state, con
         if (const auto* station = state.boardState().tradeStationFounding(record.ship); station && record.revision > station->foundingRevision) return false;
         if (record.turn == flight_.turn)
         {
+            if (laterLosses != 0) return false;
             const auto move = std::find_if(flight_.moves.begin(), flight_.moves.end(), [&](const auto& m) {
                 return m.shipId == record.ship && m.revision == record.revision && m.pilot == record.player
                     && std::find(m.path.begin(), m.path.end(), record.reached) != m.path.end();

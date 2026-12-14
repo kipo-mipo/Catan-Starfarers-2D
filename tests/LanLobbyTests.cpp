@@ -1,3 +1,4 @@
+#include "EncounterTestSupport.hpp"
 #include "LanLobby.hpp"
 #include "board/BoardSerializer.hpp"
 
@@ -386,8 +387,14 @@ int main(int argc, char** argv)
         transact(host.turn()->pilot2());
         act(host.turn()->pilot2(),TurnAction::FinishTradeAndBuild);
         act(host.turn()->pilot1(),TurnAction::ShakeMothership);
-        if(host.turn()->flight().encounter==EncounterState::EncounterPending)
-            act(host.turn()->pilot1(),TurnAction::SkipEncounterForTesting);
+        while(host.turn()->encounter().active()) {
+            const auto revision=host.colonyDraft()->revision();
+            auto* responder=*std::find_if(active.begin(),active.end(),[&](auto* l){return l->localPlayerId()==host.turn()->decisionPlayer();});
+            const auto& encounter=responder->turn()->encounter();
+            const int preferred=encounter.choosingInitial()&&encounter.initialChoices.empty()?1:0;
+            check(responder->requestTurnAction(encounterTestRequest(*responder->turn(),*responder->colonyDraft(),preferred)),"Network encounter decision");
+            synchronizeTurn(revision+1);
+        }
         const auto shared=host.turn()->flight().result;
         for(int stage=0;stage<2;++stage)
         {

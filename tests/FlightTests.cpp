@@ -1,3 +1,4 @@
+#include "EncounterTestSupport.hpp"
 #include "MatchTurnController.hpp"
 #include "LocalActionContext.hpp"
 #include "MatchStateObserver.hpp"
@@ -60,7 +61,8 @@ std::uint32_t seedFor(bool black)
     {
         std::mt19937 dice(seed^0x44494345u), flight(seed^0x464c5954u);
         const int a=std::uniform_int_distribution<int>(1,6)(dice), b=std::uniform_int_distribution<int>(1,6)(dice);
-        if(a+b!=7 && shakeMothership(flight).encounter==black) return seed;
+        const auto shake=shakeMothership(flight);
+        if(a+b!=7 && shake.encounter==black && (black || shake.baseSpeed==5)) return seed;
     }
 }
 TurnRequest move(std::uint32_t id,std::vector<board::VertexCoord> path)
@@ -94,7 +96,7 @@ void balls()
         const auto r=shakeMothership(first); check(r==shakeMothership(second)&&r.first!=r.second,"Persistent deterministic shakes");
         pairs.insert({static_cast<int>(r.first),static_cast<int>(r.second)});
     }
-    check(pairs.size()==12,"Every ordered pair occurs");
+    check(pairs.size()==20,"All five physical identities occur in deterministic shakes");
     MatchPlayerState p; p.equipment={2,5,6};
     check(effectiveShipSpeed(4,p)==6,"Only Boosters contribute");
 }
@@ -197,9 +199,9 @@ void sequence(const board::BoardDefinition& board,const ResolvedMatchSetup& setu
     if(black)
     {
         reject(loop,turn.pilot1()); reject({TurnAction::FinishFlight},turn.pilot1());
-        reject({TurnAction::SkipEncounterForTesting},state.order()[1]);
-        check(apply({TurnAction::SkipEncounterForTesting},turn.pilot1()),error);
-        reject({TurnAction::SkipEncounterForTesting},turn.pilot1());
+        auto stale=encounterTestRequest(turn,state);
+        resolveTestEncounter(turn,state,reserve,topology,setup);
+        reject(stale,turn.pilot1());
     }
     const auto players=state.players(); const auto deck=reserve.remaining(); const auto supply=reserve.supply();
     const auto transactions=turn.transactionCount(); const auto revision=state.revision();
@@ -290,12 +292,12 @@ void obligations(const board::BoardDefinition& board,const ResolvedMatchSetup& s
         if(turn.phase()==TurnPhase::Flight&&turn.turnNumber()<3)
         {
             act(TurnAction::ShakeMothership);
-            if(turn.flight().encounter==EncounterState::EncounterPending) act(TurnAction::SkipEncounterForTesting);
+            resolveTestEncounter(turn,state,reserve,topology,setup);
             act(TurnAction::FinishFlight);
         }
     }
     act(TurnAction::ShakeMothership);
-    if(turn.flight().encounter==EncounterState::EncounterPending) act(TurnAction::SkipEncounterForTesting);
+    resolveTestEncounter(turn,state,reserve,topology,setup);
     check(turn.mustVacate(1)&&!turn.finishFlightRejection(state,topology,setup).empty(),"Next own opportunity requires vacating");
     const auto position=state.boardState().findShip(1)->position;
     const auto adjacent=rules.nextSteps(position).front();
@@ -347,7 +349,7 @@ void rngIsolation(const board::BoardDefinition& board,const ResolvedMatchSetup& 
 {
     HostResourceReserve reserve(2,734); const auto initial=ready(board,2,reserve);
     auto a=initial,b=initial; auto ra=reserve,rb=reserve;
-    FlightTestAccess::ships(a).clear(); FlightTestAccess::ships(b).clear();
+    FlightTestAccess::ships(a).clear(); // Only B has ships and consumes real Flight/encounter randomness.
     const auto seed=seedFor(false); MatchTurnController ta(a,seed,ra.supply()),tb(b,seed,rb.supply());
     const board::BoardTopology topology(board); std::string error;
     std::mt19937 expected(seed^0x464c5954u);
@@ -370,8 +372,7 @@ void rngIsolation(const board::BoardDefinition& board,const ResolvedMatchSetup& 
         check(ta.die1()==tb.die1()&&ta.die2()==tb.die2()&&ta.report()==tb.report(),"Flight RNG leaves production sequence unchanged");
         check(tb.apply({TurnAction::ShakeMothership},tb.pilot1(),b,rb,topology,setup,error),error);
         check(*tb.flight().result==shakeMothership(expected),"Controller uses persistent independent Flight stream");
-        if(tb.flight().encounter==EncounterState::EncounterPending)
-            check(tb.apply({TurnAction::SkipEncounterForTesting},tb.pilot1(),b,rb,topology,setup,error),error);
+        resolveTestEncounter(tb,b,rb,topology,setup);
         check(ta.apply({TurnAction::FinishFlight},ta.pilot1(),a,ra,topology,setup,error),error);
         check(tb.apply({TurnAction::FinishFlight},tb.pilot1(),b,rb,topology,setup,error),error);
         check(ra.remaining()==rb.remaining()&&ra.supply()==rb.supply()&&a.order()==b.order(),"Flight RNG leaves reserve and player order unchanged");
@@ -410,7 +411,7 @@ void founding(const board::BoardDefinition& board, ResolvedMatchSetup setup, int
         if (stopAtTrade && turn.phase() == TurnPhase::TradeAndBuild) return;
         while (turn.phase() == TurnPhase::TradeAndBuild) apply({TurnAction::FinishTradeAndBuild}, turn.decisionPlayer());
         if (turn.phase() == TurnPhase::Flight && !turn.flight().result) apply({TurnAction::ShakeMothership}, turn.pilot1());
-        if (turn.flight().encounter == EncounterState::EncounterPending) apply({TurnAction::SkipEncounterForTesting}, turn.pilot1());
+        while (turn.encounter().active()) apply(encounterTestRequest(turn,state), turn.decisionPlayer());
     };
     const auto snapshot = [&] {
         std::istringstream ds(wire(state)); auto remote = StartingColonyDraft::read(ds, board, state.plan(), state.order(), settings);

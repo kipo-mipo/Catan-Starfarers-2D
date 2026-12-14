@@ -1,5 +1,9 @@
 # Friendship Cards (CSF17)
 
+Current extension: [Encounters and combat (CSF19)](encounters.md). Encounter
+effects now change physical equipment and ordinary fame; permanent rewards and
+Scientist bonuses remain intact. Older testing-only skip instructions are obsolete.
+
 Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
 Liberation, permanent medals, reserve number discs, and match victory are now implemented.
 The earlier milestone notes below retain their historical scope.

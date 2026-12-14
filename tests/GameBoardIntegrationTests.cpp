@@ -1,3 +1,4 @@
+#include "EncounterTestSupport.hpp"
 #include "Game.hpp"
 #include "board/BoardSerializer.hpp"
 
@@ -558,14 +559,33 @@ struct GameBoardIntegrationTest
             check(game.lobby.turn()->flight().result==peer.turn()->flight().result,"Both SDL windows see shared balls and base speed");
             if(actor.lobby.turn()->flight().encounter==EncounterState::EncounterPending)
             {
-                if(preview && round==1)
+                if(preview)
                 {
                     actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
-                    check(frame && SDL_SavePNG(frame,(std::string(preview)+"-encounter.png").c_str()),"Save encounter placeholder"); SDL_DestroySurface(frame);
+                    check(frame && SDL_SavePNG(frame,(std::string(preview)+"-encounter.png").c_str()),"Save prototype encounter"); SDL_DestroySurface(frame);
+                    waiting.render(); frame=SDL_RenderReadPixels(waiting.renderer,nullptr);
+                    check(frame && SDL_SavePNG(frame,(std::string(preview)+"-encounter-waiting.png").c_str()),"Save waiting encounter view"); SDL_DestroySurface(frame);
                 }
-                clickAcrossFrames(actor,200,365);
-                pump([&] { return game.lobby.turn()->flight().encounter==EncounterState::SkippedForTesting
-                    && peer.turn()->flight().encounter==EncounterState::SkippedForTesting; });
+                while(game.lobby.turn()->encounter().active()) {
+                    auto& responder=game.lobby.turn()->decisionPlayer()==game.lobby.localPlayerId()?game:otherGame;
+                    const auto revision=game.lobby.colonyDraft()->revision();
+                    const auto request=encounterTestRequest(*responder.lobby.turn(),*responder.lobby.colonyDraft());
+                    if(request.encounterChoice->kind==EncounterChoiceKind::Resources) {
+                        for(int resource=0;resource<5;++resource) for(int n=0;n<request.encounterChoice->cards[resource];++n)
+                            clickAcrossFrames(responder,440,499.0f+resource*21);
+                    } else {
+                        const auto options=responder.lobby.turn()->encounterChoices(*responder.lobby.colonyDraft());
+                        int index=0;while(options.at(index).first!=request.encounterChoice->value)++index;
+                        clickAcrossFrames(responder,150.0f+(index%2)*205,510.0f+(index/2)*32);
+                    }
+                    check(responder.lobby.colonyDraft()->revision()==revision,"Selecting encounter intent requires confirmation");
+                    clickAcrossFrames(responder,240,620);
+                    pump([&]{return game.lobby.colonyDraft()->revision()==revision+1&&peer.colonyDraft()->revision()==revision+1;});
+                    if(preview && request.encounterChoice->kind==EncounterChoiceKind::Combat) {
+                        responder.render(); auto* frame=SDL_RenderReadPixels(responder.renderer,nullptr);
+                        check(frame && SDL_SavePNG(frame,(std::string(preview)+"-encounter-combat.png").c_str()),"Save public combat result"); SDL_DestroySurface(frame);
+                    }
+                }
             }
             const auto& topology=actor.matchBoard.data()->topology;
             const FlightRules flightRules(topology,*actor.lobby.matchSetup());
@@ -693,8 +713,10 @@ struct GameBoardIntegrationTest
             synchronizedAction(actor, {TurnAction::FinishTradeAndBuild});
             if (actor.lobby.turn()->shakeRequired(*actor.lobby.colonyDraft()))
                 synchronizedAction(actor, {TurnAction::ShakeMothership});
-            if (actor.lobby.turn()->flight().encounter == EncounterState::EncounterPending)
-                synchronizedAction(actor, {TurnAction::SkipEncounterForTesting});
+            while (actor.lobby.turn()->encounter().active()) {
+                auto& responder=game.lobby.turn()->decisionPlayer()==game.lobby.localPlayerId()?game:otherGame;
+                synchronizedAction(responder,encounterTestRequest(*responder.lobby.turn(),*responder.lobby.colonyDraft()));
+            }
             const auto& topology = actor.matchBoard.data()->topology;
             const auto publicBeforeFlight = *actor.lobby.matchSetup();
             const FlightRules rules(topology, publicBeforeFlight);

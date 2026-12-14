@@ -122,6 +122,7 @@ void MatchTurnController::readFriendship(std::istream& in, const StartingColonyD
     const auto read = [&](int low, int high) { int n; require(bool(in>>n) && n>=low && n<=high,"Invalid Friendship Card state."); return n; };
     constexpr FriendshipAbility abilities[]{FriendshipAbility::GoodsExchange,FriendshipAbility::FameForSale,FriendshipAbility::HelpingHand,FriendshipAbility::GalacticRelief};
     std::set<std::uint64_t> revisions;
+    for (const auto& record : encounter_.history) revisions.insert(record.revision);
     for (const auto& move:flight_.moves) revisions.insert(move.revision);
     if(flight_.shakeRevision) revisions.insert(flight_.shakeRevision);
     if(flight_.acknowledgmentRevision) revisions.insert(flight_.acknowledgmentRevision);
@@ -186,7 +187,7 @@ void MatchTurnController::readFriendship(std::istream& in, const StartingColonyD
             require(owned && total()!=0 && total()!=7 && report_.claims.contains(id) && report_.claims.at(id)[i]>1,"Invalid Green Folk production bonus.");
         }
         if(handSize(bonus)) report_.friendshipBonuses[id]=bonus;
-        require(state.players().at(id).fameMedalPieces == (state.order().size() <= 4 ? 1 : 3) + usage.count[1],"Fame disagrees with purchases.");
+        require(state.players().at(id).fameMedalPieces == (state.order().size() <= 4 ? 1 : 3) + usage.count[1] + state.players().at(id).encounterFame,"Fame disagrees with purchases.");
     }
     std::uint64_t goodsUses=0;
     for(const auto& [id,usage]:friendshipUsage_) goodsUses+=usage.count[0];

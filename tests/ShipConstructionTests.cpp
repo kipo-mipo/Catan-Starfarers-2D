@@ -1,3 +1,4 @@
+#include "EncounterTestSupport.hpp"
 #include "MatchTurnController.hpp"
 #include "board/BoardSerializer.hpp"
 #include <algorithm>
@@ -234,8 +235,7 @@ void transactions(const board::BoardDefinition& definition, const ResolvedMatchS
         check(replica.applyPrivateHand(order.front(),*state.privateHand(order.front())) && !replica.privateHand(order.back()),"Only recipient has exact hand");
         const auto frozen=state.boardState();
         check(apply({TurnAction::ShakeMothership},turn.pilot1()),"Shake flight");
-        if(turn.flight().encounter==EncounterState::EncounterPending)
-            check(apply({TurnAction::SkipEncounterForTesting},turn.pilot1()),"Acknowledge flight encounter");
+        resolveTestEncounter(turn,state,reserve,topology,setup);
         for(int p=0;p<pilots;++p) check(apply({TurnAction::FinishFlight},turn.decisionPlayer()),"Skip flight");
         check(state.boardState()==frozen,"No movement across turns");
         conservation(state,reserve);

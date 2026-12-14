@@ -1,3 +1,4 @@
+#include "EncounterTestSupport.hpp"
 #include "MatchTurnController.hpp"
 #include "LocalActionContext.hpp"
 #include "MatchStateObserver.hpp"
@@ -163,7 +164,7 @@ void movement(const board::BoardDefinition& board, const SectorCatalog& catalog,
             }
             if(turn.step()==ProductionStep::Steal) { TurnRequest steal{TurnAction::Steal}; for(int id:state.order()) if(id!=active && state.players().at(id).resourceCount) steal.target=id; step(steal,active); }
             step({TurnAction::FinishTradeAndBuild},active); step({TurnAction::ShakeMothership},active);
-            if(turn.flight().encounter==EncounterState::EncounterPending) step({TurnAction::SkipEncounterForTesting},active);
+            while(turn.encounter().active()) step(encounterTestRequest(turn,state),turn.decisionPlayer());
             if(active==owner) break;
             step({TurnAction::FinishFlight},active);
         } while(true);

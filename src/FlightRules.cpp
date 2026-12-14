@@ -22,31 +22,6 @@ bool FlightState::moved(std::uint32_t id) const
         if (it->shipId == id) return !it->interrupted || spent(id) >= it->speed;
     return false;
 }
-const char* movementBallName(MovementBall ball)
-{
-    switch (ball)
-    {
-    case MovementBall::Black: return "Black";
-    case MovementBall::Blue: return "Blue";
-    case MovementBall::Yellow: return "Yellow";
-    case MovementBall::Red: return "Red";
-    }
-    return "Invalid";
-}
-MothershipResult interpretMovementBalls(MovementBall a, MovementBall b)
-{
-    const int x = static_cast<int>(a), y = static_cast<int>(b);
-    if (x < 0 || x > 3 || y < 0 || y > 3 || a == b) throw std::invalid_argument("Invalid movement balls.");
-    const bool black = a == MovementBall::Black || b == MovementBall::Black;
-    return {a, b, black ? 3 : x + y, black};
-}
-MothershipResult shakeMothership(std::mt19937& random)
-{
-    const int first = std::uniform_int_distribution<int>(0, 3)(random);
-    int second = std::uniform_int_distribution<int>(0, 2)(random);
-    if (second >= first) ++second;
-    return interpretMovementBalls(static_cast<MovementBall>(first), static_cast<MovementBall>(second));
-}
 int effectiveShipSpeed(int base, const MatchPlayerState& player)
 {
     // Physical contribution. The controller adds revision-aware Scientist bonuses.
