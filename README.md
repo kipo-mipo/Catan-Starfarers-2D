@@ -1,7 +1,12 @@
 # Catan Starfarers 2D
 
-All players need **CSF20**. This version adds [paid Spaceports](docs/ship-construction.md)
-and [partial reserve refills](docs/turn-flow.md). Earlier milestones include
+All players need **CSF21**. Use **Players** during Trade & Build for
+[negotiated resource exchanges](docs/turn-flow.md#player-trading). Accept or
+counter on the receiving screen, then choose **Finalize Trade** on the active
+screen. Trades stay open while the active player builds or uses the supply.
+
+Earlier milestones include [paid Spaceports](docs/ship-construction.md)
+and [partial reserve refills](docs/turn-flow.md),
 [prototype encounters, combat and shared multiplayer decisions](docs/encounters.md), building on
 [ice planet terraforming and pirate base liberation](docs/special-planets.md), building on
 [all 20 Friendship Cards and their abilities](docs/friendship-cards.md),
@@ -364,7 +369,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The current wire format uses **CSF20** for discovery and TCP messages, so
+The current wire format uses **CSF21** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <public JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Subsequent ready-state
@@ -416,9 +421,8 @@ and verifies clients work without local map/catalog files. The suite writes
 local real sockets and software rendering; they do not replace a manual test of
 two separate computers, hardware rendering, or F5/F7 keyboard bindings.
 
-The seeded-sector milestone stops before gameplay. Starting colony placement is
-implemented by the subsequent milestone below; production, dice, movement,
-discovery, combat, player-to-player trading, and new victory rules remain unimplemented.
+The seeded-sector milestone stopped before gameplay. Later milestones added
+starting colony placement, production, Flight and player trading.
 
 
 ### Files changed for this milestone
@@ -670,7 +674,7 @@ are changed by this milestone.
 ## Multiplayer turns and production
 
 See [turn-flow documentation](docs/turn-flow.md) for the controller, finite resource
-accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF20 messages, controls,
+accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF21 messages, controls,
 tests, and the finite reserve shortage house rule.
 
 
@@ -690,7 +694,7 @@ opponent counts/equipment and ordinary supply stay visible above the tabs.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF20**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF21**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Upgrading a colony
@@ -729,7 +733,7 @@ adjacent nodes, edit with **Undo Step** / **Clear Route**, and **Confirm Movemen
 Each ship has its own full allowance and one accepted route. **Finish Flight**
 advances to the next pilot or normal Production.
 
-Movement is host-authoritative and synchronized using **CSF20**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF21**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
 rules. Ships already on an opposing launch site when its Spaceport is built
 must leave during their next eligible Flight if a legal stop is reachable.

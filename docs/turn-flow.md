@@ -1,8 +1,8 @@
 # Multiplayer turn flow
 
-## CSF20
+## CSF21
 
-All peers need CSF20 for discovery and TCP. The earlier wire descriptions
+All peers need CSF21 for discovery and TCP. The earlier wire descriptions
 below are historical. See [construction](ship-construction.md), [Flight](flight.md),
 [encounters](encounters.md), [special planets](special-planets.md),
 [Friendship Cards](friendship-cards.md) and [discovery](discovery.md).
@@ -13,8 +13,7 @@ the completion revision and public hand sizes at completion. The reader derives
 entitlements from scores at the roll and checks that the available cards went
 to the first recipients in order. It can therefore check the refill and the
 next purchases even when a client missed the Production completion packet.
-HAND includes only that recipient's hand and their five resource counts from
-this turn's reserve draw. The host keeps the deck and random streams private.
+HAND carries the recipient's private hand, reserve draw and action acknowledgment. The host keeps the deck and random streams private.
 
 `MatchTurnController` is SDL-independent. `StartingColonyDraft` retains the single
 committed board, public player records, and private hands after setup. The host
@@ -28,7 +27,69 @@ after Pilot 1. Both pilots receive normal reserve entitlements. Trade & Build
 runs Pilot 1 then Pilot 2, followed by Flight for Pilot 1 then Pilot 2. Both pilot
 positions advance one seat after Flight. `TradingPermission::SupplyOnly` records
 Pilot 2's restriction. Both pilots may trade with supply and buy upgrades during
-their own opportunity; player-to-player trading is not implemented.
+their own opportunity.
+
+## Player trading
+
+In Trade & Build, open **Players** beside the supply totals. Use **Change**
+to cycle through partners when there are more than two players. Set each
+quantity using the two columns and choose **Send Offer**. Each side must
+contribute a nonempty bundle, and the two bundles must differ. There is no
+exchange rate or Merchant discount. Counts use Ore, Fuel, Carbon, Food, Goods
+in that order. Each resource has 20 physical cards for 2–4 players or 28 for 5–6.
+
+The partner sees the columns from their own perspective. **Accept** agrees to
+the current terms. **Counteroffer** edits the terms and **Send Counter** agrees
+to the new ones. **Decline**, **Withdraw** and **Cancel** close the offer.
+**Revise** keeps the partner and requires fresh agreement. Only the active
+trader can press **Finalize Trade**. All players can inspect the public terms.
+In a 5–6 player match Pilot 2 can answer Pilot 1's offer, then has a supply-only
+opportunity of their own. See the 2019 rulebook p. 5 and the extension p. 6.
+
+The host checks each proposer’s own payment, checks the partner on acceptance
+and checks both private hands on finalization. Only a successful finalization
+changes cards. Purchases, supply exchanges and eligible card abilities remain
+available while negotiating. Revise or cancel if an intervening purchase makes
+the agreed payment unaffordable. Finishing the opportunity or winning cancels
+any outstanding offer. A disconnect still resets the match for everyone.
+
+### CSF21 messages and validation
+
+All UDP discovery and TCP messages use CSF21. Each TURN_ACTION keeps the
+match ID, expected revision and increasing per-connection action ID. The host
+derives the sender from the socket. The eight new action values append these
+fields after the existing request data.
+
+| Action | Payload |
+| --- | --- |
+| ProposePlayerTrade (18) | Partner roster ID and both five-count bundles |
+| AcceptPlayerTrade (19), RejectPlayerTrade (20) | Trade ID and version |
+| CounterPlayerTrade (21), RevisePlayerTrade (22) | Trade ID, version and both bundles |
+| WithdrawPlayerTrade (23), CancelPlayerTrade (24), FinalizePlayerTrade (25) | Trade ID and version |
+
+The proposal revision is the stable trade ID. Its latest decision revision is
+the version. The active trader's outgoing bundle always goes first on the wire.
+After finalization, the same ID cannot target a new negotiation. The host
+commits both hands and both public counts at one revision, without touching
+the supply, reserve deck or random streams.
+
+TURN appends a TRADES section with cumulative and current-turn action counts,
+a lifetime completion count, this turn's per-partner sent/received totals,
+up to twelve completed agreements, one optional open negotiation and the
+last explicit closure reason. Each receipt contains the turn, participating
+IDs, public sizes before the deal, declared terms, decision and revisions.
+The totals mirror Pilot 1's transfers, so a card given by one side is always
+received by the other. The reader checks the retained history against the
+roster, pilot order, revision boundaries and totals. Overlapping receipts
+must match previous snapshots exactly. Older exchanges beyond this window
+are checked in aggregate within the turn. Clients cannot audit an opponent’s
+private affordability or reconstruct every event after a long gap.
+
+DRAFT, VIEW, TURN and the recipient's HAND commit together. HAND ends with
+the last action ID processed for this connection. An unrelated revision
+cannot release a pending button. A matching rejection also ends the wait.
+The client verifies exact local payments when replaying retained deals and
+uses net transfers across larger gaps. Private draws remain recipient-only.
 
 ## Production and inventory
 
@@ -185,22 +246,17 @@ never draw/refill/shuffle the reserve. Per-type inventory remains 20 cards in
 2-4 player matches and 28 in 5-6 player matches across supply, reserve and hands.
 
 **TODO:** specify any finite communal equipment inventory and expansion-specific
-quantities before adding it. Only existing per-player caps apply now. Friendship
-benefits, player trading, settlement construction and flight effects remain out of scope.
+quantities before adding it. Only existing per-player caps apply now.
 
 ## Snapshot progression
 
-`TURN` appends two bounded integers after the explanation: cumulative accepted
-transactions and transactions in the current turn. The current-turn count resets
-at the next production roll opportunity; the cumulative count never decreases.
-The existing bounds for production decisions/phase advances apply to revision
-minus cumulative transactions. This avoids assuming a fixed number of trades
-or merely increasing an old revision bound.
-
-Each transaction reduces total cards in hands by at least one. A pilot cannot
-receive new production/reserve cards in Trade & Build, so the physical inventory
-(100/140 cards) bounds the count per opportunity. The reader validates these
-bounds, turn/phase opportunities, counter relationships, and paid equipment
+The TX section tracks paid transactions for the match and current turn.
+The TRADES counters separately account for every negotiation decision, including
+each finalization once. Only finalizations contribute to the completed trade
+count. The current-turn counters reset at the next roll opportunity.
+Direct transfers conserve cards and have no per-turn cap. The physical inventory
+bound applies to paid transactions, with discounted Goods handled separately. The reader
+validates these bounds, turn/phase opportunities, counter relationships and paid equipment
 against the number of accepted transactions. Public supply plus all public hand
 sizes cannot exceed the physical inventory; each received private card count
 plus its ordinary supply pile cannot exceed the per-type physical total.
@@ -209,9 +265,9 @@ transport ceiling is enforced on host commits as well; overflow cannot wrap it.
 
 `extends` preserves production history while allowing supply changes alongside
 new transactions. With completed production in the same turn, it also validates
-exact revision progress, total hand reduction (1-2 per exchange/upgrade, exactly
-4 per ship), equal supply
-growth, and unchanged inactive-player hand counts/equipment. Purchased equipment
+exact revision progress, total hand reduction (0–2 per supply exchange,
+2 per upgrade, 4 per ship and 5 per Spaceport), equal supply growth and each
+pilot’s costs after accounting for transfers and Friendship Card effects. Purchased equipment
 cannot regress. Existing ship identities, starting choices, fame, dice
 and production awards remain frozen. Positions change only through validated
 Flight records (see `flight.md`). New ships require validated construction
@@ -219,7 +275,7 @@ records and transaction counts. Complete snapshots may skip intermediate transac
 entire turns, without requiring the client to reconstruct opponents' private
 hands or historical affordability. Affordability remains a host responsibility.
 
-`DRAFT`/`TURN`/owner-only `HAND` still commit together on clients. Neither an
+`DRAFT`/`VIEW`/`TURN`/owner-only `HAND` still commit together on clients. Neither an
 updated supply nor purchased equipment becomes visible with an outdated hand.
 Connection identity, match identity, expected revision and monotonic action IDs
 retain their existing authorization/replay checks. Pending client requests block
@@ -233,6 +289,25 @@ Run from the project directory:
 cmake --build build --config Debug -- /m:1 /nr:false
 ctest --test-dir build -C Debug --output-on-failure
 ```
+
+`PlayerTradeTests` covers two through six players, consent, revision changes,
+rejections, winning and ordinary purchases during negotiation, direct card
+conservation and recovery across more trades than the receipt window holds.
+`LanLobbyTests` synchronizes Pilot 1 and Pilot 2 trades with four spectators.
+`LanMatchProtocolTests` checks raw sender identity, stale responses, replay,
+pending acknowledgments and skipped deals. `GameBoardIntegrationTests` uses
+two headless Game instances to exchange two Ore for one Fuel, buy a booster,
+counter, cancel and continue into construction and Flight.
+
+For a manual check, launch matching CSF21 builds with F5 and F7. Complete setup,
+then send an affordable offer from **Players**. Confirm the partner sees the
+columns reversed. Accept and verify both hands stay unchanged until the active
+player finalizes. Repeat with a counteroffer, then with an ignored offer and
+**Finish Trade & Build**. In a five- or six-player game, ask Pilot 2 to accept
+during Pilot 1's opportunity, then verify only the supply is available for
+trading on Pilot 2's own opportunity.
+
+### Earlier supply-trading milestone
 
 `MatchTurnTests` adds every exchange rate, repeated mixed transactions, all costs
 and caps, free-bonus/VP preservation, wrong actors/phases, malformed choices,

@@ -2,7 +2,7 @@
 
 Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
 
-Flight is implemented in [flight.md](flight.md). All peers use **CSF20**.
+Flight is implemented in [flight.md](flight.md). All peers use **CSF21**.
 Ship positions may change through validated Flight records; launch origins,
 IDs, owners, cargo types and construction turn/revision remain immutable.
 Costs and stock rules below still apply. The CSF12 protocol discussion and
@@ -118,7 +118,10 @@ immutable construction metadata remain unchanged.
 Clients can skip intermediate accepted snapshots. New construction records must
 postdate the previously accepted revision. Current-turn counters distinguish
 five-card Spaceports, four-card ships, two-card equipment and supply exchanges.
-An exchange loses zero to two cards depending on Friendship Card discounts.
+A supply exchange loses zero to two cards depending on Friendship Card discounts.
+[Player trades](turn-flow.md#player-trading) transfer cards directly. The validator
+applies their public net transfers before checking each pilot's construction
+payments. A pending offer reserves no cards, so building may leave too few to finalize.
 Known construction/equipment payments also constrain per-resource supply deltas.
 Each pilot's public hand reduction must cover that pilot's own visible purchases.
 Private-hand affordability remains the host's responsibility; replicas validate

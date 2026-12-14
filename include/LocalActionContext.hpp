@@ -10,6 +10,8 @@ struct LocalActionContext
     bool setupPlacement = false, setupShips = false, setupBonus = false;
     bool friendshipChoice = false, relief = false;
     bool roll = false, discard = false, steal = false, tradeAndBuild = false;
+    bool offerTrade = false, respondTrade = false, withdrawTrade = false;
+    bool manageTrade = false, finalizeTrade = false;
     bool shake = false, encounter = false, movement = false, finishFlight = false;
     std::string activity;
     bool discardComplete = false;

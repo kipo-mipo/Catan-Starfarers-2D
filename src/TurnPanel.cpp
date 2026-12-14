@@ -62,6 +62,12 @@ void TurnPanel::reset()
         offers_.emplace_back(SDL_FRect{80.0f + i * 81, 473, 76, 28}, resources[i]);
         requests_.emplace_back(SDL_FRect{80.0f + i * 81, 522, 76, 28}, resources[i]);
     }
+    tabs_.emplace_back(SDL_FRect{365, 387, 115, 26}, "Players");
+    partner_ = 0; displayedVersion_ = 0; editingTrade_ = false; draftTerms_ = {};
+    amounts_.clear();
+    for (int row = 0; row < 5; ++row)
+        for (float x : {158.f, 233.f, 350.f, 425.f})
+            amounts_.emplace_back(SDL_FRect{x, 488.f + row * 23, 44, 21}, amounts_.size() % 2 ? "+" : "-");
     cancelPresses();
     minus_.clear(); plus_.clear(); targets_.clear(); enabled_ = false;
     SDL_Event event{}; event.type = SDL_EVENT_WINDOW_FOCUS_LOST; action_.handleEvent(event);
@@ -79,6 +85,7 @@ void TurnPanel::update(const LanLobby& lobby)
     if (plus_.empty()) reset();
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
     const auto actions = context(lobby);
+    updatePlayerTrade(lobby, actions);
     reportButton_.setVisible(t.phase() == TurnPhase::Flight && !t.encounter().active());
     reportButton_.setText(flightReport_ ? "Flight" : "Production");
     if (!selectingShips(lobby)) shipPicker_.reset();
@@ -128,7 +135,7 @@ void TurnPanel::update(const LanLobby& lobby)
     trade_.setVisible(tradeView_ == 0 && canTrade(lobby));
     for (int i = 0; i < 3; ++i) upgrades_[i].setVisible(tradeView_ == 1 && canBuy(lobby, static_cast<ShipUpgrade>(i)));
     const ButtonColors selected{{45,115,105,255},{60,140,125,255},{255,255,255,255}};
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i <= playersTab; ++i)
     {
         tabs_[i].setColors(i == tradeView_ ? selected : ButtonColors{});
         tabs_[i].setVisible(t.phase() == TurnPhase::TradeAndBuild);
@@ -153,7 +160,8 @@ void TurnPanel::update(const LanLobby& lobby)
         if (!lobby.placementError().empty()) feedback_ = "Rejected: " + lobby.placementError();
         else if (revision_ > feedbackRevision_)
         {
-            if (feedbackRequest_->friendshipCard)
+            if (feedbackRequest_->playerTrade) feedback_.clear();
+            else if (feedbackRequest_->friendshipCard)
                 feedback_ = "Claimed: " + std::string(FriendshipCardRules::definition(*feedbackRequest_->friendshipCard)->name) + ".";
             else if (feedbackRequest_->action == TurnAction::BuyFame)
                 feedback_ = "Purchased one fame medal piece for 1 Goods.";
@@ -242,7 +250,8 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
     }
     if (t.phase() == TurnPhase::TradeAndBuild)
     {
-        for (int i = 0; i < 5; ++i)
+        if (tradeView_ == playersTab && handlePlayerTrade(event, lobby)) return;
+        for (int i = 0; i <= playersTab; ++i)
             if (tabs_[i].handleEvent(event)) { tradeView_ = i; cancelPresses(); update(lobby); return; }
         if (tradeView_ == 0)
         {
@@ -445,6 +454,8 @@ void TurnPanel::cancelPresses()
     SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     for (auto* buttons : {&encounterOptions_, &encounterMinus_, &encounterPlus_}) for (auto& b : *buttons) b.handleEvent(lost);
     confirmEncounter_.handleEvent(lost);
+    for (auto* button : {&nextPartner_, &sendOffer_, &editOffer_, &closeOffer_}) button->handleEvent(lost);
+    for (auto& button : amounts_) button.handleEvent(lost);
     action_.handleEvent(lost); trade_.handleEvent(lost);
     build_.handleEvent(lost); buildPort_.handleEvent(lost);
     undo_.handleEvent(lost); clear_.handleEvent(lost); deselect_.handleEvent(lost); confirmMove_.handleEvent(lost);
@@ -482,7 +493,8 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
     for (const auto& tab : tabs_) tab.render(r);
     SDL_SetRenderDrawColor(r,240,240,250,255);
     const auto& state = *lobby.colonyDraft(); const int local = lobby.localPlayerId();
-    if (tradeView_ == 0)
+    if (tradeView_ == playersTab) renderPlayerTrade(r, lobby);
+    else if (tradeView_ == 0)
     {
         text(r,456,"TRADE WITH SUPPLY | You give:");
         for (const auto& button : offers_) button.render(r);

@@ -79,7 +79,20 @@ private:
     Button action_{{80, 350, 400, 34}, "Roll Dice"};
     std::vector<Button> minus_, plus_, targets_;
     bool enabled_ = false;
-    int tradeView_ = 0; // Supply, upgrades, ships, production report, Spaceports.
+    int tradeView_ = 0; // Supply, upgrades, ships, production report, Spaceports, Players.
+    static constexpr int playersTab = 5;
+    int partner_ = 0;
+    std::uint64_t displayedVersion_ = 0;
+    bool editingTrade_ = false;
+    PlayerTradeTerms draftTerms_{};
+    Button nextPartner_{{350, 450, 130, 24}, "Change"};
+    Button sendOffer_{{80, 605, 152, 27}, "Send Offer"};
+    Button editOffer_{{238, 605, 130, 27}, "Revise"};
+    Button closeOffer_{{374, 605, 106, 27}, "Cancel"};
+    std::vector<Button> amounts_;
+    void updatePlayerTrade(const LanLobby&, const LocalActionContext&);
+    bool handlePlayerTrade(const SDL_Event&, LanLobby&);
+    void renderPlayerTrade(SDL_Renderer*, const LanLobby&) const;
     BoardNodePicker shipPicker_, portPicker_;
     Button buildPort_{{80, 601, 400, 28}, "Confirm Spaceport Upgrade"};
     std::string portRejection(const LanLobby&) const;

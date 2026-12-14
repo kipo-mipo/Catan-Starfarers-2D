@@ -2,9 +2,9 @@
 #include <algorithm>
 
 void MatchStateObserver::reset() { *this = {}; }
-void MatchStateObserver::add(int player, std::string description)
+void MatchStateObserver::add(int player, std::string description, int partner)
 {
-    activity_.push_front({player, std::move(description)});
+    activity_.push_front({player, std::move(description), partner});
     if (activity_.size() > 12) activity_.pop_back();
     changedPlayers_.insert(player);
 }
@@ -20,7 +20,9 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
     {
         changedPlayers_.clear();
         const bool consecutive = state.revision() == revision_ + 1;
-        if (hand_ && hand)
+        const bool exchanged = turn && turn_ && turn->playerTradeCount() > turn_->playerTradeCount();
+        const bool tradeReceipts = exchanged && turn->playerTradeActions() - turn_->playerTradeActions() == state.revision() - revision_;
+        if (hand_ && hand && !tradeReceipts)
         {
             ResourceUpdate update;
             update.before = handSize(*hand_); update.after = handSize(*hand); update.revision = state.revision();
@@ -106,7 +108,7 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
         if(turn && turn->total() && (!turn_ || turn_->turnNumber()!=turn->turnNumber() || !turn_->total()))
             for(const auto& [id,bonuses]:turn->report().friendshipBonuses) for(int i=0;i<5;++i)
                 if(bonuses[i] && !turn->report().shortages[i]) add(id,"received +1 " + std::string(resourceName(static_cast<ResourceCard>(i))) + " from Green Folk.");
-        if(consecutive && turn && turn_ && turn->transactionCount()>turn_->transactionCount()) {
+        if(consecutive && !exchanged && turn && turn_ && turn->transactionCount()>turn_->transactionCount()) {
             const int actor=turn_->decisionPlayer();
             if(actor && board.paidSpaceportCount()==board_.paidSpaceportCount() && state.players().at(actor).equipment==players_.at(actor).equipment && board.shipHistory().size()==board_.shipHistory().size()) {
                 // A single accepted supply exchange has one positive payment pile.
@@ -198,6 +200,41 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             if (actual < requested)
                 add(id, "received " + std::to_string(actual) + "/" + std::to_string(requested) + " reserve cards. Supply low.");
         }
+    if (turn)
+    {
+        for (const auto& record : turn->recentTrades())
+        {
+            if (record.revision <= revision_) continue;
+            const auto& deal = record.agreement;
+            add(deal.active, "finalized a trade with", deal.partner);
+            changedPlayers_.insert(deal.partner);
+            if (local != deal.active && local != deal.partner) continue;
+            ResourceUpdate receipt;
+            receipt.revision = record.revision;
+            receipt.cause = "Player trade completed.";
+            receipt.before = local == deal.active ? record.activeBefore : record.partnerBefore;
+            for (int i = 0; i < 5; ++i)
+                receipt.delta[i] = (local == deal.active ? 1 : -1)
+                    * (deal.terms.requestedFromPartner[i] - deal.terms.offeredByActive[i]);
+            receipt.after = receipt.before + handSize(receipt.delta);
+            resources_.push_front(receipt);
+            if (resources_.size() > 8) resources_.pop_back();
+        }
+        const auto& open = turn->pendingTrade();
+        if (open && open->version > revision_)
+        {
+            if (open->agreed())
+                add(open->partner, open->status == PlayerTradeStatus::Accepted ? "agreed to trade with" : "countered an offer from", open->active);
+            else add(open->active, open->version == open->tradeId ? "sent an offer to" : "revised an offer for", open->partner);
+        }
+        if (turn_ && turn_->pendingTrade() && !open && turn_->playerTradeCount() == turn->playerTradeCount())
+        {
+            const auto& old = *turn_->pendingTrade();
+            if (turn->tradeClosure() == TurnAction::RejectPlayerTrade) add(old.partner, "declined an offer from", old.active);
+            else if (turn->tradeClosure() == TurnAction::WithdrawPlayerTrade) add(old.partner, "withdrew agreement with", old.active);
+            else add(old.active, "canceled an offer to", old.partner);
+        }
+    }
     if (turn && turn->winner(state))
         add(turn->winner(state), "won the game!");
     match_ = match; local_ = local; revision_ = state.revision();

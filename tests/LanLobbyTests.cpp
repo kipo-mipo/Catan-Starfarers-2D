@@ -382,8 +382,43 @@ int main(int argc, char** argv)
                 if (id != host.turn()->pilot1() && host.colonyDraft()->players().at(id).resourceCount)
                 { act(host.turn()->pilot1(),TurnAction::Steal,id); break; }
         check(host.turn()->phase()==TurnPhase::TradeAndBuild,"Production completes before placeholders");
+        if (number == 1)
+        {
+            const int first = host.turn()->pilot1(), second = host.turn()->pilot2();
+            const auto direct = [&](int sender, TurnAction action, PlayerTradeTerms terms = {}) {
+                auto* actor = *std::find_if(active.begin(), active.end(), [sender](auto* l) { return l->localPlayerId() == sender; });
+                const auto revision = host.colonyDraft()->revision();
+                TurnRequest request{action};
+                const auto& pending = actor->turn()->pendingTrade();
+                if (pending) request.playerTrade = PlayerTradeRequest{0, pending->tradeId, pending->version, terms};
+                else request.playerTrade = PlayerTradeRequest{second, 0, 0, terms};
+                check(actor->requestTurnAction(request), "Six-player trade request");
+                synchronizeTurn(revision + 1);
+            };
+            PlayerTradeTerms exchange;
+            const auto mine = *host.colonyDraft()->privateHand(first);
+            const auto theirs = *host.colonyDraft()->privateHand(second);
+            for (int i = 0; i < 5; ++i) for (int j = 0; j < 5; ++j)
+                if (i != j && mine[i] && theirs[j])
+                {
+                    exchange = {};
+                    exchange.offeredByActive[i] = exchange.requestedFromPartner[j] = 1;
+                }
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                direct(first, TurnAction::ProposePlayerTrade, exchange);
+                direct(second, TurnAction::AcceptPlayerTrade);
+                direct(first, TurnAction::FinalizePlayerTrade);
+                std::swap(exchange.offeredByActive, exchange.requestedFromPartner);
+            }
+            check(host.turn()->playerTradeCount() == 2 && *host.colonyDraft()->privateHand(first) == mine
+                && *host.colonyDraft()->privateHand(second) == theirs, "Pilot 2 participates in Pilot 1 trades with four spectators");
+            direct(first, TurnAction::ProposePlayerTrade, exchange); // Ignored during the remaining purchases.
+        }
         transact(host.turn()->pilot1());
         act(host.turn()->pilot1(),TurnAction::FinishTradeAndBuild);
+        check(!host.turn()->pendingTrade() && host.turn()->tradingPermission() == TradingPermission::SupplyOnly,
+            "Pilot change cancels outstanding negotiation and preserves supply trading");
         transact(host.turn()->pilot2());
         act(host.turn()->pilot2(),TurnAction::FinishTradeAndBuild);
         act(host.turn()->pilot1(),TurnAction::ShakeMothership);

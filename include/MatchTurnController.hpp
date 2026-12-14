@@ -2,6 +2,7 @@
 #include "StartingColonyDraft.hpp"
 #include "MatchSetup.hpp"
 #include "TradeAndBuildRules.hpp"
+#include "PlayerTradeRules.hpp"
 #include "FlightRules.hpp"
 #include "DiscoveryState.hpp"
 #include "EncounterRules.hpp"
@@ -9,7 +10,9 @@
 enum class TurnPhase { AwaitingProductionRoll, ResolvingProduction, TradeAndBuild, Flight };
 enum class ProductionStep { None, Discards, Steal, GalacticRelief, Complete };
 enum class TurnAction { Roll, Discard, Steal, FinishTradeAndBuild, FinishFlight, TradeWithSupply, BuyMothershipUpgrade, BuildShip,
-    ShakeMothership, ChooseEncounter, MoveShip, FoundColony, StopShip, ClaimFriendshipCard, BuyFame, HelpingHand, ChooseRelief, BuildSpaceport };
+    ShakeMothership, ChooseEncounter, MoveShip, FoundColony, StopShip, ClaimFriendshipCard, BuyFame, HelpingHand, ChooseRelief, BuildSpaceport,
+    ProposePlayerTrade, AcceptPlayerTrade, RejectPlayerTrade, CounterPlayerTrade,
+    RevisePlayerTrade, WithdrawPlayerTrade, CancelPlayerTrade, FinalizePlayerTrade };
 struct TurnRequest
 {
     TurnAction action = TurnAction::Roll;
@@ -25,6 +28,7 @@ struct TurnRequest
     std::optional<EncounterDecision> encounterChoice;
     std::optional<SpaceportBuildRequest> spaceportBuild;
     std::optional<std::uint32_t> foundingShip; // Ship-only decision: FoundColony or StopShip.
+    std::optional<PlayerTradeRequest> playerTrade;
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
 std::string turnRequestRejection(const TurnRequest&);
@@ -94,7 +98,15 @@ public:
         StartingColonyDraft&, HostResourceReserve&, const board::BoardTopology&, SectorContentsView, std::string& error);
     bool apply(const TurnRequest&, int sender, StartingColonyDraft&, HostResourceReserve&,
         const board::BoardTopology&, SectorContentsView, std::string& error);
-    std::uint64_t transactionCount() const { return transactions_; }
+    std::uint64_t transactionCount() const { return transactions_ + completedTrades_; }
+    std::uint64_t playerTradeCount() const { return completedTrades_; }
+    std::uint64_t playerTradeActions() const { return tradeActions_; }
+    std::optional<TurnAction> tradeClosure() const { return tradeClosure_; }
+    const auto& pendingTrade() const { return pendingTrade_; }
+    const auto& recentTrades() const { return recentTrades_; }
+    bool mayRespond(int sender, TurnAction action) const;
+    bool validTradeHand(const MatchTurnController& previous, int id, const ResourceHand& oldHand,
+        const ResourceHand& hand, std::uint64_t elapsed) const;
     const FlightState& flight() const { return flight_; }
     const EncounterProgress& encounter() const { return encounter_; }
     std::vector<std::pair<int, std::string>> encounterChoices(const StartingColonyDraft&) const;
@@ -158,7 +170,26 @@ private:
     ResourceHand supply_{};
     std::map<int, int> discards_;
     ProductionReport report_;
+    // Paid transactions are checked against supply independently of direct exchanges.
     std::uint64_t transactions_ = 0, turnTransactions_ = 0;
+    std::optional<PendingPlayerTrade> pendingTrade_;
+    std::optional<TurnAction> tradeClosure_; // Last explicit cancel, decline or withdrawal until the next proposal.
+    std::vector<CompletedPlayerTrade> recentTrades_;
+    std::uint64_t tradeActions_ = 0, turnTradeActions_ = 0, completedTrades_ = 0;
+    // Each partner's totals are the mirror of Pilot 1's transfers this turn.
+    struct Transfers {
+        int count = 0;
+        ResourceHand given{}, received{};
+        bool operator==(const Transfers&) const = default;
+    };
+    std::map<int, Transfers> transfers_;
+    ResourceHand tradeDelta(int player) const;
+    void applyPlayerTrade(const TurnRequest&, int sender, StartingColonyDraft&);
+    void writeTrades(std::ostream&) const;
+    void readTrades(std::istream&, const StartingColonyDraft&);
+    bool extendsPublic(const MatchTurnController&, std::uint64_t previousRevision) const;
+    bool validTransfers(const MatchTurnController* previous) const;
+    bool extendsTrades(const MatchTurnController&, std::uint64_t previousRevision) const;
     std::vector<int> reserveRecipients(int firstCount, int secondCount) const;
     ResourceHand supplyAfterProduction() const;
     void validateProductionPayments(const StartingColonyDraft& state, const ResourceHand& supplyAfterRoll) const;

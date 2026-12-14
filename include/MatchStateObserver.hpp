@@ -14,6 +14,7 @@ struct PublicActivity
 {
     int player = 0; // Resolve names at presentation time; never cache stale names.
     std::string description;
+    int partner = 0;
 };
 
 // Feed only committed state (LanLobby publishes DRAFT/TURN/HAND atomically).
@@ -37,5 +38,5 @@ private:
     std::deque<PublicActivity> activity_;
     std::set<int> changedPlayers_;
     std::set<board::VertexCoord> discoveries_;
-    void add(int player, std::string description);
+    void add(int player, std::string description, int partner = 0);
 };

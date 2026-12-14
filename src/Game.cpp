@@ -441,7 +441,8 @@ void Game::renderUpdates()
     for (const auto& event : observer.activity())
     {
         if (row == 3) break;
-        const auto label = name(event.player).substr(0, 16) + " " + event.description;
+        const auto label = event.partner ? name(event.player).substr(0, 12) + " " + event.description + " " + name(event.partner).substr(0, 12)
+            : name(event.player).substr(0, 16) + " " + event.description;
         SDL_RenderDebugText(renderer, 838, 652 + row++ * 15.0f, label.substr(0, 52).c_str());
     }
 }

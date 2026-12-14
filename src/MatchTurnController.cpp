@@ -19,7 +19,19 @@ std::string turnRequestRejection(const TurnRequest& request)
         if (c.kind != EncounterChoiceKind::Resources && c.cards != ResourceHand{}) return "Unexpected encounter payment.";
     }
     const int action = static_cast<int>(request.action);
-    if (action < 0 || action > static_cast<int>(TurnAction::BuildSpaceport)) return "Invalid turn action.";
+    if (action < 0 || action > static_cast<int>(TurnAction::FinalizePlayerTrade)) return "Invalid turn action.";
+    if (request.playerTrade.has_value() != (request.action >= TurnAction::ProposePlayerTrade)) return "Unexpected player trade data.";
+    if (request.playerTrade)
+    {
+        const auto& p = *request.playerTrade;
+        const bool opening = request.action == TurnAction::ProposePlayerTrade;
+        const bool editing = opening || request.action == TurnAction::CounterPlayerTrade || request.action == TurnAction::RevisePlayerTrade;
+        if (opening ? (p.partner < 1 || p.partner > 6 || p.tradeId || p.version)
+                    : (p.partner || !p.tradeId || p.tradeId > p.version || p.version > 20000000))
+            return "Invalid player trade identity.";
+        if (editing ? !PlayerTradeRules::valid(p.terms, 6) : p.terms != PlayerTradeTerms{})
+            return "Invalid player trade terms.";
+    }
     if (request.friendshipCard.has_value() != (request.action == TurnAction::ClaimFriendshipCard)
         || (request.friendshipCard && !FriendshipCardRules::definition(*request.friendshipCard))) return "Invalid card choice.";
     if (request.action == TurnAction::HelpingHand) {
@@ -92,6 +104,18 @@ void writeTurnRequest(std::ostream& out, const TurnRequest& request)
         out << ' ' << c.encounter << ' ' << c.step << ' ' << static_cast<int>(c.kind) << ' ' << c.value;
         for (int n : c.cards) out << ' ' << n;
     }
+    if (request.playerTrade)
+    {
+        const auto& p = *request.playerTrade;
+        if (request.action == TurnAction::ProposePlayerTrade) out << ' ' << p.partner;
+        else out << ' ' << p.tradeId << ' ' << p.version;
+        if (request.action == TurnAction::ProposePlayerTrade || request.action == TurnAction::CounterPlayerTrade
+            || request.action == TurnAction::RevisePlayerTrade)
+        {
+            for (int n : p.terms.offeredByActive) out << ' ' << n;
+            for (int n : p.terms.requestedFromPartner) out << ' ' << n;
+        }
+    }
 }
 TurnRequest readTurnRequest(std::istream& in)
 {
@@ -146,6 +170,25 @@ TurnRequest readTurnRequest(std::istream& in)
         c.kind = static_cast<EncounterChoiceKind>(kind);
         for (int& n : c.cards) require(bool(in >> n), "Missing encounter payment.");
         request.encounterChoice = c;
+    }
+    if (request.action >= TurnAction::ProposePlayerTrade && request.action <= TurnAction::FinalizePlayerTrade)
+    {
+        auto& p = request.playerTrade.emplace();
+        if (request.action == TurnAction::ProposePlayerTrade)
+            require(bool(in >> p.partner), "Missing trade partner.");
+        else
+        {
+            int id, version;
+            require(bool(in >> id >> version) && id > 0 && version >= id, "Invalid trade revision.");
+            p.tradeId = id;
+            p.version = version;
+        }
+        if (request.action == TurnAction::ProposePlayerTrade || request.action == TurnAction::CounterPlayerTrade
+            || request.action == TurnAction::RevisePlayerTrade)
+        {
+            for (int& n : p.terms.offeredByActive) require(bool(in >> n), "Missing trade offer.");
+            for (int& n : p.terms.requestedFromPartner) require(bool(in >> n), "Missing trade request.");
+        }
     }
     const auto error = turnRequestRejection(request);
     if (!error.empty()) throw std::runtime_error(error);
@@ -279,10 +322,12 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
     require(!winner(state), "The match has ended: the current pilot reached the victory point target.");
     const auto action = request.action; const int target = request.target; const auto& discard = request.discard;
     require(state.players_.contains(sender), "Unknown match player.");
-    require(action == TurnAction::Discard || action == TurnAction::ChooseRelief || sender == decisionPlayer(), "Another player must act.");
+    require(action == TurnAction::Discard || action == TurnAction::ChooseRelief || sender == decisionPlayer()
+        || mayRespond(sender, action), "Another player must act.");
     require(!pendingFriendship(state) || action == TurnAction::ClaimFriendshipCard, "Choose your Friendship Card first.");
     require(!encounter_.active() || action == TurnAction::ChooseEncounter, "Resolve the encounter first.");
-    if (action == TurnAction::ChooseEncounter) applyEncounter(*request.encounterChoice, sender, state, reserve);
+    if (request.playerTrade) applyPlayerTrade(request, sender, state);
+    else if (action == TurnAction::ChooseEncounter) applyEncounter(*request.encounterChoice, sender, state, reserve);
     else if (action == TurnAction::ClaimFriendshipCard || action == TurnAction::BuyFame || action == TurnAction::HelpingHand || action == TurnAction::ChooseRelief)
         applyFriendship(request,sender,state,reserve);
     else if (action == TurnAction::Roll)
@@ -424,10 +469,12 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
                 require(number_ < 1000000, "Turn limit reached.");
                 ++number_; phase_ = TurnPhase::AwaitingProductionRoll; step_ = ProductionStep::None;
                 die1_ = die2_ = 0; report_ = {}; state.reserveDraws_.clear(); turnTransactions_ = 0;
+                transfers_.clear(); turnTradeActions_ = 0;
             }
         }
     }
     else throw std::runtime_error("Invalid turn action.");
+    if (phase_ != TurnPhase::TradeAndBuild || pilotStage_ || winner(state)) pendingTrade_.reset();
 }
 void MatchTurnController::afterDiscards(StartingColonyDraft& state, HostResourceReserve& reserve)
 {
@@ -503,6 +550,7 @@ ResourceHand MatchTurnController::supplyAfterProduction() const
 void MatchTurnController::validateProductionPayments(const StartingColonyDraft& state, const ResourceHand& supplyAfterRoll) const
 {
     auto hands = report_.handsAfterProduction;
+    for (int id : order_) hands.at(id) += handSize(tradeDelta(id));
     auto supply = supplyAfterRoll;
     int otherTransactions = static_cast<int>(turnTransactions_);
     const auto pay = [&](int id, const ResourceHand& cost) {
@@ -572,6 +620,7 @@ void MatchTurnController::write(std::ostream& out) const
     writeEncounter(out);
     writeFlight(out);
     writeFriendship(out);
+    writeTrades(out);
 }
 MatchTurnController MatchTurnController::read(std::istream& in, const StartingColonyDraft& state)
 {
@@ -613,6 +662,7 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     result.readEncounter(in, state);
     result.readFlight(in, state);
     result.readFriendship(in, state);
+    result.readTrades(in, state);
     std::string extra; require(!(in >> extra), "Unexpected turn data.");
     const bool waiting = result.phase_ == TurnPhase::AwaitingProductionRoll;
     require(waiting ? result.total() == 0 && result.step_ == ProductionStep::None && result.pilotStage_ == 0
@@ -642,8 +692,7 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     const std::uint64_t maximum = initial + static_cast<std::uint64_t>(result.number_ - 1) * (result.order_.size() + (result.pilot2() ? 6 : 4))
         + (waiting ? 0 : result.order_.size() + 2 + phaseActions);
     // Transactions are explicit progression, not a guessed maximum actions/turn.
-    // Each consumes at least one card. No cards enter a hand during Trade & Build,
-    // so the total physical inventory bounds transactions in each opportunity.
+    // Only paid actions use this physical bound. Direct exchanges conserve cards.
     const std::uint64_t cards = (result.order_.size() <= 4 ? 20u : 28u) * 5;
     int publicCards = handSize(result.supply_);
     for (const auto& [id, player] : state.players()) publicCards += player.resourceCount;
@@ -668,7 +717,7 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     std::map<std::uint64_t, std::pair<int, int>> construction;
     for (const auto& ship : state.boardState().shipHistory())
         if (ship.builtTurn) construction.emplace(ship.builtRevision, std::pair{ship.builtTurn, ship.ownerPlayerId});
-    std::uint64_t afterProduction = result.turnTransactions_ + phaseActions;
+    std::uint64_t afterProduction = result.turnTransactions_ + result.turnTradeActions_ + phaseActions;
     if (result.phase_ == TurnPhase::Flight) afterProduction += result.currentFlightActions();
     for (const auto& [node, settlement] : state.boardState().settlements())
     {
@@ -719,8 +768,8 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     require(construction.size() == constructionCount && buildsThisTurn <= result.turnTransactions_
         && construction.size() - buildsThisTurn <= result.transactions_ - result.turnTransactions_,
         "Buildings exceed construction transactions.");
-    require(state.revision() >= minimum + result.transactions_ + result.flightActions_ + state.boardState().foundedCount() + result.cardActionCount(state.boardState())
-        && state.revision() <= maximum + result.transactions_ + result.flightActions_ + state.boardState().foundedCount() + result.cardActionCount(state.boardState()),
+    require(state.revision() >= minimum + result.transactions_ + result.tradeActions_ + result.flightActions_ + state.boardState().foundedCount() + result.cardActionCount(state.boardState())
+        && state.revision() <= maximum + result.transactions_ + result.tradeActions_ + result.flightActions_ + state.boardState().foundedCount() + result.cardActionCount(state.boardState()),
         "Turn number exceeds accepted action history.");
     if (waiting)
         require(result.report_.claims.empty() && result.report_.awarded.empty() && result.report_.reserveCards.empty()
@@ -802,8 +851,13 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
 }
 bool MatchTurnController::extends(const MatchTurnController& previous) const
 {
+    return extendsPublic(previous, 0);
+}
+bool MatchTurnController::extendsPublic(const MatchTurnController& previous, std::uint64_t previousRevision) const
+{
     if (order_ != previous.order_ || number_ < previous.number_ || transactions_ < previous.transactions_
         || flightActions_ < previous.flightActions_ || flight_.turn < previous.flight_.turn) return false;
+    if (!extendsTrades(previous, previousRevision)) return false;
     if (flight_.turn == previous.flight_.turn)
     {
         if (previous.flight_.result && (flight_.result != previous.flight_.result
@@ -847,7 +901,16 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     const StartingColonyDraft& previousState) const
 {
     if (previous.winner(previousState) && state.revision() != previousState.revision()) return false;
-    if (!extends(previous) || !state.extends(previousState) || !extendsEncounter(previous,state,previousState)) return false;
+    if (!extendsPublic(previous, previousState.revision()) || !state.extends(previousState)
+        || !extendsEncounter(previous,state,previousState)) return false;
+    // End-of-opportunity and victory can dismiss an offer without another
+    // trade action. Otherwise a disappearing offer needs an explicit close.
+    if (!pendingTrade_ && number_ == previous.number_ && phase_ == TurnPhase::TradeAndBuild && !pilotStage_ && !winner(state))
+    {
+        if (previous.pendingTrade_ && tradeActions_ == previous.tradeActions_) return false;
+        if (tradeActions_ == previous.tradeActions_ + 1 && completedTrades_ == previous.completedTrades_
+            && (!previous.pendingTrade_ || !tradeClosure_)) return false;
+    }
     for (int id : order_) {
         const auto get = [id](const auto& t) { const auto it=t.friendshipUsage_.find(id); return it==t.friendshipUsage_.end()?FriendshipUsage{}:it->second; };
         const auto old=get(previous), now=get(*this);
@@ -941,6 +1004,25 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
             if (station.foundedTurn == previous.number_ && previous.phase_ == TurnPhase::Flight
                 && previous.pilotStage_ == 1 && station.ship.ownerPlayerId == previous.pilot1()) return false;
         }
+    // If only negotiations were skipped, replay retained receipts against the
+    // previous public hand sizes. This also authenticates both "before" counts.
+    const auto newTrades = completedTrades_ - previous.completedTrades_;
+    if (newTrades && newTrades <= recentTrades_.size()
+        && tradeActions_ - previous.tradeActions_ == state.revision() - previousState.revision())
+    {
+        std::map<int, int> sizes;
+        for (const auto& [id, player] : previousState.players()) sizes[id] = player.resourceCount;
+        for (auto i = recentTrades_.size() - newTrades; i < recentTrades_.size(); ++i)
+        {
+            const auto& record = recentTrades_[i];
+            const auto& deal = record.agreement;
+            if (sizes.at(deal.active) != record.activeBefore || sizes.at(deal.partner) != record.partnerBefore) return false;
+            const int change = handSize(deal.terms.requestedFromPartner) - handSize(deal.terms.offeredByActive);
+            sizes.at(deal.active) += change;
+            sizes.at(deal.partner) -= change;
+        }
+        for (const auto& [id, player] : state.players()) if (sizes.at(id) != player.resourceCount) return false;
+    }
     const auto transactions = transactions_ - previous.transactions_;
     const int purchases = state.paidUpgradeCount() - previousState.paidUpgradeCount();
     int ports = 0;
@@ -955,7 +1037,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     }
     if (ports != state.boardState().paidSpaceportCount() - previousState.boardState().paidSpaceportCount()) return false;
     const int builds = state.builtShipCount() - previousState.builtShipCount();
-    if (transactions > state.revision() - previousState.revision() || purchases < 0
+    if (transactions + tradeActions_ - previous.tradeActions_ > state.revision() - previousState.revision() || purchases < 0
         || builds < 0 || static_cast<std::uint64_t>(purchases + builds + ports) > transactions) return false;
     for (const auto& ship : state.boardState().shipHistory())
         if (!previousState.boardState().historicalShip(ship.id)
@@ -1033,6 +1115,8 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
         }
         if (complete) paymentBase = supplyAfterProduction();
     }
+    // Undo the net effect of direct transfers before checking each pilot's payments.
+    for (int id : order_) initialHands.at(id) += handSize(tradeDelta(id)) - handSize(previous.tradeDelta(id));
     const bool pilot1MayBuy = previous.phase_ < TurnPhase::TradeAndBuild
         || (previous.phase_ == TurnPhase::TradeAndBuild && previous.decisionPlayer() == pilot1());
     const bool pilot2MayBuy = previous.phase_ <= TurnPhase::TradeAndBuild
@@ -1071,7 +1155,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
             && ((id != pilot1() || !pilot1MayBuy) && (id != pilot2() || !pilot2MayBuy))) return false;
         if (step_ == ProductionStep::Complete)
         {
-            // No cards can enter a hand in this phase. Each pilot must pay for
+            // After accounting for transfers, each pilot must pay for
             // their own visible purchases, even when a snapshot skips both pilots.
             int minimumPayment = 5 * newPorts + 4 * newBuilds + player.fameMedalPieces - old.fameMedalPieces;
             for (int i = 0; i < 3; ++i) minimumPayment += 2 * (player.equipment[i] - old.equipment[i]);
@@ -1083,7 +1167,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
         const auto phasePosition = [](const MatchTurnController& t) {
             return (t.phase_ == TurnPhase::Flight ? (t.pilot2() ? 2 : 1) : 0) + t.pilotStage_;
         };
-        if (state.revision() - previousState.revision() != transactions + phasePosition(*this) - phasePosition(previous)
+        if (state.revision() - previousState.revision() != transactions + tradeActions_ - previous.tradeActions_ + phasePosition(*this) - phasePosition(previous)
             + flightActions_ - previous.flightActions_
             + state.boardState().foundedCount() - previousState.boardState().foundedCount() + cardActions) return false;
     }

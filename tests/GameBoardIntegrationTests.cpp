@@ -435,6 +435,86 @@ struct GameBoardIntegrationTest
                 && !waiting.turnPanel.build_.isVisible(), "Waiting player has no Trade & Build actions");
             const int id = actor.lobby.localPlayerId();
             const auto report = actor.lobby.turn()->report();
+            if (round == 1)
+            {
+                const int partner = waiting.lobby.localPlayerId();
+                const auto mine = *actor.lobby.colonyDraft()->privateHand(id);
+                const auto theirs = *waiting.lobby.colonyDraft()->privateHand(partner);
+                const auto bank = actor.lobby.turn()->supply();
+                const auto commit = [&](Game& view, float x, float y = 617) {
+                    const auto before = game.lobby.colonyDraft()->revision();
+                    clickAcrossFrames(view, x, y);
+                    if (view.lobby.placementPending())
+                        check(!view.turnPanel.sendOffer_.isVisible(), "No duplicate trade submissions while awaiting host");
+                    pump([&] { return game.lobby.colonyDraft()->revision() == before + 1 && peer.colonyDraft()->revision() == before + 1; });
+                };
+                clickAcrossFrames(actor, 410, 400); // Players
+                check(actor.turnPanel.tradeView_ == TurnPanel::playersTab && !actor.turnPanel.selectingShips(actor.lobby),
+                    "Player editor does not select board pieces");
+                clickAcrossFrames(actor, 252, 498);
+                clickAcrossFrames(actor, 252, 498);
+                clickAcrossFrames(actor, 446, 521);
+                commit(actor, 155);
+                check(waiting.turnPanel.sendOffer_.isVisible() && !waiting.turnPanel.action_.isVisible()
+                    && waiting.turnPanel.draftTerms_ == PlayerTradeTerms{{2}, {0,1}}, "Recipient sees only the intended offer");
+                if (preview)
+                {
+                    waiting.render(); auto* frame = SDL_RenderReadPixels(waiting.renderer, nullptr);
+                    check(frame && SDL_SavePNG(frame, (std::string(preview)+"-offer.png").c_str()), "Save partner offer");
+                    SDL_DestroySurface(frame);
+                }
+                SDL_Event press{}; press.type = SDL_EVENT_MOUSE_BUTTON_DOWN; press.button.button = SDL_BUTTON_LEFT;
+                press.button.x = 155; press.button.y = 617;
+                waiting.turnPanel.handleEvent(press, waiting.lobby);
+                SDL_Event resize{}; resize.type = SDL_EVENT_WINDOW_RESIZED;
+                waiting.turnPanel.handleEvent(resize, waiting.lobby);
+                press.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                waiting.turnPanel.handleEvent(press, waiting.lobby);
+                check(!waiting.lobby.placementPending() && !waiting.lobby.turn()->pendingTrade()->agreed(), "Resize cancels held acceptance");
+                commit(waiting, 155);
+                check(*actor.lobby.colonyDraft()->privateHand(id) == mine && *waiting.lobby.colonyDraft()->privateHand(partner) == theirs
+                    && actor.turnPanel.context(actor.lobby).finalizeTrade, "Agreement alone pays nothing");
+                clickAcrossFrames(waiting, 155, 617);
+                check(!waiting.lobby.placementPending() && !waiting.turnPanel.sendOffer_.isVisible(), "Hidden Accept is inert");
+                commit(actor, 155);
+                check(*actor.lobby.colonyDraft()->privateHand(id) == PlayerTradeRules::after(mine, {2}, {0,1})
+                    && *waiting.lobby.colonyDraft()->privateHand(partner) == PlayerTradeRules::after(theirs, {0,1}, {2}), "Atomic 2 Ore for 1 Fuel");
+                for (auto* view : {&actor, &waiting})
+                {
+                    const auto& state = *view->lobby.colonyDraft();
+                    check(state.players().at(id).resourceCount == handSize(mine)-1
+                        && state.players().at(partner).resourceCount == handSize(theirs)+1 && view->lobby.turn()->supply() == bank,
+                        "Public counts and ordinary supply after direct trade");
+                    const auto& receipt = view->observer.resources().front();
+                    check(receipt.cause == "Player trade completed." && receipt.delta == (view == &actor
+                        ? ResourceHand{-2,1} : ResourceHand{2,-1}), "Both windows show signed trade receipt");
+                    const auto events = view->observer.activity().size();
+                    view->update(0);
+                    check(view->observer.activity().size() == events, "No repeated trade notification");
+                    view->render();
+                }
+                check(!peer.colonyDraft()->privateHand(1), "Direct trade keeps opponent hand private");
+                clickAcrossFrames(actor, 225, 433);
+                commit(actor, 400, 485); // Buy a booster with Fuel after the trade.
+                check(actor.lobby.colonyDraft()->privateHand(id)->at(1) == mine[1]-1, "Traded Fuel is spendable immediately");
+                clickAcrossFrames(actor, 410, 400);
+                clickAcrossFrames(actor, 252, 567); // Give Food, request Ore.
+                clickAcrossFrames(actor, 446, 498);
+                commit(actor, 155);
+                clickAcrossFrames(waiting, 290, 617);
+                clickAcrossFrames(waiting, 252, 498); // Partner increases their own Ore payment.
+                commit(waiting, 155);
+                check(actor.lobby.turn()->pendingTrade()->status == PlayerTradeStatus::Countered, "Counter requires active confirmation");
+                commit(actor, 155);
+                check(actor.lobby.colonyDraft()->privateHand(id)->at(0) == mine[0], "Counter uses partner perspective");
+                const auto after = *actor.lobby.colonyDraft()->privateHand(id);
+                clickAcrossFrames(actor, 252, 498);
+                clickAcrossFrames(actor, 446, 521);
+                commit(actor, 155);
+                commit(actor, 415);
+                check(!waiting.lobby.turn()->pendingTrade() && !waiting.turnPanel.editOffer_.isVisible()
+                    && *actor.lobby.colonyDraft()->privateHand(id) == after, "Cancel closes partner controls without payment");
+            }
             clickAcrossFrames(actor,280,433); // Ships tab.
             check(actor.turnPanel.selectingShips(actor.lobby),"Ships tab activates board selection");
             const auto beforeSelect=actor.lobby.colonyDraft()->revision();

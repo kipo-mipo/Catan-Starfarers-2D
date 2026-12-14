@@ -45,7 +45,19 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
     switch (turn->phase())
     {
     case TurnPhase::AwaitingProductionRoll: result.roll = own; result.activity = "roll the dice"; break;
-    case TurnPhase::TradeAndBuild: result.tradeAndBuild = own && state.privateHand(local); result.activity = "finish Trade & Build"; break;
+    case TurnPhase::TradeAndBuild:
+        result.tradeAndBuild = own && state.privateHand(local);
+        result.activity = "finish Trade & Build";
+        if (!pending && state.privateHand(local) && turn->tradingPermission() == TradingPermission::SupplyAndPlayers)
+        {
+            const auto& trade = turn->pendingTrade();
+            result.offerTrade = own && !trade;
+            result.manageTrade = own && trade && trade->active == local;
+            result.finalizeTrade = result.manageTrade && trade->agreed();
+            result.respondTrade = turn->mayRespond(local, TurnAction::AcceptPlayerTrade);
+            result.withdrawTrade = turn->mayRespond(local, TurnAction::WithdrawPlayerTrade);
+        }
+        break;
     case TurnPhase::Flight:
         result.activity = "finish Flight";
         result.shake = own && turn->shakeRequired(state);
@@ -67,6 +79,8 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
 std::string LocalActionContext::message(const std::string& name, int local) const
 {
     if (pending) return "Waiting for host confirmation...";
+    if (respondTrade) return name + " has sent you a trade offer.";
+    if (withdrawTrade) return "Waiting for " + name + " to finalize the trade...";
     if (relief) return "GALACTIC RELIEF - choose one resource or decline.";
     if (discard) return "YOU MUST DISCARD - choose the required cards.";
     if (!decisionPlayer)
