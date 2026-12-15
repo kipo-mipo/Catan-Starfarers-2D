@@ -4,11 +4,12 @@ Current extension: [Friendship Cards (CSF17)](friendship-cards.md). Card selecti
 abilities, 16-step Flight bounds and card snapshot fields supersede the earlier
 milestone descriptions below.
 
-During your resolved Flight, select a Trade Ship and plot a route to the center
-of a publicly discovered alien outpost. Select a free numbered dock in the Flight
-panel, then press **Dock & Establish Trade Station**. Selecting a route or a dock
-does not submit the action. Waiting players may inspect outposts and see owners,
-markers, scores and public activity, but receive no founding controls.
+In CSF23, select your Trade Ship and a reachable discovered outpost center.
+**Move & Dock** confirms the displayed route and the lowest available legal slot.
+The host checks the specified slot again. A stale request requires a fresh preview.
+A full outpost or insufficient Freight Pods excludes that endpoint. Passing through
+the center or stopping early for discovery does not establish a station. If you
+earn a Friendship Card, the selection appears in a centered popup.
 
 The rules follow the included 2019 almanac: Docking Points (page 8), Flight Rules,
 Freight Pods, Friendship Cards and Friendship Markers (pages 10-11), Outposts
@@ -151,7 +152,7 @@ score brackets.
 
 `TradeStationIntegrationTests` uses two actual `Game` objects with dummy SDL
 windows and real loopback sockets. It explores, plots routes through SDL input,
-selects docks, confirms three stations, rebuilds a retired transport, and checks
+checks automatic dock selection, confirms three stations, rebuilds a retired transport, and checks
 owner colors, public notifications, waiting controls and marker/VP transfer.
 It also verifies station RGB after panning, zooming and resized letterboxing.
 It saves selection, established, waiting and resized screenshots in `build/`.

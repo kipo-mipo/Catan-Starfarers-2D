@@ -1,8 +1,8 @@
 # Multiplayer turn flow
 
-## CSF22
+## CSF23
 
-All peers need CSF22 for discovery and TCP. The earlier wire descriptions
+All peers need CSF23 for discovery and TCP. The earlier wire descriptions
 below are historical. See [construction](ship-construction.md), [Flight](flight.md),
 [encounters](encounters.md), [special planets](special-planets.md),
 [Friendship Cards](friendship-cards.md) and [discovery](discovery.md).
@@ -17,9 +17,9 @@ HAND carries the recipient's private hand, reserve draw and action acknowledgmen
 
 Clients require the matching public VIEW before validating TURN, even when
 discovery has not changed. A late VIEW could previously bypass validation
-against the staged TURN. A second TURN cannot replace a staged one. CSF22 preserves
+against the staged TURN. A second TURN cannot replace a staged one. CSF23 preserves
 that ordering and changes the trade request and TURN payloads. Earlier builds
-cannot discover or join a CSF22 match.
+cannot discover or join a CSF23 match.
 
 ## Game Over
 
@@ -83,9 +83,9 @@ the cards. Finishing the opportunity, victory or ending the match clears
 the offer. [HUD controls](ui-art-milestone-1.md#resource-cards-and-trading)
 include local dismissal and reopening.
 
-### CSF22 messages and validation
+### CSF23 messages and validation
 
-UDP discovery and TCP use CSF22. TURN_ACTION retains the match ID, expected
+UDP discovery and TCP use CSF23. TURN_ACTION retains the match ID, expected
 global revision and increasing per-connection action ID. The host derives
 the sender from the socket. A response must name that sender. Finalization
 must come from the initiator and name a different, eligible responder.
@@ -226,7 +226,7 @@ discarding. There are no client-supplied dice fields. Socket identity determines
 the sender. Duplicate action IDs, stale revisions, old matches, wrong actors,
 invalid choices and malformed packets are rejected.
 
-Every CSF22 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
+Every CSF23 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
 `HAND`, all for one match/revision. `TURN` contains bounded public phase, pilot
 stage, dice, supply, discard progress and report fields in frozen roster order;
 pilot IDs and VP are derived from the immutable roster and public pieces/fame.
@@ -241,23 +241,12 @@ some hidden resource information; this is inherent in publishing exact counts.
 
 ## Interface and scope
 
-The dock contains dice, turn instructions and phase controls. The top strip
-shows the roster and public hand sizes. The local hand stays at the bottom.
-During Trade & Build, Players, Supply, Upgrades, Ships, Report and Spaceports
-share the dock. Supply shows both directions, the actual exchange rate,
-availability and a separate Confirm Trade button. The upgrade tab shows costs, owned counts/caps,
-and individual purchase buttons. A single bounded feedback message reports the
-last local accepted transaction. Rejections use the existing error line.
-Selections never spend cards. Inactive, pending, unaffordable, identical-resource,
-empty-supply and capped actions are disabled. Focus loss, resize, tab changes and
-authoritative updates cancel held presses. Requests disable controls until acknowledged.
-
-Finish Trade & Build ends the current pilot's opportunity. Flight offers Shake
-Mothership, mandatory encounter decisions when black appears, local route planning,
-Confirm Movement and Finish Flight. The board still supports inspection, pan
-and zoom. Fit Board, Leave Lobby and Quit move to
-the bottom of the dock during turns. Reapplying unchanged button bounds preserves a
-mouse press across frames; actual layout changes cancel it.
+The host rolls production and performs required shakes once per phase.
+It advances mechanical encounter steps without waiting for client animations.
+Players explicitly finish each opportunity. Mandatory local choices appear in
+the center. The HUD provides **Report**, **Friendship**, **History**, **Fit Board**
+and **Menu**. Use **Build / Upgrade** for construction and equipment, and click
+resource cards to compose either kind of exchange. See [milestone 2](ui-gameplay-milestone-2.md).
 
 Disconnects and leaving clear the turn, reserve, private hands and pending
 snapshots. Reconnecting/restarting creates fresh match state. Ship construction
@@ -297,6 +286,11 @@ quantities before adding it. Only existing per-player caps apply now.
 ## Snapshot progression
 
 The TX section tracks paid transactions for the match and current turn.
+Each supply batch counts once and has one receipt in the current turn, with
+its revision, pilot and gross outgoing and incoming counts. Receivers recheck
+each group at the historical Merchant rate, consume the special Goods entitlement
+once and reconcile net supply changes with payments. Each revision carries
+at most one batch. The next turn clears the receipts.
 The TRADES counters separately account for every negotiation decision, including
 each finalization once. Only finalizations contribute to the completed trade
 count. The current-turn counters reset at the next roll opportunity.
@@ -311,7 +305,7 @@ transport ceiling is enforced on host commits as well; overflow cannot wrap it.
 
 `extends` preserves production history while allowing supply changes alongside
 new transactions. With completed production in the same turn, it also validates
-exact revision progress, total hand reduction (0–2 per supply exchange,
+exact revision progress, total hand reduction (0–2 per supply group,
 2 per upgrade, 4 per ship and 5 per Spaceport), equal supply growth and each
 pilot’s costs after accounting for transfers and Friendship Card effects. Purchased equipment
 cannot regress. Existing ship identities, starting choices, fame, dice
@@ -348,10 +342,11 @@ counter, cancel and continue into construction and Flight.
 `BroadcastLAN4` exercises two acceptances and a decline for two Ore against
 one Carbon. `BroadcastLAN6` adds a counter, a waiting player, compact rendering,
 two requests racing at one revision, rejection recovery, revised terms,
-a counter to an unaffordable offer, withdrawal and Pilot 2 supply mode.
+a counter to an unaffordable offer, withdrawal and a mixed supply batch
+committed by Pilot 2 across all six peers.
 Both use real loopback sockets and SDL mouse events.
 
-For a manual check, launch matching CSF22 builds with F5 and F7. Complete setup,
+For a manual check, launch matching CSF23 builds with F5 and F7. Complete setup,
 then click a resource and send an affordable offer. Check the reversed
 perspective on the receiving screen. Accept and verify both hands stay unchanged until the active
 player finalizes. Repeat with a counteroffer, then with an ignored offer and

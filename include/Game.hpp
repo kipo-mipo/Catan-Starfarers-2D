@@ -36,6 +36,18 @@ private:
     void render();
     void renderMatch();
     void layoutMatch();
+    enum class Popup { None, Menu, History, Report, Cards, Build, Trade, Decision };
+    Popup popup = Popup::None;
+    void setPopup(Popup);
+    Button* confirmation = nullptr;
+    SDL_FPoint target{};
+    void syncConfirmation();
+    void confirmSelection();
+    void syncControls();
+    void renderControls();
+    Button menuButton{{},"Menu"}, historyButton{{},"History"}, closeButton{{},"Close"};
+    Button buildButton{{},"Build / Upgrade"}, offerButton{{},"Trade"};
+    std::uint64_t inputRevision = 0;
     void handleMatchEvent(const SDL_Event&);
     void cancelMatchInput();
     void renderPlanetInfo();
@@ -57,7 +69,8 @@ private:
     GameHUD hud;
     MatchLayout layout = MatchLayout::calculate(1280,720);
     bool matchCanvas = false;
-    bool pointerOnBoard = false;
+    enum class Surface { None, Board, Anchor, Hand, Popup, Hud };
+    Surface pointerSurface = Surface::None;
     Uint8 capturedButton = 0;
     std::uint64_t initializedMatchId = 0;
     Button fitButton{{80, 430, 400, 56}, "Fit Board"};

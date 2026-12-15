@@ -162,24 +162,43 @@ std::string FlightRules::routeRejection(const Ship& ship, const std::vector<boar
     if (mustVacate && path.back() == ship.position) return "This ship must vacate its previous colony site.";
     return destinationRejection(ship, path.back(), state, dock);
 }
-bool FlightRules::canVacate(const Ship& ship, int speed, const StartingColonyDraft& state) const
+FlightRules::Routes FlightRules::routes(const Ship& ship, int speed, const StartingColonyDraft& state, bool firstOnly) const
 {
-    if (speed < 1 || speed > maximumFlightSpeed) return false;
-    std::set<board::VertexCoord> visited{ship.position};
+    Routes endpoints;
+    if (speed < 1 || speed > maximumFlightSpeed) return endpoints;
+    std::map<board::VertexCoord,board::VertexCoord> parent{{ship.position,ship.position}};
     std::vector<board::VertexCoord> frontier{ship.position};
-    for (int distance = 0; distance < speed; ++distance)
+    for (int distance=0; distance<speed && !frontier.empty(); ++distance)
     {
         std::vector<board::VertexCoord> next;
-        for (auto from : frontier) for (auto node : nextSteps(from))
-            if (visited.insert(node).second)
+        for (auto from : frontier)
+        {
+            auto neighbors = nextSteps(from);
+            std::sort(neighbors.begin(),neighbors.end());
+            for (auto node : neighbors)
             {
-                if (destinationRejection(ship, node, state).empty()) return true;
-                if (ship.type == ShipType::Trade && docks_.contains(node))
-                    for (int index = 0; index < stationDockCount; ++index)
-                        if (destinationRejection(ship, node, state, TradeStationDock{node, index}).empty()) return true;
+                if (!parent.emplace(node,from).second) continue;
+                // An occupied intersection still leads to legal destinations.
                 next.push_back(node);
+                ShipMoveRequest move{ship.id};
+                if (docks_.contains(node))
+                    for (int i=0; i<stationDockCount; ++i)
+                    {
+                        const TradeStationDock dock{node,i};
+                        if (destinationRejection(ship,node,state,dock).empty()) { move.stationDock=dock; break; }
+                    }
+                if (!destinationRejection(ship,node,state,move.stationDock).empty()) continue;
+                for (auto at=node; at!=ship.position; at=parent.at(at)) move.path.push_back(at);
+                std::reverse(move.path.begin(),move.path.end());
+                endpoints.emplace(node,std::move(move));
+                if (firstOnly) return endpoints;
             }
-        frontier = std::move(next);
+        }
+        frontier=std::move(next);
     }
-    return false;
+    return endpoints;
+}
+bool FlightRules::canVacate(const Ship& ship, int speed, const StartingColonyDraft& state) const
+{
+    return !routes(ship,speed,state,true).empty();
 }

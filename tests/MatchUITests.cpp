@@ -18,18 +18,18 @@ void layout(int w,int h)
     const auto inside=[&](SDL_FRect b) {
         return b.x>=0 && b.y>=0 && b.x+b.w<=l.width+.01f && b.y+b.h<=l.height+.01f;
     };
-    check(inside(l.board) && inside(l.rail) && l.board.w*l.board.h>760*390 &&
-        l.board.w>.63f*l.width && l.dock.h>=660,"Room for map and entire action panel");
+    check(inside(l.board) && inside(l.bar) && l.board.w*l.board.h>760*390 &&
+        l.board.w==l.width && inside(l.popup),"Room for map and entire action panel");
     if (w==1280) check(l.board.w>=.70f*l.width,"Desktop board width");
     check(l.compact==(w==1024 || w==800),"Compact layout only on narrow windows");
-    for (const auto b:{l.hand,l.players,l.rail,l.fit,l.quit,l.leave,l.receipts,l.activity})
+    for (const auto b:{l.hand,l.players,l.bar,l.fit})
         check(inside(b) && (b.x>=l.board.x+l.board.w || b.y>=l.board.y+l.board.h || b.y+b.h<=l.board.y),
             "Board cannot overlap HUD");
-    check(!l.onBoard({l.rail.x,200}) && !l.onBoard({200,l.hand.y}) && l.onBoard({l.rail.x-1,l.hand.y-1}),
+    check(!l.onBoard({l.board.w,200}) && !l.onBoard({200,l.hand.y}) && l.onBoard({l.board.w-1,l.hand.y-1}),
         "Edge pixels have exactly one input owner");
     check(!SDL_HasRectIntersectionFloat(&l.receipts,&l.activity) &&
         !SDL_HasRectIntersectionFloat(&l.fit,&l.leave) && !SDL_HasRectIntersectionFloat(&l.leave,&l.quit) &&
-        l.fit.y>=l.dock.h,"Utility controls and scrolling regions separated");
+        inside(l.quit) && inside(l.leave),"Utility controls and scrolling regions separated");
     for (int i=0;i<5;++i)
     {
         const auto card=l.card(i);
@@ -45,8 +45,13 @@ void layout(int w,int h)
     SDL_Event e{};
     e.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
     e.button.x=screen.x; e.button.y=screen.y;
-    const auto local=l.toDock(e);
-    check(local.button.x==151 && local.button.y==610,"Dock inverse hit test");
+    const auto local=l.toPanel(e);
+    check(local.button.x==151 && local.button.y==610,"Popup inverse hit test");
+    for (auto node : {SDL_FPoint{1,l.board.y+1},SDL_FPoint{l.board.w-1,l.hand.y-1}})
+    {
+        auto b=l.anchor(node);
+        check(inside(b) && b.y>=l.board.y && b.y+b.h<=l.hand.y && !SDL_PointInRectFloat(&node,&b),"Edge action follows node without hiding it");
+    }
     BoardRenderer camera;
     const auto p=camera.toWorld(camera.toScreen({-3,1.5},l.board),l.board);
     check(std::abs(p.x+3)<.001 && std::abs(p.y-1.5)<.001,"Camera round trip");

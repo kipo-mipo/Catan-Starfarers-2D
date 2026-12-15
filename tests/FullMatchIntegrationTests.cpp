@@ -2,6 +2,7 @@
 #include "FullMatchTestSupport.hpp"
 #include <cstring>
 #include <thread>
+#include <source_location>
 
 using namespace fullmatch;
 using namespace std::chrono_literals;
@@ -140,6 +141,7 @@ struct GameBoardIntegrationTest
 
     static void click(Game& game, float x, float y)
     {
+        game.hud.advancePresentation(5);
         SDL_Event e{};
         e.button.button = SDL_BUTTON_LEFT;
         e.button.windowID = SDL_GetWindowID(game.window);
@@ -277,9 +279,9 @@ struct GameBoardIntegrationTest
             const auto b = game.layout.card(i);
             click(game,b.x+b.w/2,b.y+b.h/2);
         };
-        const auto dock = [&](Game& game, const Button& button) {
-            check(button.isVisible(),"Missing trade control");
-            const auto p = game.layout.toScreen(button.center());
+        const auto dock = [&](Game& game, const Button& button, std::source_location line=std::source_location::current()) {
+            check(button.isVisible(),"Missing trade control at "+std::to_string(line.line()));
+            const auto p = game.popup==Game::Popup::None ? button.center() : game.layout.toScreen(button.center());
             click(game,p.x,p.y);
         };
         const auto commit = [&](Game& game, const Button& button) {
@@ -300,7 +302,8 @@ struct GameBoardIntegrationTest
             const auto revision = host().colonyDraft()->revision();
             auto& peer = owner(actor(*host().turn(),*host().colonyDraft())).lobby;
             const auto request = decide(*peer.turn(),*peer.colonyDraft(),pilot.matchBoard.data()->topology,*peer.matchSetup());
-            check(peer.requestTurnAction(request),"Resolve production");
+            if (host().turn()->automaticAction(*host().colonyDraft())) host().update(4);
+            else check(peer.requestTurnAction(request),"Resolve production");
             converge(revision+1);
         }
         std::vector<int> ids;
@@ -328,12 +331,24 @@ struct GameBoardIntegrationTest
         check(panel.draftTerms_ == PlayerTradeTerms{{2},{0,0,1}} && !pilot.lobby.placementPending()
             && host().colonyDraft()->revision() == start,"Two Ore for one Carbon is local");
         save(pilot,"composer");
+        if (six)
+        {
+            dock(pilot,panel.clearTrade_);
+            for(int i=0;i<3;++i) card(pilot,2);
+            card(pilot,4); card(pilot,4);
+            dock(pilot,panel.requests_[1]); dock(pilot,panel.requests_[1]);
+            check(panel.trade_.isVisible() && panel.sendOffer_.isVisible(),"Bundle qualifies for both destinations");
+            save(pilot,"mixed");
+            dock(pilot,panel.clearTrade_);
+            card(pilot,0); card(pilot,0); dock(pilot,panel.requests_[2]);
+        }
         commit(pilot,panel.sendOffer_);
         const auto original = *host().turn()->pendingTrade();
         check(original.responses.size() == ids.size() && original.tradeId == start+1,"One shared broadcast");
         for (int id : ids)
         {
             auto& recipient = owner(id);
+            dock(recipient,recipient.offerButton);
             check(recipient.turnPanel.sendOffer_.isVisible() && recipient.turnPanel.editOffer_.isVisible()
                 && recipient.turnPanel.closeOffer_.isVisible() && !recipient.turnPanel.action_.isVisible(),
                 "Each recipient sees response controls only");
@@ -347,7 +362,7 @@ struct GameBoardIntegrationTest
         first.handleEvents();
         check(!first.turnPanel.showingResponses(first.lobby) && first.lobby.turn()->pendingTrade() == original,
             "Dismissal is local");
-        dock(first,first.turnPanel.tabs_[TurnPanel::playersTab]);
+        dock(first,first.offerButton);
         commit(first,first.turnPanel.sendOffer_);
         save(first,"accepted");
         commit(owner(ids[1]),owner(ids[1]).turnPanel.closeOffer_);
@@ -390,6 +405,7 @@ struct GameBoardIntegrationTest
             dock(pilot,panel.requests_[0]);
             commit(pilot,panel.sendOffer_);
             const auto rev = host().colonyDraft()->revision();
+            for (int id : ids) dock(owner(id),owner(id).offerButton);
             auto& a = owner(ids[1]);
             auto& b = owner(ids[2]);
             check(&a.lobby != &host() && &b.lobby != &host(),"Remote racing clients");
@@ -419,12 +435,35 @@ struct GameBoardIntegrationTest
             check(host().turn()->pendingTrade()->responses.at(ids[0]).status == PlayerTradeStatus::Withdrawn,
                 "Withdraw leaves other players' decisions open");
             commit(pilot,panel.closeOffer_);
+            click(pilot,pilot.closeButton.center().x,pilot.closeButton.center().y);
             commit(pilot,panel.action_);
             auto& second = owner(host().turn()->pilot2());
             card(second,2);
-            check(second.turnPanel.supplySelected_ && !second.turnPanel.sendOffer_.isVisible()
-                && !second.turnPanel.tabs_[TurnPanel::playersTab].isVisible(),"Pilot 2 card opens only Supply");
+            check(second.turnPanel.drafting() && !second.turnPanel.sendOffer_.isVisible()
+                && second.lobby.turn()->tradingPermission()==TradingPermission::SupplyOnly,"Pilot 2 card opens only Supply");
             save(second,"supply");
+            dock(second,second.turnPanel.clearTrade_);
+            const int id=second.lobby.localPlayerId();
+            const auto hand=*second.lobby.colonyDraft()->privateHand(id);
+            ResourceHand give{},take{};
+            int groups=0;
+            for (int i=0;i<5 && groups<2;++i)
+            {
+                const int cost=second.lobby.turn()->tradeRate(*second.lobby.colonyDraft(),id,static_cast<ResourceCard>(i));
+                if (hand[i]<cost) continue;
+                give[i]=cost;
+                for (int n=0;n<cost;++n) card(second,i);
+                ++groups;
+            }
+            for (int i=0;i<5 && handSize(take)<2;++i)
+                if (!give[i] && second.lobby.turn()->supply()[i])
+                { ++take[i]; dock(second,second.turnPanel.requests_[i]); }
+            check(groups==2 && second.turnPanel.trade_.isVisible() && !second.turnPanel.sendOffer_.isVisible(),
+                "Pilot 2 can confirm a mixed batch without broadcasting");
+            const auto transactions=host().turn()->transactionCount();
+            commit(second,second.turnPanel.trade_);
+            check(*host().colonyDraft()->privateHand(id)==PlayerTradeRules::after(hand,give,take)
+                && host().turn()->transactionCount()==transactions+1,"Atomic mixed exchange synchronized on six peers");
         }
     }
 
@@ -436,8 +475,8 @@ struct GameBoardIntegrationTest
             const auto& lobby = game->lobby;
             const auto& turn = *lobby.turn();
             const auto context = game->turnPanel.context(lobby);
-            check(context.decisionPlayer==turn.pilot1() && context.roll==(lobby.localPlayerId()==turn.pilot1())
-                && game->turnPanel.action_.isVisible()==context.roll, "Only Pilot 1 sees Roll Dice");
+            check(context.decisionPlayer==turn.pilot1() && !game->turnPanel.action_.isVisible()
+                && turn.automaticAction(*lobby.colonyDraft())->action==Action::Roll,"Production belongs to host clock");
             check(game->hud.hand && *game->hud.hand==*lobby.colonyDraft()->privateHand(lobby.localPlayerId()),
                 "Recipient-specific hand on every screen");
         }
@@ -476,22 +515,29 @@ struct GameBoardIntegrationTest
             const auto request = decide(*peer.turn(),*peer.colonyDraft(),game.matchBoard.data()->topology,*peer.matchSetup());
             trace.begin(request,id);
             actions.insert(request.action);
-            if (request.action == Action::BuildSpaceport)
+            const auto automatic=host().turn()->automaticAction(state);
+            if (automatic)
+            {
+                check(automatic->action==request.action,"Unexpected forced transition");
+                host().update(4);
+            }
+            else if (request.action == Action::BuildSpaceport)
             {
                 // This includes the winning request in the six-player game.
-                const auto tab = game.layout.toScreen(game.turnPanel.tabs_[4].center());
+                click(game,game.buildButton.center().x,game.buildButton.center().y);
+                const auto tab = game.layout.toScreen(game.turnPanel.portsButton_.center());
                 click(game,tab.x,tab.y);
                 const auto node = request.spaceportBuild->colonyNode;
                 const auto point = game.boardRenderer.toScreen(BoardRenderer::world(node),game.layout.board);
                 click(game,static_cast<float>(point.x),static_cast<float>(point.y));
                 check(game.turnPanel.portPicker_.selected() == node && game.turnPanel.buildPort_.isVisible()
                     && peer.colonyDraft()->revision() == revision,"Select Spaceport before committing");
-                const auto confirm = game.layout.toScreen(game.turnPanel.buildPort_.center());
+                const auto confirm = game.turnPanel.buildPort_.center();
                 click(game,confirm.x,confirm.y);
             }
             else if (!peer.requestTurnAction(request))
                 throw std::runtime_error("Rejected legal request " + peer.placementError());
-            if (&peer != &host()) check(peer.placementPending() && peer.colonyDraft()->revision() == revision
+            if (!automatic && &peer != &host()) check(peer.placementPending() && peer.colonyDraft()->revision() == revision
                 && !game.results && !peer.requestTurnAction(request),"Premature acknowledgment or duplicate submission");
             converge(revision+1);
             trace.commit(revision+1);

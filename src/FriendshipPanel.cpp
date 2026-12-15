@@ -39,13 +39,13 @@ void TurnPanel::updateFriendship(const LanLobby& lobby)
     confirmHelping_.setVisible(abilities && !selectedHelping_.empty());
     cardsScroll_=std::clamp(cardsScroll_,0,std::max(0,static_cast<int>(friendshipLines(lobby).size())-11));
     if(friendshipPanel(lobby)) {
-        for(auto* button:{&reportButton_,&trade_,&build_,&buildPort_,&undo_,&clear_,&deselect_,&confirmMove_,&found_,&stop_}) button->setVisible(false);
-        for(auto* buttons:{&tabs_,&offers_,&requests_,&upgrades_,&shipTypes_,&docks_}) for(auto& button:*buttons) button.setVisible(false);
+        for(auto* button:{&reportButton_,&trade_,&build_,&buildPort_,&confirmMove_,&found_,&stop_}) button->setVisible(false);
+        for(auto* buttons:{&offers_,&requests_,&upgrades_,&shipTypes_}) for(auto& button:*buttons) button.setVisible(false);
     }
 }
 bool TurnPanel::handleFriendship(const SDL_Event& event,LanLobby& lobby)
 {
-    if(cardsButton_.handleEvent(event)) { cardsView_=!cardsView_; cancelPresses(); update(lobby); return true; }
+
     if(!friendshipPanel(lobby)) return false;
     if(collectionButton_.handleEvent(event)) { collectionView_=!collectionView_; cancelPresses(); update(lobby); return true; }
     const auto& state=*lobby.colonyDraft(); const auto& turn=*lobby.turn();

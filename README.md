@@ -17,15 +17,18 @@ games, loopback verification, SDL screenshots and the manual acceptance list.
 
 ## Multiplayer gameplay
 
-All players need **CSF22**. During Trade & Build, click a card in your hand
+See [Board controls and turn flow](docs/ui-gameplay-milestone-2.md) for the current interface.
+The host rolls production and shakes the mothership automatically. Confirm placement,
+construction and movement on the map. Use **Menu** to leave or quit.
+
+All players need **CSF23**. During Trade & Build, click a card in your hand
 for each copy you want to give. Choose cards under **You Receive** and
-right-click to subtract. **Offer Trade** sends one offer to everyone.
-Open **Players** to see replies. You can review a counteroffer or choose
+right-click to subtract. **Offer to Players** sends one offer to everyone.
+Open **Replies** to see responses. You can review a counteroffer or choose
 **Confirm Trade** beside one player. Only that pair exchanges cards.
 **Close** or Escape dismisses the view. **Cancel Offer** ends the negotiation.
 
-For a supply exchange choose **Supply**, check the displayed rate and use
-**Confirm Trade**. You can still build or use the supply during a negotiation.
+For a supply exchange, select complete groups and use **Trade with Supply**. You can still build or use the supply during a negotiation.
 Pilot 2 can respond to Pilot 1 and has a supply-only opportunity afterward.
 See [trading and synchronization](docs/turn-flow.md#player-trading) and
 [the HUD guide](docs/ui-art-milestone-1.md#resource-cards-and-trading).
@@ -394,7 +397,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The current wire format uses **CSF22** for discovery and TCP messages, so
+The current wire format uses **CSF23** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <public JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Subsequent ready-state
@@ -596,7 +599,7 @@ free sites. An unusable choice produces a setup error without relocating any
 accepted settlement.
 
 During **Starting Ships**, select Colony Ship or Trade Ship, click a highlighted
-launch node, then click **Deploy Starting Ship**. Selection alone does nothing.
+launch node, then click **Deploy Ship**. Selection alone does nothing.
 Colony ships use triangular markers; trade ships use filled diamonds. Both have
 contrasting outlines and owner RGB, separate from square settlements and the
 square-with-diamond spaceport marker. Pan, zoom, Fit Board, Leave Lobby and Quit
@@ -699,40 +702,40 @@ are changed by this milestone.
 ## Multiplayer turns and production
 
 See [turn-flow documentation](docs/turn-flow.md) for the controller, finite resource
-accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF22 messages, controls,
+accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF23 messages, controls,
 tests, and the finite reserve shortage house rule.
 
 
 ## Supply trading and mothership purchases
 
-During your Trade & Build opportunity, use the **Supply** tab to choose a resource
-to give and receive, then **Confirm Trade**. Ore/Fuel/Carbon/Food exchange at 3:1;
+During your Trade & Build opportunity, click your hand to choose cards
+to give and receive, then **Trade with Supply**. Ore/Fuel/Carbon/Food exchange at 3:1;
 Goods exchange at 2:1. Merchant abilities can reduce the displayed rate.
 The received resource must be different and available in
-the ordinary supply. The **Upgrades** tab sells Boosters for 2 Fuel (cap 6),
+the ordinary supply. **Build / Upgrade** sells Boosters for 2 Fuel (cap 6),
 Cannons for 2 Carbon (cap 6), and Freight Pods for 2 Ore (cap 5). These purchases
 add to existing equipment and do not consume the free starting-bonus pool.
 
 Trade and buy repeatedly in any order, then choose **Finish Trade & Build**.
 Both pilots can do this in their respective opportunities in 5-6 player matches.
-The **Report** tab preserves the roll report. Hover over a resource to check
+The **Report** button preserves the roll report. Hover over a resource to check
 the supply or over a player to inspect equipment.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF22**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF23**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Upgrading a colony
 
-In **Trade & Build**, open **Spaceports**, select your colony, then choose
-**Confirm Spaceport Upgrade**. Pay 3 Carbon and 2 Food for one extra VP and
+In **Trade & Build**, open **Build / Upgrade** and choose **Upgrade Spaceport**, select your colony, then choose
+**Upgrade to Spaceport**. Pay 3 Carbon and 2 Food for one extra VP and
 two outward launch sites. The starting Spaceport counts toward the limit of
-three. You can use open launch sites immediately in **Ships**.
+three. You can use open launch sites immediately in **Build Ship**.
 
 ## Building Colony Ships and Trade Ships
 
-Open **Ships** during your Trade & Build opportunity, choose a type, select a
+Open **Build / Upgrade** and choose **Build Ship** during your Trade & Build opportunity, choose a type, select a
 highlighted spaceport launch site and confirm. A Colony Ship costs 1 Ore, 1 Fuel,
 1 Carbon and 1 Food; a Trade Ship costs 1 Ore, 1 Fuel and 2 Goods. Payments return
 to ordinary supply. Construction uses the existing host-authoritative board and
@@ -752,14 +755,12 @@ piece model, rules, serializer/protocol changes, file list, tests and limitation
 
 ## Spaceship Flight
 
-Choose **Shake Mothership** after Trade & Build. Both pilots share the base result
-in 5–6-player games and add their own Boosters. If the shake triggers an encounter,
-resolve the required decisions before moving. Select an owned ship, click
-adjacent nodes, edit with **Undo Step** / **Clear Route**, and **Confirm Movement**.
-Each ship has its own full allowance and one accepted route. **Finish Flight**
-advances to the next pilot or normal Production.
+The host shakes once when either pilot has ships. Resolve any encounter.
+Select your ship, click a destination and review the numbered route. Choose
+**Confirm Movement** or **Move & Dock**. After discovery choose again to
+use remaining speed. Choose **Finish Flight** when done.
 
-Movement is host-authoritative and synchronized using **CSF22**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF23**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
 rules. Ships already on an opposing launch site when its Spaceport is built
 must leave during their next eligible Flight if a legal stop is reachable.

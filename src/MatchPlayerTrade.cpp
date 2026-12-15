@@ -142,6 +142,13 @@ bool MatchTurnController::validTradeHand(const MatchTurnController& previous, in
     const ResourceHand& oldHand, const ResourceHand& hand, std::uint64_t elapsed) const
 {
     if (number_ != previous.number_) return true;
+    if (elapsed==1 && supplyReceipts_.size()==previous.supplyReceipts_.size()+1)
+    {
+        const auto& receipt=supplyReceipts_.back();
+        if (id!=receipt.player) return oldHand==hand;
+        return PlayerTradeRules::covers(oldHand,receipt.cards.give)
+            && PlayerTradeRules::after(oldHand,receipt.cards.give,receipt.cards.receive)==hand;
+    }
     if (tradeActions_ - previous.tradeActions_ != elapsed)
     {
         // During Pilot 1's opportunity only that pilot can change the supply.

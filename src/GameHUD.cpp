@@ -25,66 +25,24 @@ std::string phase(const LanLobby& lobby)
     if (t.phase() == TurnPhase::Flight) return "Flight";
     return "Production";
 }
-void die(SDL_Renderer* r, float x, int value)
-{
-    box(r,{x,37,32,32},value ? ink : panel,muted);
-    for (int i=0;i<9;++i)
-    {
-        const bool dot = (i==4 && value%2) || ((i==0 || i==8) && value>=2)
-            || ((i==2 || i==6) && value>=4) || ((i==3 || i==5) && value==6);
-        if (dot) fill(r,{x+5+8*(i%3),42.f+8*(i/3),6,6},navy);
-    }
-}
 void heading(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby, const LocalActionContext& a)
 {
-    const float x = l.rail.x + 12;
     const auto& t = lobby.turn();
-    const int local = lobby.localPlayerId();
-    const auto& state = *lobby.colonyDraft();
-    const bool yours = a.discard || a.respondTrade || a.relief || (a.decisionPlayer == local && !a.pending);
-    text(r,{x,10,152,18},t ? "TURN  " + to_string(t->turnNumber()) : "MATCH  /  SETUP",16,cyan);
-    text(r,{x+152,10,200,18},a.pending ? "HOST CONFIRMATION" : yours ? "YOUR ACTION"
-        : a.decisionPlayer ? name(lobby,a.decisionPlayer) : "WAITING",16,gold,Align::Right);
-    text(r,{x,32,222,40},phase(lobby),36);
-    if (t)
-    {
-        if (t->total()) text(r,{x+223,37,48,32},to_string(t->total()),22,gold,Align::Right);
-        die(r,x+279,t->die1());
-        die(r,x+320,t->die2());
-        text(r,{x,76,352,20},"Pilot 1   "+name(lobby,t->pilot1())
-            +(t->pilot2() ? "      /      Pilot 2   "+name(lobby,t->pilot2()) : ""),16,muted);
-    }
-    else
-    {
-        text(r,{x,76,352,20},lobby.selectedBoard()->name,16,muted);
-        if (state.phase() == MatchSetupPhase::StartingColonies)
-            text(r,{x+245,40,107,26},"Round  "+to_string(state.round())+" / "+to_string(state.plan().roundsPerPlayer),18,ink,Align::Right);
-    }
-    std::string message = a.message(name(lobby,a.decisionPlayer),local);
-    if (a.setupPlacement) message = a.setupShips ? "Choose a ship and select a launch site."
-        : state.phase() == MatchSetupPhase::StartingSpaceports ? "Select one of your colonies to upgrade."
-        : "Select a highlighted node for your colony.";
-    else if (a.setupBonus) message = "Choose a starting mothership upgrade.";
-    else if (a.roll) message = "Roll the dice to determine production.";
-    else if (a.shake) message = "Shake the mothership to determine speed.";
-    else if (a.movement) message = "Select a ship, then plot its route on the map.";
-    else if (a.tradeAndBuild) message = a.finalizeTrade ? "Review the agreement in Players to finalize."
-        : a.manageTrade ? "Waiting for replies. You can still trade with the supply or build."
-        : a.offerTrade ? "Click a resource in your hand to offer a trade."
-        : "Trade with the supply or build, then finish when ready.";
-    else if (t && !a.pending && !a.respondTrade && !a.withdrawTrade && !a.relief && !a.discard &&
-        !t->encounter().active() && !t->pendingFriendship(state) && a.decisionPlayer && !yours &&
-        (t->phase()==TurnPhase::TradeAndBuild || t->phase()==TurnPhase::Flight))
-        message = "Waiting for " + name(lobby,a.decisionPlayer) + " to finish their turn";
-    box(r,{x,104,352,52},{21,42,61,255});
-    fill(r,{x,104,3,52},yours ? cyan : gold);
-    wrap(r,{x+12,110,330,40},message,18);
+    fill(r,l.bar,navy);
+    std::string title = phase(lobby);
+    if (t) title = "T" + to_string(t->turnNumber()) + "   /   " + title;
+    text(r,{12,l.bar.y,l.finish.x-16,21},title,18,cyan);
+    std::string who = a.decisionPlayer ? name(lobby,a.decisionPlayer) : "All players";
+    if (t && t->total()) who += "    /    Dice  " + to_string(t->total());
+    text(r,{12,l.bar.y+20,l.finish.x-16,19},who,16,muted);
 }
 }
 
 void GameHUD::update(float seconds, const LanLobby& lobby, const MatchStateObserver& observer)
 {
     if (!lobby.colonyDraft()) return;
+    advancePresentation(seconds);
+    observePresentation(lobby);
     const auto& state = *lobby.colonyDraft();
     const int local = lobby.localPlayerId();
     choosing = lobby.turn() && (lobby.turn()->pendingDiscards().contains(local)
@@ -221,17 +179,12 @@ void GameHUD::resourceCard(SDL_Renderer* r, SDL_FRect b, int i, int count, bool 
 }
 
 void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby,
-    const MatchStateObserver& observer, const LocalActionContext& actions, const ResourceHand& emphasized, bool drafting, bool responses) const
+    const MatchStateObserver& observer, const LocalActionContext& actions, const ResourceHand& emphasized, bool drafting) const
 {
     const auto& state = *lobby.colonyDraft();
     const auto roster = lobby.roster();
     fill(r,l.players,navy);
-    fill(r,l.rail,{12,22,38,250});
-    fill(r,{l.rail.x,0,1,l.rail.h},line);
     heading(r,l,lobby,actions);
-    if (lobby.turn() && !choosing && !responses) history(r,l,lobby,observer);
-    if (incoming > 0 && lobby.turn() && lobby.turn()->pendingTrade())
-        border(r,{l.rail.x+12,104,352,52},gold);
     if (completed > 0)
     {
         const SDL_FRect notice{(l.board.w-400)/2,l.board.y+8,400,32};
@@ -297,4 +250,152 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
             text(r,{tip.x+12,tip.y+77,310,20},"Fame pieces  "+to_string(stats.fameMedalPieces)+"     Liberation medals  "+to_string(board.liberationVictoryPoints(p.id)),16,gold);
         }
     }
+}
+
+void GameHUD::observePresentation(const LanLobby& lobby)
+{
+    const auto& t=lobby.turn();
+    if (!t || t->winner(*lobby.colonyDraft())) { presentation={}; return; }
+    auto& p=presentation;
+    if (p.match!=lobby.matchId() || p.turn!=t->turnNumber())
+    {
+        p={};
+        p.match=lobby.matchId();
+        p.turn=t->turnNumber();
+    }
+    // Coalesce a delayed snapshot to its newest relevant result. Older outcomes
+    // stay in activity, without a backlog of animations blocking live input.
+    const auto revisionNow=lobby.colonyDraft()->revision();
+    if (revisionNow<=p.revision) return;
+    if (t->total() && !p.rolled)
+    {
+        p.rolled=true;
+        p.kind=Event::Dice;
+        p.age=0;
+        p.duration=2.1f;
+    }
+    const auto& flight=t->flight();
+    if (flight.turn==p.turn && flight.result && flight.shakeRevision>p.revision)
+    {
+        p.kind=Event::Shake;
+        p.age=0;
+        p.duration=2.4f;
+        p.localSpeed=t->flightSpeed(lobby.localPlayerId());
+    }
+    if (flight.turn==p.turn)
+        for (const auto& record : t->encounter().history)
+        {
+            if (record.revision<=p.revision || record.outcome=="Initial choice committed." ||
+                record.outcome=="Encounter complete. Resume Flight." ||
+                record.outcome=="The next player resolves the global event.") continue;
+            p.kind=Event::Outcome;
+            p.age=0;
+            p.duration=record.combat || record.effects.size()>1 ? 3.15f : 2.65f;
+            p.record=record;
+        }
+    p.revision=revisionNow;
+}
+
+void GameHUD::renderPresentation(SDL_Renderer* r,const MatchLayout& l,const LanLobby& lobby) const
+{
+    const auto& p=presentation;
+    if (!presenting() || !lobby.turn()) return;
+    const auto& t=*lobby.turn();
+    const float x=l.board.w/2, y=l.board.y+l.board.h/2;
+    const float opacity=std::clamp((p.duration-p.age)*4,0.f,1.f);
+    const auto tint=[&](SDL_Color c) { c.a=Uint8(c.a*opacity); return c; };
+    const auto label=[&](float offset,const std::string& value,int size,SDL_Color color) {
+        text(r,{x-213,y+offset-20,426,40},value,size,tint(color),Align::Center);
+    };
+    const auto circle=[&](float cx,float cy,int radius,SDL_Color c) {
+        c=tint(c);
+        SDL_SetRenderDrawColor(r,c.r,c.g,c.b,c.a);
+        for (int i=-radius;i<=radius;++i)
+        {
+            float w=std::sqrt(float(radius*radius-i*i));
+            SDL_RenderLine(r,cx-w,cy+i,cx+w,cy+i);
+        }
+    };
+    fill(r,l.board,tint({3,10,22,100}));
+    box(r,{x-238,y-137,476,274},tint({10,22,40,248}),tint(line));
+    fill(r,{x-42,y-137,84,3},tint(cyan));
+    const bool rolling=p.age<.85f;
+    const float energy=std::max(0.f,1-p.age/.85f);
+    if (p.kind==Event::Dice)
+    {
+        label(-103,"PRODUCTION     /     " + name(lobby,t.pilot1()),18,cyan);
+        for (int side : {-1,1})
+        {
+            const float cx=x+side*(56+energy*23*std::cos(17*p.age));
+            const float cy=y-25+energy*21*std::sin(24*p.age+side);
+            const int face=rolling ? 1+(int(p.age*18)+side+2)%6 : side<0 ? t.die1() : t.die2();
+            fill(r,{cx-38,cy-33,76,77},tint(muted));
+            box(r,{cx-38,cy-38,76,76},tint(ink),tint(cyan));
+            for (int i=0;i<9;++i)
+                if ((i==4 && face%2) || ((i==0 || i==8) && face>=2) ||
+                    ((i==2 || i==6) && face>=4) || ((i==3 || i==5) && face==6))
+                    circle(cx+20*(i%3-1),cy+20*(i/3-1),6,navy);
+        }
+        label(58,rolling ? "Rolling..." : to_string(t.total()),rolling ? 20 : 44,gold);
+        if (!rolling) label(99,t.total()==7 ? "Seven" : "Production total",16,muted);
+    }
+    else if (p.kind==Event::Shake)
+    {
+        const auto& result=*t.flight().result;
+        label(-106,"MOTHERSHIP     /     " + name(lobby,t.pilot1()),18,cyan);
+        const float center=x+energy*std::sin(40*p.age)*16;
+        circle(center,y-42,37,{54,85,122,255});
+        for (int i=0;i<17;++i)
+        {
+            const float half=70+i*3.f;
+            fill(r,{center-half,y-59+i,2*half,1},tint({72,112,148,255}));
+        }
+        fill(r,{center-118,y-42,236,3},tint(cyan));
+        for (int side : {-1,1})
+        {
+            const auto ball=side<0 ? result.first : result.second;
+            constexpr SDL_Color colors[]{{7,9,17,255},{57,145,253,255},{255,203,50,255},{246,79,75,255}};
+            const float cx=center+side*(41+energy*25*std::sin(23*p.age));
+            const float cy=y-12+energy*32*std::cos(19*p.age+side);
+            circle(cx,cy,25,muted);
+            circle(cx,cy,23,rolling ? line : colors[int(ballColor(ball))]);
+            circle(cx-8,cy-10,5,{255,255,255,160});
+            if (!rolling) text(r,{cx-42,y+16,84,24},std::string(movementBallName(ball))+" "+to_string(ballValue(ball)),16,tint(ink),Align::Center);
+        }
+        if (!rolling)
+        {
+            std::string speed="Base speed  "+to_string(result.baseSpeed);
+            if (p.localSpeed) speed+="     /     Your speed  "+to_string(p.localSpeed);
+            label(64,speed,24,ink);
+            label(102,result.encounter ? "Black ball   /   Encounter" : "Flight",18,gold);
+        }
+    }
+    else
+    {
+        const auto& record=p.record;
+        label(-104,"ENCOUNTER     /     "+encounterDefinition(t.encounter().card).title,18,cyan);
+        wrap(r,{x-202,y-73,404,74},record.outcome,20,tint(ink));
+        float row=12;
+        if (record.combat)
+        {
+            const auto& c=*record.combat;
+            label(row,name(lobby,c.pilot)+"  "+to_string(c.active.strength())+"   vs   "+
+                to_string(c.opposing.strength())+"  "+name(lobby,c.adversary)+(c.won() ? "    Victory" : "    Defeat"),18,gold);
+            row+=27;
+        }
+        for (const auto& effect : record.effects)
+        {
+            std::string detail=name(lobby,effect.player);
+            const auto change=[&](int n,const char* item){
+                if (n) detail+="    "+std::string(n>0 ? "+" : "")+to_string(n)+" "+item;
+            };
+            change(effect.resources,"cards");
+            change(effect.fame,"fame");
+            for (int i=0;i<3;++i) change(effect.equipment[i],upgradeName(static_cast<ShipUpgrade>(i)));
+            if (effect.restrictedShip) detail+="    Ship #"+to_string(effect.restrictedShip)+" restricted";
+            label(row,detail,18,ink);
+            row+=24;
+        }
+    }
+    fill(r,{x-237,y+132,474*(1-p.age/p.duration),3},tint(cyan));
 }

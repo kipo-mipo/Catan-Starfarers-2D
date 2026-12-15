@@ -262,7 +262,17 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
                 reject(request, owner == first ? second : first);
                 if (request.shipMove->stationDock)
                 {
-                    auto wrong = request; wrong.shipMove->stationDock->dockIndex = 5; reject(wrong, owner);
+                    const int speed = turn.remainingSpeed(id, owner);
+                    const auto previews = rules.routes(*ship, speed, state);
+                    check(previews.contains(target) && previews.at(target).stationDock == request.shipMove->stationDock,
+                        "Preview chooses the lowest free dock after each previous arrival");
+                    auto wrong = request;
+                    if (completed + 1 < stationDockCount)
+                    {
+                        wrong.shipMove->stationDock->dockIndex = completed + 1;
+                        reject(wrong, owner);
+                    }
+                    wrong.shipMove->stationDock->dockIndex = 5; reject(wrong, owner);
                     wrong = request; wrong.shipMove->stationDock.reset(); reject(wrong, owner);
                     if (completed) { wrong = request; wrong.shipMove->stationDock->dockIndex = 0; reject(wrong, owner); }
                     for (int pods = 0; pods <= 5; ++pods)
@@ -272,8 +282,10 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
                             == (pods >= completed + 1), "Capacity threshold counts all owners and does not consume pods");
                     }
                     auto lowPods = state; FlightTestAccess::players(lowPods).at(owner).equipment[1] = completed;
+                    check(!rules.routes(*ship, speed, lowPods).contains(target), "Preview excludes an unaffordable dock");
                     check(!turn.applyDiscovery(request, owner, lowPods, reserve, topology, full, knowledge, error), "Insufficient Freight Pods reject docking");
                     auto colony = state; FlightTestAccess::ships(colony).at(id).type = ShipType::Colony;
+                    check(!rules.routes(*colony.boardState().findShip(id), speed, colony).contains(target), "Colony preview excludes docks");
                     check(!turn.applyDiscovery(request, owner, colony, reserve, topology, full, knowledge, error), "Colony Ship cannot found station");
                 }
                 apply(request, owner);

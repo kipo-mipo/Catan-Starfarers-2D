@@ -2,22 +2,19 @@
 
 Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
 
-Flight is implemented in [flight.md](flight.md). All peers use **CSF22**.
+Flight is implemented in [flight.md](flight.md). All peers use **CSF23**.
 Ship positions may change through validated Flight records; launch origins,
 IDs, owners, cargo types and construction turn/revision remain immutable.
 Costs and stock rules below still apply. The CSF12 protocol discussion and
 dated verification notes describe the preceding construction milestone.
 
-During the active pilot's Trade & Build opportunity, open **Ships**, choose a
-Colony Ship or Trade Ship, select a highlighted outward spaceport site, and
-press **Confirm Build Ship**. Selecting a type or node does not spend resources.
-The hand remains visible. The panel shows active and available transports,
-the selected ship's cost, coordinates, rejection reason, and accepted ship ID.
-Pending requests disable confirmation; the ship appears only after host approval.
+Open **Build / Upgrade** and choose **Build Ship** during Trade & Build.
+Choose the ship type and a highlighted launch site. The hand highlights the cost.
+Confirm on the board to submit the request. Construction only commits after host approval.
 
 ## Paid Spaceports
 
-During either pilot's own Trade & Build opportunity, open **Spaceports**,
+During either pilot's own Trade & Build opportunity, choose **Build / Upgrade** then **Upgrade Spaceport**,
 select an owned colony and confirm. The host checks the node, ownership,
 phase, hand and remaining shipyards. Each purchase costs 3 Carbon and 2 Food
 returned to ordinary supply. The three shipyards include the starting one.

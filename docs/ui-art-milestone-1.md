@@ -2,7 +2,7 @@
 
 ## Playing a match
 
-At 1280 × 720 the playable map occupies **904 × 546**, up from 760 × 390.
+At 1280 × 720 the playable map occupies **1280 × 504** in [milestone 2](ui-gameplay-milestone-2.md).
 The top strip identifies you, the current decision player, public card totals
 and VP. Hover over any player for the full name, equipment, colonies, ports,
 ships, stations, fame and liberation medals. Player colors come from the
@@ -10,18 +10,12 @@ synchronized roster. The text uses a neutral backing so dark colors stay usable.
 
 - Middle-drag the map to pan. Scroll over it to zoom around the cursor.
   **Fit Board** restores the full map. Hover over a visible planet to inspect it.
-- Select a highlighted site during setup. The dock shows confirmation when
-  the existing rules accept that selection. During Flight, select a ship and
-  click adjacent nodes. Numbered steps show your preview. Use **Undo Step**,
-  **Clear Route** or **Change Ship** before confirming.
-- The right dock shows the phase, pilot order, production roll and current
-  instruction. The lower controls change with the decision. **Players**
-  opens negotiations during Trade & Build. **Report** or **Production**
-  shows the production report. **Friendship Cards** opens the collection.
-  Scroll over long reports or the collection to read more.
+- Select a highlighted site, then confirm next to it. In Flight select a ship,
+  click the desired destination and review the automatic route.
+- Use **Report** for production, **Friendship** for cards and **History** for activity.
 - Scroll separately over **Hand history** and **Public activity**. Hand
   changes use the same order and color as the five cards along the bottom.
-  Discards and steal targets temporarily use this space when you must choose.
+  Discards and steal targets appear in mandatory popups.
 - Hover over a resource for the supply count. Highlighted cards show resources
   involved in the current selection. Click to trade during Trade & Build.
   **Pending** means no validated private hand is available yet.
@@ -30,22 +24,16 @@ synchronized roster. The text uses a neutral backing so dark colors stay usable.
 
 During your Trade & Build opportunity, click an owned card to start an offer.
 Click again to add another copy. The outlined card shows a selected quantity
-beside the unchanged hand total. The dock places **You Receive** above
+beside the unchanged hand total. The composer places **You Receive** above
 **You Give**. Click either row to add, including requests for cards you lack.
 Right-click a selected type to subtract one. **Clear Selection** resets both
-bundles. **Offer Trade** appears only for legal, affordable terms.
+bundles. **Offer to Players** appears only for legal, affordable terms.
 
-The supply overview lists the remaining cards and your current rates.
-Choose **Supply** for a single exchange. Select the
-payment from your hand or the Give row, then choose the resource to receive.
-Check availability and the Merchant-adjusted cost before **Confirm Trade**.
-Pilot 2 goes straight to Supply during their own opportunity.
-
-**Players** shows the live offer. Its response list temporarily occupies the
-history area so all five rows fit without covering the board. Each row has a
-roster color, name, symbol and status. **Close** or Escape dismisses the
-view locally. Reopen with the highlighted **Players** tab. Only the sender
-can **Revise** or **Cancel Offer**. Other tabs remain available.
+The composer displays rates and automatically checks quantities against the supply.
+Confirm **Trade with Supply** for valid batches. Pilot 1 can also offer the same terms
+to players if permitted. Pilot 2 has a supply-only opportunity. Counteroffers remain
+player exchanges. Close or Escape dismisses the view. Reopen using **Trade Offer**
+or **Replies**. Only the initiator can revise or cancel a broadcast.
 
 Recipients see the terms from their own perspective. Choose **Accept**,
 **Decline** or **Counteroffer**. An unaffordable payment hides Accept locally.
@@ -58,20 +46,18 @@ lasts 2.5 seconds and only actual hand changes pulse the resource cards.
 ## Layout and input
 
 [MatchLayout](../include/MatchLayout.hpp) calculates the canvas from the
-renderer output in pixels. At 1600 × 900 the board grows to 1224 × 726.
+renderer output in pixels. At 1600 × 900 the board grows to 1600 × 684.
 At 1024 × 768 the logical canvas is 1080 × 810, with tighter player and
 resource rows. The minimum logical dimensions are 1080 × 720. The scale
 preserves the window aspect ratio, apart from rounding. Small windows
 scale down after the compact layout has taken effect. Larger windows cap
 logical height at 900 in normal desktop aspect ratios.
 
-The 376-unit rail contains a 352-unit local viewport. Specialist panels
-keep their own controls inside it, with separate bottom navigation.
-[Game](../src/Game.cpp) converts SDL events to logical coordinates first.
-A settings modal consumes its closing event. In a match the rail, player bar
-and hand are outside the board's half-open bounds. Only panel events get
-translated by `MatchLayout::toDock`. Node and route picking use the same
-board rectangle as the renderer, followed by camera handling.
+The full-width map uses a half-open viewport between the HUD and hand.
+Specialist controls occupy centered popups. [Game](../src/Game.cpp) converts SDL
+events to logical coordinates first. Only popup events get translated by
+`MatchLayout::toPanel`. Board actions follow the camera and retain a constant
+logical size. Selection and rendering share the same map rectangle.
 
 A press and release must belong to the same surface and button. Crossing
 between map and UI, leaving the window, losing focus or resizing cancels
@@ -94,11 +80,11 @@ waiting messages. Pending requests hide submission controls.
 resource composition, including on the host. Opponent hand sizes come from
 public player records. Public planet activity describes a revealed disc.
 It does not describe anyone's inventory. The existing observer holds up to
-eight local changes and twelve public events. Only the public match setup
+eight local changes and 64 public events. Only the public match setup
 supplies revealed sector details. The card hit test uses the same `MatchLayout::card`
 rectangles as rendering. Game routes clicks to TurnPanel, which owns local
 drafts and submits typed requests. See [turn flow](turn-flow.md#player-trading)
-for CSF22 authority and snapshot validation.
+for CSF23 authority and snapshot validation.
 
 `Game::update` passes elapsed seconds to the HUD. A new committed revision
 can refresh player and discovery highlights for 0.8 seconds. A changed
@@ -171,7 +157,11 @@ CTest writes reproducible previews under `build/` using the fixture seeds.
 | Two confirmations and a decline | `trade-4-responses.png` |
 | Compact negotiation and counter review | `trade-6-responses.png`, `trade-6-counter.png` |
 | Pilot 2 supply mode | `trade-6-supply.png` |
-| Selected route | `seeded-match.png-flight-route.png` |
+| Six-step route | `seeded-match.png-shortest.png` |
+| Move & Dock | `trade-stations-selection.png` |
+| Mixed supply batch | `trade-6-mixed.png` |
+| Dice and mothership | `seeded-match.png-dice.png`, `seeded-match.png-mothership.png` |
+| Encounter outcomes | `seeded-match.png-effects.png`, `seeded-match.png-combat.png` |
 | Discovery | `seeded-match.png-discovery.png` |
 | Special planet | `special-planets-ice-host.png` |
 | Compact and wide | `seeded-match.png-1024.png`, `seeded-match.png-1600.png` |

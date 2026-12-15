@@ -19,6 +19,7 @@ public:
     const BoardNodePicker& picker() const { return picker_; }
 private:
     friend struct GameBoardIntegrationTest;
+    friend class Game;
     std::uint64_t revision_ = 0;
     bool canConfirm(const LanLobby& lobby) const;
     std::string selectionRejection(const LanLobby& lobby) const;

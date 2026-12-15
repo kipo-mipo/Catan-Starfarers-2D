@@ -98,12 +98,13 @@ void Game::cancelMatchInput()
     planetPointer.reset();
     hud.clearPointer();
     capturedButton = 0;
-    pointerOnBoard = false;
+    pointerSurface = Surface::None;
     SDL_Event lost{};
     lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     boardRenderer.handleEvent(lost,layout.board);
     colonyPanel.cancelPresses();
     turnPanel.cancelPresses();
+    for (auto* b : {&closeButton,&historyButton,&menuButton,&buildButton,&offerButton}) b->handleEvent(lost);
     fitButton.handleEvent(lost);
     leaveButton.handleEvent(lost);
     quitButton.handleEvent(lost);
@@ -133,6 +134,157 @@ void Game::layoutMatch()
     }
 }
 
+void Game::setPopup(Popup next)
+{
+    cancelMatchInput();
+    popup = next;
+    auto& panel = turnPanel;
+    panel.cardsView_ = next == Popup::Cards;
+    panel.view_ = next == Popup::Build ? TurnPanel::View::Build : next == Popup::Trade ? TurnPanel::View::Trade
+        : next == Popup::Report ? TurnPanel::View::Report : TurnPanel::View::None;
+    if (next != Popup::Trade)
+    {
+        panel.editingTrade_ = false;
+        panel.reviewing_ = 0;
+        panel.draftTerms_ = {};
+    }
+    panel.update(lobby);
+}
+
+void Game::syncControls()
+{
+    if (!lobby.colonyDraft()) return;
+    auto& panel = turnPanel;
+    const auto a = panel.context(lobby);
+    const auto& t = lobby.turn();
+    if (inputRevision != lobby.colonyDraft()->revision())
+    {
+        cancelMatchInput();
+        inputRevision = lobby.colonyDraft()->revision();
+    }
+    const bool required = a.setupBonus || a.discard || a.steal || a.encounter || a.friendshipChoice || a.relief;
+    if (required && popup != Popup::Decision) setPopup(Popup::Decision);
+    if (!required && (popup == Popup::Decision ||
+        (popup == Popup::Build && !a.tradeAndBuild && !a.pending) ||
+        (popup == Popup::Trade && (!t || t->phase()!=TurnPhase::TradeAndBuild ||
+            (!a.pending && !a.tradeAndBuild && !t->pendingTrade()))))) setPopup(Popup::None);
+
+    if (popup == Popup::Menu) layout.centerPanel(0,40);
+    else if (popup == Popup::History) layout.centerPanel(165,339);
+    else if (a.setupBonus) layout.centerPanel(182,448);
+    else if (a.discard || a.steal) layout.centerPanel(165,390);
+    else if (popup == Popup::Trade && panel.showingResponses(lobby)) layout.centerPanel(225,660);
+    else layout.centerPanel(418,668);
+
+    closeButton.setBounds(layout.close);
+    leaveButton.setBounds(layout.leave);
+    quitButton.setBounds(layout.quit);
+    menuButton.setBounds(layout.menu);
+    historyButton.setBounds(layout.history);
+    panel.cardsButton_.setBounds(layout.friends);
+    panel.cardsButton_.setText("Friendship");
+    panel.reportButton_.setBounds(layout.report);
+    panel.reportButton_.setText("Report");
+    panel.reportButton_.setVisible(t.has_value());
+    panel.cardsButton_.setVisible(t.has_value());
+    panel.action_.setBounds(a.discard ? SDL_FRect{0,350,352,34} : layout.finish);
+    buildButton.setBounds(layout.build);
+    buildButton.setVisible(a.tradeAndBuild);
+    offerButton.setBounds(layout.trade);
+    const bool offer = t && t->pendingTrade();
+    offerButton.setVisible(offer || a.tradeAndBuild);
+    offerButton.setPrimary(offer);
+    offerButton.setText(offer ? (a.manageTrade ? "Replies" : "Trade Offer") : "Trade");
+    colonyPanel.colonyShipButton_.setBounds(layout.finish);
+    colonyPanel.tradeShipButton_.setBounds(layout.build);
+    panel.shipTypes_[0].setBounds({10,layout.hand.y-40,110,34});
+    panel.shipTypes_[1].setBounds({124,layout.hand.y-40,110,34});
+    panel.stop_.setBounds(layout.build);
+    syncConfirmation();
+}
+
+void Game::syncConfirmation()
+{
+    confirmation = nullptr;
+    if (popup!=Popup::None || lobby.placementPending() || !matchBoard.data()) return;
+    auto& panel = turnPanel;
+    auto attach = [&](Button& button, board::VertexCoord node, const char* label) {
+        const auto position = boardRenderer.toScreen(BoardRenderer::world(node),layout.board);
+        target = {float(position.x),float(position.y)};
+        if (!layout.onBoard(target)) return;
+        button.setText(label);
+        std::vector<SDL_FPoint> steps;
+        if (&button==&panel.confirmMove_)
+        {
+            const auto project=[&](board::VertexCoord step) {
+                const auto p=boardRenderer.toScreen(BoardRenderer::world(step),layout.board);
+                steps.push_back({float(p.x),float(p.y)});
+            };
+            if (panel.selectedPosition_) project(*panel.selectedPosition_);
+            for (auto step : panel.route_) project(step);
+        }
+        button.setBounds(layout.anchor(target,steps));
+        confirmation = &button;
+    };
+    if (!lobby.turn())
+    {
+        const auto phase = lobby.colonyDraft()->phase();
+        if (colonyPanel.placeButton_.isVisible() && colonyPanel.canConfirm(lobby))
+            attach(colonyPanel.placeButton_,*colonyPanel.picker_.selected(),
+                phase==MatchSetupPhase::StartingShips ? "Deploy Ship" :
+                phase==MatchSetupPhase::StartingSpaceports ? "Upgrade to Spaceport" : "Place Colony");
+    }
+    else if (panel.selectingShips(lobby) && panel.buildRejection(lobby).empty())
+        attach(panel.build_,*panel.shipPicker_.selected(),panel.shipType_==ShipType::Trade ? "Build Trade Ship" : "Build Colony Ship");
+    else if (panel.selectingSpaceports(lobby) && panel.portRejection(lobby).empty())
+        attach(panel.buildPort_,*panel.portPicker_.selected(),"Upgrade to Spaceport");
+    else if (panel.selectingFlight(lobby))
+    {
+        if (!panel.route_.empty() && panel.moveRejection(lobby).empty())
+            attach(panel.confirmMove_,panel.route_.back(),panel.selectedDock_ ? "Move & Dock" : "Confirm Movement");
+        else if (panel.route_.empty() && panel.foundingRejection(lobby).empty())
+            attach(panel.found_,*panel.selectedPosition_,"Establish Colony");
+    }
+}
+
+void Game::confirmSelection()
+{
+    auto& panel = turnPanel;
+    cancelMatchInput();
+    if (confirmation==&colonyPanel.placeButton_)
+    {
+        const auto node = *colonyPanel.picker_.selected();
+        const auto phase = lobby.colonyDraft()->phase();
+        const auto revision = lobby.colonyDraft()->revision();
+        const bool accepted = phase == MatchSetupPhase::StartingSpaceports ? lobby.requestStartingSpaceport(node)
+            : phase == MatchSetupPhase::StartingShips ? lobby.requestStartingShip(colonyPanel.shipType_,node) : lobby.requestColony(node);
+        if (accepted) { colonyPanel.submitted_=node; colonyPanel.submittedRevision_=revision; }
+        colonyPanel.update(lobby);
+    }
+    else
+    {
+        TurnRequest request;
+        if (confirmation==&panel.build_)
+        {
+            request.action=TurnAction::BuildShip;
+            request.shipBuild=ShipBuildRequest{panel.shipType_,*panel.shipPicker_.selected()};
+        }
+        else if (confirmation==&panel.buildPort_)
+        {
+            request.action=TurnAction::BuildSpaceport;
+            request.spaceportBuild=SpaceportBuildRequest{*panel.portPicker_.selected()};
+        }
+        else if (confirmation==&panel.confirmMove_)
+        {
+            request.action=TurnAction::MoveShip;
+            request.shipMove=panel.selectedMove();
+        }
+        else { request.action=TurnAction::FoundColony; request.foundingShip=panel.selectedShip_; }
+        panel.submit(request,lobby);
+    }
+    syncControls();
+}
+
 void Game::handleMatchEvent(const SDL_Event& e)
 {
     if (e.type==SDL_EVENT_WINDOW_MOUSE_LEAVE || e.type==SDL_EVENT_WINDOW_FOCUS_LOST ||
@@ -141,10 +293,18 @@ void Game::handleMatchEvent(const SDL_Event& e)
         cancelMatchInput();
         return;
     }
-    if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && lobby.turn())
+    syncControls();
+    if (hud.presenting()) { cancelMatchInput(); return; }
+    auto& panel = turnPanel;
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)
     {
-        cancelMatchInput();
-        turnPanel.dismissTrade(lobby);
+        if (popup != Popup::Decision)
+        {
+            setPopup(Popup::None);
+            panel.selectedShip_ = 0;
+            panel.route_.clear();
+            colonyPanel.picker_.clearSelection();
+        }
         return;
     }
     SDL_FPoint p{};
@@ -152,16 +312,18 @@ void Game::handleMatchEvent(const SDL_Event& e)
     else if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN || e.type==SDL_EVENT_MOUSE_BUTTON_UP) p={e.button.x,e.button.y};
     else if (e.type==SDL_EVENT_MOUSE_WHEEL) p={e.wheel.mouse_x,e.wheel.mouse_y};
     else return;
-
-    // One pointer gesture belongs to one surface. Crossing the boundary cancels
-    // the gesture, including any partially plotted Flight step.
-    const bool onBoard = matchBoard.data() && layout.onBoard(p);
+    const bool onConfirmation = confirmation && confirmation->contains(p.x,p.y);
+    const bool onShipType=panel.selectingShips(lobby) &&
+        (panel.shipTypes_[0].contains(p.x,p.y) || panel.shipTypes_[1].contains(p.x,p.y));
+    const bool onBoard = !onShipType && !onConfirmation && popup==Popup::None && matchBoard.data() && layout.onBoard(p);
     if (capturedButton && (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN || e.type==SDL_EVENT_MOUSE_WHEEL)) return;
-    if (onBoard!=pointerOnBoard)
+    const auto surface=onBoard ? Surface::Board : onConfirmation ? Surface::Anchor :
+        SDL_PointInRectFloat(&p,&layout.hand) ? Surface::Hand : popup!=Popup::None ? Surface::Popup : Surface::Hud;
+    if (surface!=pointerSurface)
     {
         const bool held = capturedButton!=0;
         cancelMatchInput();
-        pointerOnBoard = onBoard;
+        pointerSurface = surface;
         if (held && e.type!=SDL_EVENT_MOUSE_MOTION) return;
     }
     if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN) capturedButton=e.button.button;
@@ -170,21 +332,70 @@ void Game::handleMatchEvent(const SDL_Event& e)
         if (e.button.button!=capturedButton) return;
         capturedButton=0;
     }
+    if (onConfirmation)
+    {
+        if (confirmation->handleEvent(e)) confirmSelection();
+        return;
+    }
     if (!onBoard)
     {
-        const auto card = hud.handleEvent(e,layout,observer);
-        if (card && lobby.turn() && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT))
+        if (popup == Popup::None || (popup == Popup::Trade && surface==Surface::Hand) || popup == Popup::History)
         {
-            turnPanel.selectResource(lobby,*card,e.button.button == SDL_BUTTON_RIGHT);
+            const auto card = hud.handleEvent(e,layout,observer);
+            if (card && lobby.turn() && popup!=Popup::History && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT))
+            {
+                panel.selectResource(lobby,*card,e.button.button == SDL_BUTTON_RIGHT);
+                if (panel.drafting()) { popup = Popup::Trade; cancelMatchInput(); }
+                return;
+            }
+        }
+        if (popup != Popup::None)
+        {
+            if (popup!=Popup::Decision && closeButton.handleEvent(e)) { setPopup(Popup::None); return; }
+            if (popup==Popup::Menu)
+            {
+                if (quitButton.handleEvent(e)) running=false;
+                if (leaveButton.handleEvent(e)) lobby.leave();
+            }
+            else if (popup!=Popup::History)
+            {
+                const auto local = layout.toPanel(e);
+                if (lobby.turn()) panel.handleEvent(local,lobby);
+                else colonyPanel.handleEvent(local,lobby);
+                if (popup==Popup::Build && panel.view_!=TurnPanel::View::Build) { popup=Popup::None; cancelMatchInput(); }
+            }
             return;
         }
-        if (quitButton.handleEvent(e)) { running=false; return; }
-        if (leaveButton.handleEvent(e)) { lobby.leave(); return; }
+        if (menuButton.handleEvent(e)) { setPopup(Popup::Menu); return; }
         if (!matchBoard.data()) return;
         if (fitButton.handleEvent(e)) { boardRenderer.fit(matchBoard.data()->topology,layout.board); return; }
-        const auto local = layout.toDock(e);
-        if (lobby.turn()) turnPanel.handleEvent(local,lobby);
-        else colonyPanel.handleEvent(local,lobby);
+        if (!lobby.turn())
+        {
+            if (colonyPanel.colonyShipButton_.handleEvent(e)) colonyPanel.shipType_=ShipType::Colony;
+            if (colonyPanel.tradeShipButton_.handleEvent(e)) colonyPanel.shipType_=ShipType::Trade;
+            colonyPanel.update(lobby);
+            return;
+        }
+        if (historyButton.handleEvent(e)) { setPopup(Popup::History); return; }
+        if (panel.cardsButton_.handleEvent(e)) { setPopup(Popup::Cards); return; }
+        if (panel.reportButton_.handleEvent(e)) { setPopup(Popup::Report); return; }
+        if (offerButton.handleEvent(e)) { setPopup(Popup::Trade); return; }
+        if (buildButton.handleEvent(e)) { setPopup(Popup::Build); return; }
+        if (panel.selectingShips(lobby))
+            for (int i=0;i<2;++i)
+                if (panel.shipTypes_[i].handleEvent(e)) { panel.shipType_=static_cast<ShipType>(i); panel.update(lobby); return; }
+        if (panel.stop_.handleEvent(e) && panel.context(lobby).movement)
+        {
+            TurnRequest request{TurnAction::StopShip}; request.foundingShip = panel.selectedShip_;
+            panel.submit(request,lobby); return;
+        }
+        if (panel.action_.handleEvent(e) && panel.enabled_)
+        {
+            const auto& t=*lobby.turn();
+            lobby.requestTurnAction(t.phase()==TurnPhase::TradeAndBuild ? TurnAction::FinishTradeAndBuild : TurnAction::FinishFlight);
+            cancelMatchInput();
+            panel.update(lobby);
+        }
         return;
     }
     planetPointer = BoardPoint{p.x,p.y};
@@ -197,6 +408,7 @@ void Game::handleMatchEvent(const SDL_Event& e)
     {
         if (lobby.turn()) turnPanel.update(lobby);
         else colonyPanel.update(lobby);
+        syncConfirmation();
     }
 }
 
@@ -285,7 +497,7 @@ void Game::handleEvents()
 
 void Game::update(float deltaTime)
 {
-    lobby.update();
+    lobby.update(deltaTime);
     boardSelectionPanel.update(lobby);
     if (lobby.matchStarted() && (!gameRules || initializedMatchId != lobby.matchId()))
     {
@@ -294,7 +506,7 @@ void Game::update(float deltaTime)
         planetPointer.reset();
         colonyPanel.reset();
         turnPanel.reset();
-        observer.reset(); hud = {};
+        observer.reset(); hud = {}; popup=Popup::None; inputRevision=0;
         // The same validated host snapshot initializes the host and every client.
         gameRules.emplace(lobby.settings());
         if (lobby.selectedBoard() && matchBoard.load(*lobby.selectedBoard()))
@@ -311,7 +523,7 @@ void Game::update(float deltaTime)
         boardRenderer.reset();
         colonyPanel.reset();
         turnPanel.reset();
-        observer.reset(); hud = {};
+        observer.reset(); hud = {}; popup=Popup::None; inputRevision=0;
         fitButton.setBounds({80, 430, 400, 56});
     }
 
@@ -346,6 +558,7 @@ void Game::update(float deltaTime)
         hud.update(deltaTime,lobby,observer);
     }
     layoutMatch();
+    if (matchCanvas) syncControls();
     startButton.setVisible(lobby.canStart());
     settingsButton.setVisible(lobby.state() == LanLobby::State::Hosting && !lobby.matchStarted());
     if (results)
@@ -456,6 +669,7 @@ void Game::renderMatch()
         quitButton.render(renderer);
         return;
     }
+    syncControls();
     SDL_BlendMode previous{};
     SDL_GetRenderDrawBlendMode(renderer,&previous);
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
@@ -469,13 +683,8 @@ void Game::renderMatch()
             && !turnPanel.selectingSpaceports(lobby) && !turnPanel.selectingFlight(lobby));
         turnPanel.renderConstructionSites(renderer,lobby,boardRenderer,board);
         hud.render(renderer,layout,lobby,observer,turnPanel.context(lobby),turnPanel.emphasizedResources(lobby),
-            turnPanel.drafting(),turnPanel.showingResponses(lobby));
-        SDL_SetRenderViewport(renderer,&layout.dock);
-        if (lobby.turn()) turnPanel.render(renderer,lobby);
-        else colonyPanel.renderControls(renderer,lobby);
-        SDL_SetRenderViewport(renderer,nullptr);
-        renderPlanetInfo();
-        fitButton.render(renderer);
+            turnPanel.drafting());
+        if (popup==Popup::None) renderPlanetInfo();
     }
     else
     {
@@ -483,9 +692,87 @@ void Game::renderMatch()
         ui::wrap(renderer,{24,100,layout.board.w-48,320},matchBoard.error(),18);
         ui::text(renderer,{24,430,layout.board.w-48,26},"Fix the map, leave and start a new match to retry.",18);
     }
+    renderControls();
     SDL_SetRenderDrawBlendMode(renderer,previous);
-    leaveButton.render(renderer);
-    quitButton.render(renderer);
+}
+
+void Game::renderControls()
+{
+    auto& panel = turnPanel;
+    const auto a = panel.context(lobby);
+    fitButton.render(renderer);
+    menuButton.render(renderer);
+    if (lobby.turn())
+    {
+        historyButton.render(renderer);
+        panel.cardsButton_.render(renderer);
+        panel.reportButton_.render(renderer);
+        offerButton.render(renderer);
+        buildButton.render(renderer);
+        if (!a.discard) panel.action_.render(renderer);
+        panel.stop_.render(renderer);
+        if (panel.selectingShips(lobby))
+            for (const auto& button : panel.shipTypes_) button.render(renderer);
+    }
+    else
+    {
+        colonyPanel.colonyShipButton_.render(renderer);
+        colonyPanel.tradeShipButton_.render(renderer);
+    }
+    if (hud.presenting()) { hud.renderPresentation(renderer,layout,lobby); return; }
+    if (popup==Popup::None)
+    {
+        std::string hint;
+        if (a.setupPlacement && !confirmation) hint = a.setupShips ? "Select a launch site" :
+            lobby.colonyDraft()->phase()==MatchSetupPhase::StartingSpaceports ? "Choose a colony to upgrade" : "Choose a highlighted colony site";
+        if (panel.selectingShips(lobby))
+            hint = shipCostText(panel.shipType_) + (confirmation ? "" : "   /   "+panel.buildRejection(lobby));
+        if (panel.selectingSpaceports(lobby)) hint = std::string("Spaceport   /   3 Carbon + 2 Food") + (confirmation ? "" : "   /   "+panel.portRejection(lobby));
+        if (a.movement)
+        {
+            const auto& t=*lobby.turn();
+            hint = "Flight   /   " + std::to_string(t.remainingSpeed(panel.selectedShip_,lobby.localPlayerId())) + " moves";
+            if (!panel.route_.empty()) hint += "     Cost  " + std::to_string(panel.route_.size());
+            else if (panel.selectedShip_ && t.flight().moved(panel.selectedShip_))
+                hint = t.pendingFounding().contains(panel.selectedShip_) ? "Colony site   /   "+panel.foundingRejection(lobby) : "Ship already moved";
+            else if (t.flight().interrupted(panel.selectedShip_)) hint += "     Sector discovered. Choose again.";
+            else hint += "     " + t.finishFlightRejection(*lobby.colonyDraft(),panel.topology(lobby),*lobby.matchSetup());
+        }
+        if (!lobby.placementError().empty()) hint=lobby.placementError();
+        if (!hint.empty())
+        {
+            SDL_FRect stamp{(layout.board.w-464)/2,layout.hand.y-34,464,28};
+            ui::box(renderer,stamp,{10,24,42,228});
+            ui::text(renderer,stamp,hint,16,ui::cyan,ui::Align::Center);
+        }
+        if (confirmation)
+        {
+            const auto center = confirmation->center();
+            SDL_SetRenderDrawColor(renderer,97,230,222,180);
+            SDL_RenderLine(renderer,center.x,center.y,target.x,target.y+(target.y>center.y ? -11 : 11));
+            confirmation->render(renderer);
+        }
+        return;
+    }
+    ui::fill(renderer,layout.board,{3,9,22,115});
+    ui::box(renderer,layout.popup,{10,21,38,250},ui::line);
+    const char* title = popup==Popup::Menu ? "Session" : popup==Popup::History ? "History" :
+        popup==Popup::Report ? "Production" : popup==Popup::Cards ? "Friendship" :
+        popup==Popup::Trade ? "Trade" : popup==Popup::Build ? "Build / Upgrade" :
+        a.steal ? "Choose a target" : a.encounter ? "Encounter" : "Your decision";
+    ui::text(renderer,{layout.popup.x+20,layout.popup.y+8,268,32},title,22,ui::cyan);
+    if (popup!=Popup::Decision) closeButton.render(renderer);
+    if (popup==Popup::Menu) { leaveButton.render(renderer); quitButton.render(renderer); return; }
+    SDL_SetRenderViewport(renderer,&layout.content);
+    if (popup==Popup::History)
+    {
+        auto local=layout;
+        local.receipts={0,165,352,86}; local.activity={0,258,352,81};
+        hud.history(renderer,local,lobby,observer);
+    }
+    else if (lobby.turn()) panel.render(renderer,lobby);
+    else colonyPanel.renderControls(renderer,lobby);
+    SDL_SetRenderViewport(renderer,nullptr);
 }
 
 void Game::renderPlanetInfo()

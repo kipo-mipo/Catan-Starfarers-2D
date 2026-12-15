@@ -4,8 +4,26 @@
 #include <vector>
 #include <string>
 
+struct SupplyBundle
+{
+    ResourceHand give{}, receive{};
+    bool operator==(const SupplyBundle&) const = default;
+};
+struct SupplyQuote
+{
+    ResourceHand groups{};
+    bool specialGoods = false;
+    std::string error;
+};
+SupplyQuote quoteSupply(const SupplyBundle&, const ResourceHand& hand, const ResourceHand& supply,
+    const BoardState&, int player, bool goodsUsed, std::uint64_t revision = UINT64_MAX);
+
 struct SupplyTrade
 {
+    // Single-group callers can ask the host to determine the exact cost.
+    std::optional<SupplyBundle> batch;
+    SupplyTrade(ResourceCard from, ResourceCard to) : offered(from), requested(to) {}
+    explicit SupplyTrade(SupplyBundle cards) : batch(cards) {}
     ResourceCard offered = ResourceCard::Ore;
     ResourceCard requested = ResourceCard::Food;
 };
@@ -19,7 +37,7 @@ bool validUpgrade(ShipUpgrade);
 const char* resourceName(ResourceCard);
 const char* upgradeName(ShipUpgrade);
 int supplyTradeRate(ResourceCard);
-int supplyTradeRate(ResourceCard, const BoardState&, int player, bool goodsUsed); // Zero for an invalid enum.
+int supplyTradeRate(ResourceCard, const BoardState&, int player, bool goodsUsed, std::uint64_t revision = UINT64_MAX); // Zero for an invalid enum.
 UpgradeCost upgradeCost(ShipUpgrade); // Throws for an invalid enum.
 std::string supplyTradeRejection(SupplyTrade, const ResourceHand&, const ResourceHand& supply, int rate = 0);
 std::string upgradePurchaseRejection(ShipUpgrade, const ResourceHand&, const MatchPlayerState&);

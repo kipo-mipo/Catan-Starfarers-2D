@@ -24,7 +24,7 @@ void pump(const std::vector<LanLobby*>& lobbies, Predicate done, const char* mes
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     do
     {
-        for (auto* lobby : lobbies) lobby->update();
+        for (auto* lobby : lobbies) lobby->update(0);
         if (done()) return;
         std::this_thread::sleep_for(5ms);
     } while (std::chrono::steady_clock::now() < deadline);
@@ -319,7 +319,12 @@ int main(int argc, char** argv)
     const auto act = [&](int id, TurnAction action, int target = 0, ResourceHand discard = {}) {
         auto* actor = *std::find_if(active.begin(),active.end(),[&](auto* l) { return l->localPlayerId()==id; });
         const auto revision = host.colonyDraft()->revision();
-        check(actor->requestTurnAction(action,target,discard), "Authorized network turn action");
+        if (auto next=host.turn()->automaticAction(*host.colonyDraft()))
+        {
+            check(next->action==action && !actor->requestTurnAction(action),"Only the host clock triggers production and shake");
+            host.update(4);
+        }
+        else check(actor->requestTurnAction(action,target,discard), "Authorized network turn action");
         synchronizeTurn(revision+1);
     };
     int networkTrades = 0, networkPurchases = 0, networkShips = 0, networkMoves = 0;
@@ -433,7 +438,8 @@ int main(int argc, char** argv)
             auto* responder=*std::find_if(active.begin(),active.end(),[&](auto* l){return l->localPlayerId()==host.turn()->decisionPlayer();});
             const auto& encounter=responder->turn()->encounter();
             const int preferred=encounter.choosingInitial()&&encounter.initialChoices.empty()?1:0;
-            check(responder->requestTurnAction(encounterTestRequest(*responder->turn(),*responder->colonyDraft(),preferred)),"Network encounter decision");
+            if (host.turn()->automaticAction(*host.colonyDraft())) host.update(4);
+            else check(responder->requestTurnAction(encounterTestRequest(*responder->turn(),*responder->colonyDraft(),preferred)),"Network encounter decision");
             synchronizeTurn(revision+1);
         }
         const auto shared=host.turn()->flight().result;

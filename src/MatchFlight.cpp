@@ -39,7 +39,7 @@ std::string MatchTurnController::foundingRejection(std::uint32_t id, int sender,
     if (!pendingFounding_.contains(id)) return "The ship has not arrived at a colony site.";
     return FlightRules(topology, setup).foundingRejection(*ship, state);
 }
-std::string MatchTurnController::moveRejection(const ShipMoveRequest& request, int sender, const StartingColonyDraft& state,
+std::string MatchTurnController::movementRejection(std::uint32_t shipId, int sender, const StartingColonyDraft& state,
     const board::BoardTopology& topology, SectorContentsView setup) const
 {
     if (winner(state)) return "The match has ended.";
@@ -47,7 +47,7 @@ std::string MatchTurnController::moveRejection(const ShipMoveRequest& request, i
     if (phase_ != TurnPhase::Flight || sender != decisionPlayer()) return "Wait for your Flight opportunity.";
     if (!flight_.result) return "Pilot 1 must shake the mothership first.";
     if (flight_.encounter == EncounterState::EncounterPending) return "Resolve the encounter first.";
-    const auto* ship = state.boardState().findShip(request.shipId);
+    const auto* ship = state.boardState().findShip(shipId);
     if (!ship) return "Unknown ship ID.";
     if (ship->ownerPlayerId != sender) return "You may only move your own ship.";
     // A forced departure may span several segments separated by discoveries.
@@ -57,6 +57,21 @@ std::string MatchTurnController::moveRejection(const ShipMoveRequest& request, i
         if (id != ship->id && other.ownerPlayerId == sender && flight_.interrupted(id)
             && !FlightRules(topology, setup).destinationRejection(other, other.position, state).empty())
             return "Continue the interrupted ship to a legal stopping point first.";
+    return {};
+}
+std::string MatchTurnController::moveRejection(const ShipMoveRequest& request, int sender, const StartingColonyDraft& state,
+    const board::BoardTopology& topology, SectorContentsView setup) const
+{
+    const auto reason = movementRejection(request.shipId,sender,state,topology,setup);
+    if (!reason.empty()) return reason;
+    const auto* ship = state.boardState().findShip(request.shipId);
+    if (request.stationDock)
+    {
+        const auto dock=*request.stationDock;
+        for (int i=0; i<dock.dockIndex && i<stationDockCount; ++i)
+            if (!state.boardState().tradeStations().contains({dock.outpostCenter,i}))
+                return "Dock availability changed. Choose the destination again.";
+    }
     return FlightRules(topology, setup).routeRejection(*ship, request.path, remainingSpeed(ship->id, sender), state, mustVacate(ship->id), request.stationDock);
 }
 std::string MatchTurnController::finishFlightRejection(const StartingColonyDraft& state,

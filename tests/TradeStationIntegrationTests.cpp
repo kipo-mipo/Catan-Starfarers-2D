@@ -50,6 +50,7 @@ struct GameBoardIntegrationTest
             check(false, "Station LAN transition timed out");
         };
         const auto click = [&](Game& game, float x, float y) {
+            game.hud.advancePresentation(5);
             SDL_Event e{}; e.type = SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button = SDL_BUTTON_LEFT;
             e.button.windowID = SDL_GetWindowID(game.window);
             SDL_RenderCoordinatesToWindow(game.renderer, x, y, &e.button.x, &e.button.y);
@@ -57,7 +58,7 @@ struct GameBoardIntegrationTest
             e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e); game.handleEvents(); game.update(0.016f);
         };
         const auto clickDock = [&](Game& game, const Button& control) {
-            const auto p=game.layout.toScreen(control.center());
+            const auto p=game.popup==Game::Popup::None ? control.center() : game.layout.toScreen(control.center());
             click(game,p.x,p.y);
         };
         const auto clickNode = [&](Game& game, board::VertexCoord node) {
@@ -75,7 +76,12 @@ struct GameBoardIntegrationTest
         const auto gameFor = [&](int id) -> Game& { return id == host.lobby.localPlayerId() ? host : client; };
         const auto synchronized = [&](Game& game, const TurnRequest& request) {
             const auto revision = host.lobby.colonyDraft()->revision();
-            check(game.lobby.requestTurnAction(request), "Submit station integration action");
+            if (auto next=host.lobby.turn()->automaticAction(*host.lobby.colonyDraft()))
+            {
+                check(next->action==request.action,"Expected automatic step");
+                host.lobby.update(4);
+            }
+            else check(game.lobby.requestTurnAction(request), "Submit station integration action");
             pump([&] { return host.lobby.colonyDraft()->revision() == revision + 1 && client.lobby.colonyDraft()->revision() == revision + 1; });
         };
         while (host.lobby.colonyDraft()->phase() != MatchSetupPhase::ReadyForFirstTurn)
@@ -181,21 +187,15 @@ struct GameBoardIntegrationTest
                         route.pop_back();
                     }
                     check(!route.empty(), "Public route to exploration or docking");
-                    clickDock(game,game.turnPanel.deselect_); // Clear any earlier selection through the normal control.
                     clickNode(game, ship->position);
-                    for (auto node : route) clickNode(game, node);
-                    check(game.turnPanel.route_ == route, "SDL node input creates route without moving ship");
+                    clickNode(game, route.back());
+                    check(game.turnPanel.route_.size()==route.size() && game.turnPanel.route_.back()==route.back()
+                        && game.turnPanel.moveRejection(game.lobby).empty(),"One destination click previews a shortest legal path");
                     const bool docking = target && route.back() == *target;
                     if (docking)
                     {
-                        check(!game.turnPanel.confirmMove_.isVisible(), "Dock choice is explicit before founding");
-                        for (int i = 0; i < 5; ++i)
-                            check(game.turnPanel.docks_[i].isVisible() == (i >= established), "Only free dock buttons shown");
-                        for (const auto& button : waiting.turnPanel.docks_) check(!button.isVisible(), "Waiting player has no docking controls");
-                        clickDock(waiting,waiting.turnPanel.docks_[established]);
-                        check(!waiting.lobby.placementPending(), "Waiting player cannot select active pilot's dock");
-                        clickDock(game,game.turnPanel.docks_[established]);
-                        check(game.turnPanel.selectedDock_ == TradeStationDock{*target,established} && game.turnPanel.confirmMove_.isVisible(), "Dock button survives frame updates and enables confirmation");
+                        check(!waiting.turnPanel.selectedDock_ && !waiting.turnPanel.confirmMove_.isVisible(), "Waiting player cannot dock");
+                        check(game.turnPanel.selectedDock_ == TradeStationDock{*target,established} && game.turnPanel.confirmMove_.isVisible(), "First legal dock selected automatically");
                         if (established == 0)
                         {
                             game.render(); auto* image = SDL_RenderReadPixels(game.renderer, nullptr);
@@ -228,7 +228,10 @@ struct GameBoardIntegrationTest
                                 "Public scores include permanent medals and exactly one friendship marker");
                             const auto activity = screen->observer.activity();
                             check(std::any_of(activity.begin(), activity.end(), [](const auto& e) { return e.description.find("station.") != std::string::npos; }), "Both observers announce station");
-                            screen->render(); auto* image = SDL_RenderReadPixels(screen->renderer, nullptr);
+                            screen->render();
+                            // Inspect ownership on the board layer beneath the mandatory choice.
+                            screen->colonyPanel.render(screen->renderer,screen->lobby,screen->boardRenderer,screen->layout.board,false);
+                            auto* image = SDL_RenderReadPixels(screen->renderer, nullptr);
                             const auto p = screen->boardRenderer.toScreen(BoardRenderer::stationSlotWorld(*target, established - 1), screen->layout.board);
                             Uint8 r=0,g=0,b=0,a=0;
                             check(image && SDL_ReadSurfacePixel(image, static_cast<int>(p.x),static_cast<int>(p.y), &r,&g,&b,&a), "Read station marker pixel");
@@ -249,6 +252,7 @@ struct GameBoardIntegrationTest
                                 drag.type = SDL_EVENT_MOUSE_BUTTON_UP; drag.button.button = SDL_BUTTON_MIDDLE;
                                 screen->boardRenderer.handleEvent(drag, screen->layout.board);
                                 SDL_SetWindowSize(screen->window,1440,900); screen->render();
+                                screen->colonyPanel.render(screen->renderer,screen->lobby,screen->boardRenderer,screen->layout.board,false);
                                 const auto transformed = screen->boardRenderer.toScreen(BoardRenderer::stationSlotWorld(*target,2),screen->layout.board);
                                 float x = 0, y = 0;
                                 SDL_RenderCoordinatesToWindow(screen->renderer,static_cast<float>(transformed.x),static_cast<float>(transformed.y),&x,&y);
@@ -285,7 +289,7 @@ struct GameBoardIntegrationTest
                         check(std::any_of(collection.begin(),collection.end(),[](const auto& line){return line.find("Exchange")!=std::string::npos;}),"Owned card names are inspectable");
                         game.render(); previewImage=SDL_RenderReadPixels(game.renderer,nullptr);
                         check(previewImage && SDL_SavePNG(previewImage,(preview.string()+"-collection.png").c_str()),"Save public card collection screenshot"); SDL_DestroySurface(previewImage);
-                        clickDock(game,game.turnPanel.cardsButton_);
+                        click(game,game.closeButton.center().x,game.closeButton.center().y);
                         check(!game.turnPanel.cardsView_,"Return to normal Flight controls");
 
                         break;

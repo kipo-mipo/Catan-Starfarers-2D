@@ -118,6 +118,20 @@ void transactions(const board::BoardDefinition& board) {
         MatchTurnController turn(state,1,reserve.supply()); FlightTestAccess::trade(turn);
         TurnRequest trade{TurnAction::TradeWithSupply}; trade.trade=SupplyTrade{static_cast<ResourceCard>(resource),static_cast<ResourceCard>((resource+1)%5)};
         check(turn.tradeRate(state,owner,trade.trade->offered)==(resource==4?1:2),"Merchant rate matches resource");
+        {
+            auto copy=state;
+            auto stock=reserve;
+            auto controller=turn;
+            SupplyBundle cards;
+            cards.give[resource]=resource==4 ? 3 : 4;
+            cards.receive[(resource+1)%5]=2;
+            TurnRequest batch{TurnAction::TradeWithSupply};
+            batch.trade=SupplyTrade{cards};
+            check(controller.apply(batch,owner,copy,stock,topology,SectorContentsView{std::span<const ResolvedSector>{}},error),error);
+            check(controller.transactionCount()==1 && controller.extends(turn,copy,state)
+                && copy.privateHand(owner)->at(resource)==6-cards.give[resource]
+                && controller.used(owner,FriendshipUse::Goods)==(resource==4),"Merchant batch uses one limited Goods discount");
+        }
         MatchStateObserver observer; observer.observe(1,owner,state,&turn);
         for(int i=0;i<2;++i) { const auto before=*state.privateHand(owner); const int cost=turn.tradeRate(state,owner,trade.trade->offered); const auto oldState=state; const auto oldTurn=turn;
             check(turn.apply(trade,owner,state,reserve,topology,SectorContentsView{std::span<const ResolvedSector>{}},error),error);

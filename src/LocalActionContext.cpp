@@ -25,7 +25,7 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
         return result;
     }
     if (turn->encounter().active()) {
-        result.encounter = own;
+        result.encounter = own && !turn->automaticAction(state);
         result.activity = "resolve the encounter";
         return result;
     }
@@ -44,7 +44,7 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
     }
     switch (turn->phase())
     {
-    case TurnPhase::AwaitingProductionRoll: result.roll = own; result.activity = "roll the dice"; break;
+    case TurnPhase::AwaitingProductionRoll: result.activity = "rolling production dice"; break;
     case TurnPhase::TradeAndBuild:
         result.tradeAndBuild = own && state.privateHand(local);
         result.activity = "finish Trade & Build";
@@ -60,7 +60,7 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
         break;
     case TurnPhase::Flight:
         result.activity = "finish Flight";
-        result.shake = own && turn->shakeRequired(state);
+        if (turn->shakeRequired(state)) result.activity = "shaking the mothership";
         result.encounter = own && turn->flight().encounter == EncounterState::EncounterPending;
         result.movement = own && turn->flight().result && !result.encounter;
         result.finishFlight = own && topology && setup && turn->finishFlightRejection(state, *topology, *setup).empty();
@@ -79,6 +79,7 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
 std::string LocalActionContext::message(const std::string& name, int local) const
 {
     if (pending) return "Waiting for host confirmation...";
+    if (activity=="rolling production dice" || activity=="shaking the mothership") return name+" is "+activity+".";
     if (respondTrade) return name + " has sent you a trade offer.";
     if (withdrawTrade) return "Waiting for " + name + " to finalize the trade...";
     if (relief) return "GALACTIC RELIEF - choose one resource or decline.";

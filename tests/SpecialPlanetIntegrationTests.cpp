@@ -50,6 +50,7 @@ struct GameBoardIntegrationTest
             check(false, "Station LAN transition timed out");
         };
         const auto click = [&](Game& game, float x, float y) {
+            game.hud.advancePresentation(5);
             SDL_Event e{}; e.type = SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button = SDL_BUTTON_LEFT;
             e.button.windowID = SDL_GetWindowID(game.window);
             SDL_RenderCoordinatesToWindow(game.renderer, x, y, &e.button.x, &e.button.y);
@@ -71,7 +72,12 @@ struct GameBoardIntegrationTest
         const auto gameFor = [&](int id) -> Game& { return id == host.lobby.localPlayerId() ? host : client; };
         const auto synchronized = [&](Game& game, const TurnRequest& request) {
             const auto revision = host.lobby.colonyDraft()->revision();
-            check(game.lobby.requestTurnAction(request), "Submit station integration action");
+            if (auto next=host.lobby.turn()->automaticAction(*host.lobby.colonyDraft()))
+            {
+                check(next->action==request.action,"Expected automatic step");
+                host.lobby.update(4);
+            }
+            else check(game.lobby.requestTurnAction(request), "Submit station integration action");
             pump([&] { return host.lobby.colonyDraft()->revision() == revision + 1 && client.lobby.colonyDraft()->revision() == revision + 1; });
         };
         while (host.lobby.colonyDraft()->phase() != MatchSetupPhase::ReadyForFirstTurn)

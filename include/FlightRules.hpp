@@ -60,7 +60,8 @@ public:
         std::uint64_t atRevision = UINT64_MAX) const;
     std::string routeRejection(const Ship&, const std::vector<board::VertexCoord>&, int speed,
         const StartingColonyDraft&, bool mustVacate = false, std::optional<TradeStationDock> dock = std::nullopt) const;
-    // Bounded reachability only for the mandatory-vacate rule; never plans a player route.
+    using Routes = std::map<board::VertexCoord, ShipMoveRequest>;
+    Routes routes(const Ship&, int speed, const StartingColonyDraft&, bool firstOnly = false) const;
     bool canVacate(const Ship&, int speed, const StartingColonyDraft&) const;
 private:
     const board::BoardTopology& topology_;

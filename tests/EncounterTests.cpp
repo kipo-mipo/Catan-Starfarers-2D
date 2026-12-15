@@ -106,11 +106,24 @@ void scenario(const board::BoardDefinition& board,const ResolvedMatchSetup& setu
     while(turn.encounter().active()) {
         const auto previous=state; const auto previousTurn=turn;
         const int actor=turn.decisionPlayer();
+        const auto decision=turn.encounterDecision();
+        const auto choices=turn.encounterChoices(state);
+        const bool forced=decision.kind==EncounterChoiceKind::Continue || decision.kind==EncounterChoiceKind::Combat ||
+            (choices.size()==1 && choices.front().first==-1);
+        const auto automatic=turn.automaticAction(state);
+        check(automatic.has_value()==forced,"Only mechanical encounter transitions run on the host");
         for(int id:state.order()) {
             const auto context=LocalActionContext::query(state,&turn,id,false,&topology,&setup);
-            check(context.encounter==(id==actor)&&!context.movement&&!context.finishFlight,"Off-turn controls and waiting screens");
+            check(context.encounter==(id==actor && !forced)&&!context.movement&&!context.finishFlight,"Off-turn controls and waiting screens");
         }
         auto request=encounterTestRequest(turn,state,turn.encounter().choosingInitial()? (turn.encounter().initialChoices.empty()?answer:0):-1);
+        if(automatic) {
+            check(automatic->action==TurnAction::ChooseEncounter && automatic->encounterChoice &&
+                automatic->encounterChoice->encounter==decision.encounter && automatic->encounterChoice->step==decision.step &&
+                automatic->encounterChoice->kind==decision.kind && automatic->encounterChoice->value==request.encounterChoice->value,
+                "Automatic transition preserves the current encounter, step and forced choice");
+            request=*automatic;
+        }
         const auto serialized=wire(turn); const auto match=wire(state);
         auto bad=request; bad.encounterChoice->encounter++;
         check(!turn.apply(bad,actor,state,reserve,topology,setup,error)&&wire(turn)==serialized&&wire(state)==match,"Stale encounter rolls back");
@@ -193,7 +206,7 @@ void edgeCases(const board::BoardDefinition& board,const ResolvedMatchSetup& set
         act({TurnAction::ShakeMothership});
         if(card==8) check(turn.encounter().complete && turn.encounter().actors.empty(),"Unaffected global players receive no mandatory controls");
         if(card!=8) act(encounterTestRequest(turn,state,1));
-        if(card==3||card==4) check(turn.encounterChoices(state)==std::vector<std::pair<int,std::string>>{{-1,"Continue - no eligible choice"}},"Empty supply/capped equipment gives safe explicit continuation");
+        if(card==3||card==4) check(turn.encounterChoices(state)==std::vector<std::pair<int,std::string>>{{-1,"Continue - no eligible choice"}},"Empty supply/capped equipment gives a forced continuation");
         const auto baseFlight=turn.flight().result;
         bool sawScientist=false;
         while(turn.encounter().active()) {
@@ -240,6 +253,7 @@ void edgeCases(const board::BoardDefinition& board,const ResolvedMatchSetup& set
         const int first=turn.pilot1();act(encounterTestRequest(turn,state,1));
         if(count==5) act(encounterTestRequest(turn,state,1));
         check(turn.winner(state)==first,"Encounter fame wins through configured target");
+        check(!turn.automaticAction(state),"Victory stops automatic advancement");
         const auto unchanged=wire(turn);
         check(!turn.apply(TurnRequest{TurnAction::FinishFlight},turn.decisionPlayer(),state,reserve,topology,setup,error)&&wire(turn)==unchanged,"No decisions after victory");
     }

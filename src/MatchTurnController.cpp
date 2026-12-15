@@ -51,6 +51,9 @@ std::string turnRequestRejection(const TurnRequest& request)
     if (request.trade.has_value() != (request.action == TurnAction::TradeWithSupply)) return "Unexpected trade data.";
     if (request.upgrade.has_value() != (request.action == TurnAction::BuyMothershipUpgrade)) return "Unexpected upgrade data.";
     if (request.trade && (!validResource(request.trade->offered) || !validResource(request.trade->requested))) return "Invalid resource type.";
+    if (request.trade && request.trade->batch)
+        for (const auto& cards : {request.trade->batch->give,request.trade->batch->receive})
+            for (int n : cards) if (n<0 || n>28) return "Invalid batch quantity.";
     if (request.upgrade && !validUpgrade(*request.upgrade)) return "Invalid upgrade type.";
     if (request.shipBuild.has_value() != (request.action == TurnAction::BuildShip)) return "Unexpected ship construction data.";
     if (request.shipBuild && !validShipType(request.shipBuild->type)) return "Invalid ship type.";
@@ -85,9 +88,15 @@ void writeTurnRequest(std::ostream& out, const TurnRequest& request)
 {
     out << static_cast<int>(request.action) << ' ' << request.target;
     for (int n : request.discard) out << ' ' << n;
-    out << ' ' << (request.trade ? static_cast<int>(request.trade->offered) : -1)
-        << ' ' << (request.trade ? static_cast<int>(request.trade->requested) : -1)
-        << ' ' << (request.upgrade ? static_cast<int>(*request.upgrade) : -1)
+    if (request.trade && request.trade->batch)
+    {
+        out << " -2 -2";
+        for (int n : request.trade->batch->give) out << ' ' << n;
+        for (int n : request.trade->batch->receive) out << ' ' << n;
+    }
+    else out << ' ' << (request.trade ? static_cast<int>(request.trade->offered) : -1)
+        << ' ' << (request.trade ? static_cast<int>(request.trade->requested) : -1);
+    out << ' ' << (request.upgrade ? static_cast<int>(*request.upgrade) : -1)
         << ' ' << (request.shipBuild ? static_cast<int>(request.shipBuild->type) : -1)
         << ' ' << (request.shipBuild ? request.shipBuild->launchNode.x : 0)
         << ' ' << (request.shipBuild ? request.shipBuild->launchNode.y : 0);
@@ -130,8 +139,16 @@ TurnRequest readTurnRequest(std::istream& in)
     require(static_cast<bool>(in >> action >> request.target), "Invalid action header.");
     request.action = static_cast<TurnAction>(action);
     for (int& n : request.discard) require(static_cast<bool>(in >> n), "Invalid discard data.");
-    require(static_cast<bool>(in >> offered >> requested >> upgrade), "Invalid transaction data.");
-    if (offered != -1 || requested != -1) request.trade = SupplyTrade{static_cast<ResourceCard>(offered), static_cast<ResourceCard>(requested)};
+    require(static_cast<bool>(in >> offered >> requested), "Invalid transaction data.");
+    if (offered == -2 && requested == -2)
+    {
+        SupplyBundle cards;
+        for (int& n : cards.give) require(bool(in >> n),"Invalid batch payment.");
+        for (int& n : cards.receive) require(bool(in >> n),"Invalid batch request.");
+        request.trade=SupplyTrade{cards};
+    }
+    else if (offered != -1 || requested != -1) request.trade = SupplyTrade{static_cast<ResourceCard>(offered), static_cast<ResourceCard>(requested)};
+    require(bool(in >> upgrade),"Missing upgrade.");
     if (upgrade != -1) request.upgrade = static_cast<ShipUpgrade>(upgrade);
     int shipType = -1; board::VertexCoord node;
     require(static_cast<bool>(in >> shipType >> node.x >> node.y), "Invalid ship construction data.");
@@ -277,6 +294,21 @@ int MatchTurnController::decisionPlayer() const
     if (step_ == ProductionStep::Discards) return 0;
     return pilotStage_ == 0 ? pilot1() : pilot2();
 }
+std::optional<TurnRequest> MatchTurnController::automaticAction(const StartingColonyDraft& state) const
+{
+    if (winner(state) || pendingFriendship(state)) return {};
+    if (phase_==TurnPhase::AwaitingProductionRoll) return TurnRequest{TurnAction::Roll};
+    if (shakeRequired(state)) return TurnRequest{TurnAction::ShakeMothership};
+    if (!encounter_.active()) return {};
+    const auto choices=encounterChoices(state);
+    const auto kind=encounterDecision().kind;
+    if (kind!=EncounterChoiceKind::Continue && kind!=EncounterChoiceKind::Combat &&
+        !(choices.size()==1 && choices.front().first==-1)) return {};
+    TurnRequest request{TurnAction::ChooseEncounter};
+    request.encounterChoice=encounterDecision(choices.front().first);
+    return request;
+}
+
 int MatchTurnController::winner(const StartingColonyDraft& state) const
 {
     if (encounterWinner_) return encounterWinner_;
@@ -407,11 +439,19 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
         if (action == TurnAction::TradeWithSupply)
         {
             const auto trade = *request.trade;
-            const auto error = supplyTradeRejection(trade, hand, reserve.supply(), tradeRate(state,sender,trade.offered));
-            if (!error.empty()) throw std::runtime_error(error);
-            payment[static_cast<int>(trade.offered)] = tradeRate(state,sender,trade.offered);
-            if (trade.offered == ResourceCard::Goods && payment[4] == 1) recordUse(sender,FriendshipUse::Goods,state.revision()+1);
-            received[static_cast<int>(trade.requested)] = 1;
+            SupplyBundle cards;
+            if (trade.batch) cards=*trade.batch;
+            else
+            {
+                cards.give[static_cast<int>(trade.offered)]=tradeRate(state,sender,trade.offered);
+                cards.receive[static_cast<int>(trade.requested)]=1;
+            }
+            const auto quote=quoteSupply(cards,hand,reserve.supply(),state.board_,sender,used(sender,FriendshipUse::Goods));
+            if (!quote.error.empty()) throw std::runtime_error(quote.error);
+            payment=cards.give;
+            received=cards.receive;
+            if (quote.specialGoods) recordUse(sender,FriendshipUse::Goods,state.revision()+1);
+            supplyReceipts_.push_back({state.revision()+1,sender,cards});
         }
         else if (action == TurnAction::BuildSpaceport)
         {
@@ -479,7 +519,7 @@ void MatchTurnController::applyChecked(const TurnRequest& request, int sender,
             {
                 require(number_ < 1000000, "Turn limit reached.");
                 ++number_; phase_ = TurnPhase::AwaitingProductionRoll; step_ = ProductionStep::None;
-                die1_ = die2_ = 0; report_ = {}; state.reserveDraws_.clear(); turnTransactions_ = 0;
+                die1_ = die2_ = 0; report_ = {}; state.reserveDraws_.clear(); turnTransactions_ = 0; supplyReceipts_.clear();
                 transfers_.clear(); turnTradeActions_ = 0;
             }
         }
@@ -575,10 +615,33 @@ void MatchTurnController::validateProductionPayments(const StartingColonyDraft& 
     for (const auto& ship : state.boardState().shipHistory())
         if (ship.builtTurn == number_) pay(ship.ownerPlayerId, shipConstructionCost(ship.type));
 
-    int discountedTrades = 0;
+    std::set<int> discounted;
+    std::uint64_t last=report_.completedRevision;
+    bool second=false;
+    const int limit=pilot2()?28:20;
+    ResourceHand inventory;
+    inventory.fill(limit);
+    for (const auto& entry : supplyReceipts_)
+    {
+        const int id=entry.player;
+        second=second || id==pilot2();
+        require(entry.revision>last && id==(second ? pilot2() : pilot1())
+            && (!second || pilotStage_ || phase_==TurnPhase::Flight), "Invalid supply receipt order.");
+        last=entry.revision;
+        const auto quote=quoteSupply(entry.cards,inventory,inventory,state.boardState(),id,discounted.contains(id),last-1);
+        require(quote.error.empty(),"Invalid supply exchange groups.");
+        if (quote.specialGoods)
+        {
+            require(used(id,FriendshipUse::Goods) && friendshipUsage_.at(id).revision[0]==last,"Invalid Goods usage.");
+            discounted.insert(id);
+        }
+        pay(id,entry.cards.give);
+        hands.at(id)+=handSize(entry.cards.receive);
+        for (int i=0;i<5;++i) supply[i]-=entry.cards.receive[i];
+    }
     for (int id : order_)
     {
-        if (used(id, FriendshipUse::Goods)) ++discountedTrades;
+        require(used(id,FriendshipUse::Goods)==discounted.contains(id),"Missing Goods receipt.");
         if (used(id, FriendshipUse::Fame)) { --hands.at(id); ++supply[4]; }
         if (used(id, FriendshipUse::Helping))
             for (int target : friendshipUsage_.at(id).helpingTargets) { ++hands.at(id); --hands.at(target); }
@@ -593,14 +656,12 @@ void MatchTurnController::validateProductionPayments(const StartingColonyDraft& 
             && (pilotStage_ || phase_ == TurnPhase::Flight))), "Invalid payer for Trade & Build.");
         spent += difference;
     }
-    // Other transactions are equipment (two cards) or exchanges (zero to two).
-    require(otherTransactions >= discountedTrades && spent >= otherTransactions - discountedTrades
-        && spent <= 2 * (otherTransactions - discountedTrades), "Invalid purchase total.");
+    require(otherTransactions>=0 && spent==2*otherTransactions,"Invalid equipment payment total.");
     if (!encounter)
         for (int i = 0; i < 5; ++i)
         {
             const int delta = supply_[i] - supply[i];
-            require(delta >= -otherTransactions && delta <= supplyTradeRate(static_cast<ResourceCard>(i)) * otherTransactions,
+            require(delta >= 0 && delta <= 2 * otherTransactions && delta%2==0,
                 "Supply disagrees with construction payments.");
         }
 }
@@ -627,7 +688,13 @@ void MatchTurnController::write(std::ostream& out) const
         for (int n : report_.supplyBeforeReserve) out << ' ' << n;
         for (int id : order_) out << ' ' << report_.handsAfterProduction.at(id);
     }
-    out << " TX " << transactions_ << ' ' << turnTransactions_;
+    out << " TX " << transactions_ << ' ' << turnTransactions_ << ' ' << supplyReceipts_.size();
+    for (const auto& receipt : supplyReceipts_)
+    {
+        out << ' ' << receipt.revision << ' ' << receipt.player;
+        for (int n : receipt.cards.give) out << ' ' << n;
+        for (int n : receipt.cards.receive) out << ' ' << n;
+    }
     writeEncounter(out);
     writeFlight(out);
     writeFriendship(out);
@@ -670,6 +737,16 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     require(bool(in >> marker) && marker == "TX", "Missing transaction counts.");
     result.transactions_ = read(0, 20000000);
     result.turnTransactions_ = read(0, 20000000);
+    const int batches=read(0,280);
+    for (int i=0;i<batches;++i)
+    {
+        SupplyReceipt entry{};
+        entry.revision=read(1,static_cast<int>(state.revision()));
+        entry.player=read(1,6);
+        for (int& n : entry.cards.give) n=read(0,28);
+        for (int& n : entry.cards.receive) n=read(0,28);
+        result.supplyReceipts_.push_back(entry);
+    }
     result.readEncounter(in, state);
     result.readFlight(in, state);
     result.readFriendship(in, state);
@@ -718,7 +795,7 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     const std::uint64_t pilots = result.pilot2() ? 2 : 1;
     const std::uint64_t opportunities = result.phase_ < TurnPhase::TradeAndBuild ? 0
         : result.phase_ == TurnPhase::TradeAndBuild ? result.pilotStage_ + 1 : pilots;
-    require(result.transactions_ >= result.turnTransactions_
+    require(result.supplyReceipts_.size()<=result.turnTransactions_ && result.transactions_ >= result.turnTransactions_
         && result.turnTransactions_ <= cards * opportunities
         && result.transactions_ - result.turnTransactions_ <= cards * pilots * (result.number_ - 1), "Invalid transaction progression.");
     const int constructionCount = state.builtShipCount() + state.boardState().paidSpaceportCount();
@@ -745,6 +822,15 @@ MatchTurnController MatchTurnController::read(std::istream& in, const StartingCo
     }
     if (result.report_.completedRevision)
         require(result.report_.completedRevision + afterProduction == state.revision(), "Incorrect Production boundary.");
+    for (const auto& receipt : result.supplyReceipts_)
+    {
+        const int stage=receipt.player==result.pilot1() ? 0 : 1;
+        require(!construction.contains(receipt.revision) && opportunities>stage
+            && receipt.revision>result.report_.completedRevision+stage
+            && receipt.revision<=state.revision()-(phaseActions-stage)
+            && (result.phase_!=TurnPhase::Flight || !result.flight_.shakeRevision
+                || receipt.revision+pilots-stage<result.flight_.shakeRevision),"Supply exchange outside Trade & Build.");
+    }
     std::uint64_t buildsThisTurn = 0, lastBuild = 0;
     int lastTurn = 0, lastStage = 0;
     for (const auto& [revision, entry] : construction)
@@ -886,6 +972,8 @@ bool MatchTurnController::extendsPublic(const MatchTurnController& previous, std
     if (phase_ < previous.phase_ || (phase_ == previous.phase_ && pilotStage_ < previous.pilotStage_)) return false;
     if (previous.die1_ && (die1_ != previous.die1_ || die2_ != previous.die2_)) return false;
     if (step_ < previous.step_) return false;
+    if (supplyReceipts_.size()<previous.supplyReceipts_.size()
+        || !std::equal(previous.supplyReceipts_.begin(),previous.supplyReceipts_.end(),supplyReceipts_.begin())) return false;
     if (turnTransactions_ < previous.turnTransactions_
         || transactions_ - previous.transactions_ != turnTransactions_ - previous.turnTransactions_) return false;
     if (previous.phase_ == TurnPhase::Flight && transactions_ != previous.transactions_) return false;
@@ -1144,7 +1232,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
         || (previous.phase_ == TurnPhase::TradeAndBuild && previous.decisionPlayer() == pilot1());
     const bool pilot2MayBuy = previous.phase_ <= TurnPhase::TradeAndBuild
         && (phase_ > TurnPhase::TradeAndBuild || (phase_ == TurnPhase::TradeAndBuild && decisionPlayer() == pilot2()));
-    int oldHandCount = 0, newHandCount = 0, famePurchases = 0, goodsTrades = 0;
+    int oldHandCount = 0, newHandCount = 0, famePurchases = 0;
     const auto normalized = [&](int id) {
         auto p = state.players().at(id); const auto& old = previousState.players().at(id);
         for (int i=0;i<3;++i) p.equipment[i] -= p.encounterEquipment[i]-old.encounterEquipment[i];
@@ -1158,7 +1246,7 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     for (int id : order_) {
         const auto get=[id](const auto& t) { const auto it=t.friendshipUsage_.find(id); return it==t.friendshipUsage_.end()?FriendshipUsage{}:it->second; };
         const auto now=get(*this), old=get(previous);
-        famePurchases += now.count[1]-old.count[1]; goodsTrades += now.count[0]-old.count[0];
+        famePurchases += now.count[1]-old.count[1];
         if(now.count[2]>old.count[2]) for(int target:now.helpingTargets) { ++theftDelta[id]; --theftDelta[target]; }
         if (previous.step_ == ProductionStep::Complete && now.count[3] != old.count[3]) return false;
         for (int i=0;i<3;++i) if(now.count[i]>old.count[i]
@@ -1196,12 +1284,8 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     }
     if (step_ == ProductionStep::Complete)
     {
-        // Ports cost five, ships cost four, equipment costs two, exchanges lose one or
-        // two cards. Preserve those exact bounds instead of allowing any loss.
-        const int spent = oldHandCount - newHandCount;
-        if (spent < 0 || static_cast<std::uint64_t>(spent + goodsTrades) < transactions + 4 * ports + 3 * builds + purchases + famePurchases
-            || static_cast<std::uint64_t>(spent) > 2 * transactions + 3 * ports + 2 * builds + famePurchases
-            || handSize(normalizedSupply) - handSize(paymentBase) != spent) return false;
+        const int spent = oldHandCount-newHandCount;
+        if (spent<0 || handSize(normalizedSupply)-handSize(paymentBase)!=spent) return false;
         ResourceHand knownPayment{};
         for (int i = 0; i < 5; ++i) knownPayment[i] = ports * spaceportCost[i];
         knownPayment[4] += famePurchases;
@@ -1218,12 +1302,20 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
                 knownPayment[static_cast<int>(cost.resource)] += cost.count *
                     (normalized(id).equipment[i] - previousState.players().at(id).equipment[i]);
             }
-        const auto exchanges = static_cast<int>(transactions) - builds - purchases - ports;
-        for (int i = 0; i < 5; ++i)
+        const auto exchanges=transactions-builds-purchases-ports;
+        if (supplyReceipts_.size()-previous.supplyReceipts_.size()!=exchanges) return false;
+        for (auto j=previous.supplyReceipts_.size();j<supplyReceipts_.size();++j)
         {
-            const int delta = normalizedSupply[i] - paymentBase[i] - knownPayment[i];
-            if (delta < -exchanges || delta > supplyTradeRate(static_cast<ResourceCard>(i)) * exchanges) return false;
+            const auto& entry=supplyReceipts_[j];
+            if (entry.revision<=previousState.revision() || (entry.player==pilot1() ? !pilot1MayBuy : !pilot2MayBuy)) return false;
+            for (int i=0;i<5;++i)
+            {
+                if (state.revision()==previousState.revision()+1 && entry.cards.receive[i]>paymentBase[i]) return false;
+                knownPayment[i]+=entry.cards.give[i]-entry.cards.receive[i];
+            }
         }
+        for (int i=0;i<5;++i)
+            if (normalizedSupply[i]-paymentBase[i]!=knownPayment[i]) return false;
     }
     return true;
 }

@@ -13,17 +13,20 @@ provide the mechanical references. No official card text is transcribed.
 
 ## Playing an encounter
 
-Finish Trade & Build and shake the mothership. Black fixes the original base
+The host automatically shakes when required after Trade & Build. Black fixes the original base
 speed at 3 and opens the encounter panel. Select an option and explicitly confirm
 it. Only the required respondent sees interactive controls. Pay-resource decisions
 use a private card selector; equipment and ship selections list eligible choices.
-Confirm each follow-up and Continue after the revealed result. Movement remains
+Confirm genuine choices. CSF23 advances result-only nodes, forced combat and
+empty choice lists through the host clock. Each transition still records the
+encounter ID, decision index and public consequences. The centered outcome
+expires automatically and **History** retains recent results. Movement remains
 blocked until the whole encounter completes. There is no testing-only skip.
 
 Both eligible pilots in a 5–6-player match use the same physical card. Pilot 1
 commits the initial answer, then Pilot 2 commits, before either initial branch is
 revealed. Each pilot's result and follow-up decisions then resolve in order.
-A pilot without an active ship is excluded. Pilot 1 still makes the shared speed
+A pilot without an active ship is excluded. The host still performs the shared speed
 shake when only Pilot 2 has ships. With neither pilot eligible, Flight can finish
 without a shake. A global card instead visits the entire frozen seating order
 exactly once, including nonpilots, without duplicating the event for each pilot.
@@ -189,5 +192,6 @@ answers, and with Static Storm requiring a nonpilot's equipment choice.
 Authentic cards require authorized, complete card data mapped to validated
 nodes/conditions/effects, including card-specific global and reshuffle rules.
 Additional mechanics outside this milestone need focused typed effects and tests.
-There is no full official deck, artwork, animation, save/load, mid-match rejoin,
+The current build adds procedural dice, mothership and outcome presentations.
+There is no full official deck, official artwork, save/load, mid-match rejoin,
 host migration, internet networking or new GameSettings UI.

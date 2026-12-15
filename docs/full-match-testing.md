@@ -122,7 +122,7 @@ establish that every legal continuation is blocked.
   snapshot. The current Flight still needs exact moves. A forged excessive
   speed must fail.
 - A late VIEW previously allowed TURN validation against the old discovery
-  state. CSF22 now requires one matching VIEW before TURN and one TURN before
+  state. CSF23 now requires one matching VIEW before TURN and one TURN before
   HAND. The host send order is unchanged. The raw socket
   suite withholds HAND even at victory, skips negotiations through finalization,
   purchases, encounter decisions, movement, founding and card selection, and

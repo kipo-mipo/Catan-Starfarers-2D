@@ -5,7 +5,7 @@ void MatchStateObserver::reset() { *this = {}; }
 void MatchStateObserver::add(int player, std::string description, int partner)
 {
     activity_.push_front({player, std::move(description), partner});
-    if (activity_.size() > 12) activity_.pop_back();
+    if (activity_.size() > 64) activity_.pop_back();
     changedPlayers_.insert(player);
 }
 void MatchStateObserver::observe(std::uint64_t match, int local, const StartingColonyDraft& state, const MatchTurnController* turn, const PublicMatchSetup* view)
@@ -111,13 +111,15 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
         if(consecutive && !exchanged && turn && turn_ && turn->transactionCount()>turn_->transactionCount()) {
             const int actor=turn_->decisionPlayer();
             if(actor && board.paidSpaceportCount()==board_.paidSpaceportCount() && state.players().at(actor).equipment==players_.at(actor).equipment && board.shipHistory().size()==board_.shipHistory().size()) {
-                // A single accepted supply exchange has one positive payment pile.
-                // Use public pile changes; never inspect another player's hand.
                 bool merchantRate=false;
-                for(int i=0;i<5;++i) {
-                    const int payment=turn->supply()[i]-turn_->supply()[i];
-                    if(payment>0 && payment<supplyTradeRate(static_cast<ResourceCard>(i))) merchantRate=true;
-                }
+                for (const auto& receipt : turn->supplyReceipts())
+                    if (receipt.revision==state.revision())
+                        for (int i=0;i<5;++i)
+                        {
+                            auto type=static_cast<ResourceCard>(i);
+                            if (receipt.cards.give[i] && turn_->tradeRate(state,actor,type)<supplyTradeRate(type))
+                                merchantRate=true;
+                        }
                 add(actor,merchantRate ? "completed a Merchant improved-rate exchange." : "completed a supply exchange.");
             }
         }
@@ -173,12 +175,14 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             add(encounter.pilots.front(), "global encounter complete: no mothership needed a response.");
         for (const auto& record : encounter.history) if (record.revision > revision_) {
             add(record.actor, record.kind == EncounterChoiceKind::Option ? "committed an encounter choice." : "resolved an encounter decision.");
+            if (!record.outcome.empty()) add(record.actor,record.outcome);
             if (record.combat) {
                 add(record.combat->pilot, "began encounter combat.");
                 const auto& c = *record.combat;
                 add(c.pilot, "combat " + std::to_string(c.active.strength()) + " vs " + std::to_string(c.opposing.strength()) + (c.won() ? ": victory." : ": defeat."));
             }
             for (const auto& effect : record.effects) {
+                if (effect.resources) add(effect.player,std::to_string(effect.resources)+" resource cards.");
                 if (effect.fame) add(effect.player, "fame pieces " + std::string(effect.fame > 0 ? "+" : "") + std::to_string(effect.fame) + ".");
                 for (int i=0;i<3;++i) if (effect.equipment[i]) add(effect.player, std::string(effect.equipment[i]>0?"gained ":"lost ")+upgradeName(static_cast<ShipUpgrade>(i))+".");
                 if (const auto* ship = board.findShip(effect.restrictedShip))

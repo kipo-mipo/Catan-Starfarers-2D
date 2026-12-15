@@ -114,6 +114,7 @@ UpgradeCost upgradeCost(ShipUpgrade upgrade)
 }
 std::string supplyTradeRejection(SupplyTrade trade, const ResourceHand& hand, const ResourceHand& supply, int rate)
 {
+    if (trade.batch) return "Batch requires a complete supply quote.";
     if (!validResource(trade.offered) || !validResource(trade.requested)) return "Invalid resource type.";
     if (trade.offered == trade.requested) return "Choose two different resources.";
     if (hand[static_cast<int>(trade.offered)] < (rate ? rate : supplyTradeRate(trade.offered)))
@@ -134,10 +135,47 @@ std::string upgradePurchaseRejection(ShipUpgrade upgrade, const ResourceHand& ha
     return {};
 }
 
-int supplyTradeRate(ResourceCard resource, const BoardState& board, int player, bool goodsUsed)
+int supplyTradeRate(ResourceCard resource, const BoardState& board, int player, bool goodsUsed, std::uint64_t revision)
 {
     if (!validResource(resource)) return 0;
     const auto ability = static_cast<FriendshipAbility>(static_cast<int>(FriendshipAbility::OreExchange) + static_cast<int>(resource));
-    if (!FriendshipCardRules::count(board, player, ability)) return supplyTradeRate(resource);
+    if (!FriendshipCardRules::count(board, player, ability, revision)) return supplyTradeRate(resource);
     return resource == ResourceCard::Goods ? (goodsUsed ? 2 : 1) : 2;
+}
+
+SupplyQuote quoteSupply(const SupplyBundle& cards, const ResourceHand& hand, const ResourceHand& supply,
+    const BoardState& board, int player, bool goodsUsed, std::uint64_t revision)
+{
+    SupplyQuote result;
+    for (int i=0;i<5;++i)
+    {
+        const auto type=static_cast<ResourceCard>(i);
+        int payment=cards.give[i];
+        if (payment<0 || payment>28 || cards.receive[i]<0 || cards.receive[i]>28)
+            return {{},false,"Invalid resource quantity."};
+        if (payment>hand[i]) return {{},false,std::string("Not enough ")+resourceName(type)+"."};
+        int rate=supplyTradeRate(type,board,player,goodsUsed,revision);
+        if (payment && rate==1)
+        {
+            result.specialGoods=true;
+            ++result.groups[i];
+            --payment;
+            rate=supplyTradeRate(type);
+        }
+        if (payment%rate)
+            return {{},false,std::string(resourceName(type))+" needs complete groups of "+std::to_string(rate)+"."};
+        result.groups[i]+=payment/rate;
+    }
+    const int credits=handSize(result.groups);
+    if (!credits || credits!=handSize(cards.receive)) result.error=std::to_string(credits)+" credits for "+std::to_string(handSize(cards.receive))+" requested.";
+    // Each source excludes only its own type. Any two distinct sources
+    // together can cover all targets, so only singleton capacities can fail.
+    else for (int i=0;i<5;++i)
+    {
+        if (result.groups[i]+cards.receive[i]>credits)
+        { result.error="Each group must buy a different resource."; break; }
+        if (cards.receive[i]>supply[i])
+        { result.error=std::string(supply[i] ? "Insufficient supply of " : "Supply has no ")+resourceName(static_cast<ResourceCard>(i))+"."; break; }
+    }
+    return result;
 }

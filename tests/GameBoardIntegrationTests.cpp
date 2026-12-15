@@ -182,7 +182,7 @@ struct GameBoardIntegrationTest
         check(game.gameRules.has_value() && game.lobby.colonyDraft()->players().size() == 2, "Preserve runtime initialization");
         check(game.matchBoard.data()->definition == hostDefinition, "Match uses host-selected data after files disappear");
         const auto dockPoint = [](const Game& view, const Button& control) {
-            const auto p = view.layout.toScreen(control.center());
+            const auto p = view.popup==Game::Popup::None ? control.center() : view.layout.toScreen(control.center());
             return BoardPoint{p.x,p.y};
         };
         const auto playDraft = [&] {
@@ -377,7 +377,17 @@ struct GameBoardIntegrationTest
             }
         };
         playDraft();
+        const auto capturePresentation = [&](Game& view, const char* suffix) {
+            check(view.hud.presenting(),"New committed result starts presentation");
+            if (preview) {
+                view.render();
+                auto* frame=SDL_RenderReadPixels(view.renderer,nullptr);
+                check(frame && SDL_SavePNG(frame,(std::string(preview)+suffix+".png").c_str()),"Save result");
+                SDL_DestroySurface(frame);
+            }
+        };
         const auto clickAcrossFrames = [&](Game& view, float x, float y, Uint8 button = SDL_BUTTON_LEFT) {
+            view.hud.advancePresentation(5);
             SDL_Event e{}; e.type = SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button = button;
             e.button.windowID = SDL_GetWindowID(view.window);
             SDL_RenderCoordinatesToWindow(view.renderer,x,y,&e.button.x,&e.button.y);
@@ -385,12 +395,17 @@ struct GameBoardIntegrationTest
             e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e); view.handleEvents();
         };
         const auto clickDock = [&](Game& view, const Button& control) {
-            const auto p = view.layout.toScreen(control.center());
+            const auto p = view.popup==Game::Popup::None ? control.center() : view.layout.toScreen(control.center());
             clickAcrossFrames(view,p.x,p.y);
         };
         const auto clickTool = [&](Game& view, const Button& control) {
             const auto p = control.center();
             clickAcrossFrames(view,p.x,p.y);
+        };
+        const auto openPanel = [&](Game& view, const Button& control) {
+            if (view.popup!=Game::Popup::None) clickTool(view,view.closeButton);
+            clickTool(view,control);
+            view.syncControls();
         };
         // Exercise real SDL window conversion in both directions, including compact mode.
         for (const auto size : {SDL_Point{1024,768}, SDL_Point{1600,900}, SDL_Point{1280,720}})
@@ -407,7 +422,7 @@ struct GameBoardIntegrationTest
             check(game.colonyPanel.picker().selected()==node,"Pick a stable board node after resize");
             // Releasing a button after a size change, even over the same
             // logical location, must not open the panel.
-            const auto tool=l.toScreen(game.turnPanel.cardsButton_.center());
+            const auto tool=game.turnPanel.cardsButton_.center();
             SDL_Event heldButton{};
             heldButton.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
             heldButton.button.button=SDL_BUTTON_LEFT;
@@ -420,7 +435,7 @@ struct GameBoardIntegrationTest
             check(!game.turnPanel.cardsView_,"Resizing invalidates a held panel press");
             clickDock(game,game.turnPanel.cardsButton_);
             check(game.turnPanel.cardsView_,"Translated button opens the collection after resize");
-            clickDock(game,game.turnPanel.cardsButton_);
+            clickTool(game,game.closeButton);
             check(!game.turnPanel.cardsView_,"Collection returns without click-through");
             game.colonyPanel.reset();
             game.render();
@@ -439,8 +454,8 @@ struct GameBoardIntegrationTest
             Game& actor = game.lobby.localPlayerId() == game.lobby.turn()->pilot1() ? game : otherGame;
             Game& waiting = &actor == &game ? otherGame : game;
             actor.turnPanel.update(actor.lobby); waiting.turnPanel.update(waiting.lobby);
-            check(actor.turnPanel.action_.isVisible() && !waiting.turnPanel.action_.isVisible(),
-                "Only the synchronized roller sees Roll Dice");
+            check(!actor.turnPanel.action_.isVisible() && !waiting.turnPanel.action_.isVisible(),
+                "Production needs no user input");
             for (Game* screen : {&actor,&waiting})
             {
                 const auto& state=*screen->lobby.colonyDraft();
@@ -474,7 +489,7 @@ struct GameBoardIntegrationTest
                 SDL_Event press{};
                 press.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
                 press.button.button=SDL_BUTTON_MIDDLE;
-                press.button.x=actor.layout.receipts.x+10; press.button.y=200;
+                press.button.x=actor.layout.history.x+10; press.button.y=actor.layout.history.y+10;
                 actor.handleMatchEvent(press);
                 SDL_Event motion{}; motion.type=SDL_EVENT_MOUSE_MOTION; motion.motion.state=SDL_BUTTON_MMASK;
                 motion.motion.x=300; motion.motion.y=310; motion.motion.xrel=-100;
@@ -489,9 +504,18 @@ struct GameBoardIntegrationTest
                 "Hidden Roll Dice cannot submit through former bounds");
             const auto waitingHand = *waiting.lobby.colonyDraft()->privateHand(waiting.lobby.localPlayerId());
             const auto revision = game.lobby.colonyDraft()->revision();
-            clickDock(actor,actor.turnPanel.action_);
+            game.lobby.update(.3f);
             pump([&] { return game.lobby.colonyDraft()->revision() > revision && peer.colonyDraft()->revision() > revision; });
             check(game.lobby.turn()->die1() == peer.turn()->die1() && game.lobby.turn()->die2() == peer.turn()->die2(), "Both Game windows show identical dice");
+            if (round==1)
+            {
+                capturePresentation(actor,"-rolling");
+                actor.hud.advancePresentation(1);
+                capturePresentation(actor,"-dice");
+                actor.hud.advancePresentation(2);
+                actor.update(0);
+                check(!actor.hud.presenting(),"Duplicate revision does not replay dice");
+            }
             const auto afterHand = *waiting.lobby.colonyDraft()->privateHand(waiting.lobby.localPlayerId());
             if (waitingHand != afterHand)
             {
@@ -550,6 +574,19 @@ struct GameBoardIntegrationTest
                 };
                 const auto rev = actor.lobby.colonyDraft()->revision();
                 card(0);
+                if (mine[0]>=3 && mine[2]>=3)
+                {
+                    card(0); card(0); card(2); card(2); card(2);
+                    clickDock(actor,actor.turnPanel.requests_[4]); clickDock(actor,actor.turnPanel.requests_[4]);
+                    check(actor.turnPanel.trade_.isVisible() && actor.turnPanel.sendOffer_.isVisible(),"Both supply and player actions available");
+                    if (preview)
+                    {
+                        actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
+                        check(frame && SDL_SavePNG(frame,(std::string(preview)+"-batch.png").c_str()),"Save mixed exchange"); SDL_DestroySurface(frame);
+                    }
+                    clickDock(actor,actor.turnPanel.clearTrade_);
+                    card(0);
+                }
                 check(actor.turnPanel.drafting() && !actor.turnPanel.selectingShips(actor.lobby)
                     && actor.turnPanel.draftTerms_.offeredByActive[0] == 1, "Hand opens editor with one Ore and no board selection");
                 for (int i = 0; i < mine[0]+1; ++i) card(0);
@@ -565,6 +602,8 @@ struct GameBoardIntegrationTest
                     && !actor.lobby.placementPending() && actor.lobby.colonyDraft()->revision() == rev
                     && *actor.lobby.colonyDraft()->privateHand(id) == mine, "Local edit only");
                 commit(actor, actor.turnPanel.sendOffer_);
+                check(waiting.popup==Game::Popup::None && waiting.offerButton.isVisible(),"Incoming offer allows inspection");
+                openPanel(waiting,waiting.offerButton);
                 check(waiting.turnPanel.sendOffer_.isVisible() && !waiting.turnPanel.action_.isVisible()
                     && waiting.turnPanel.draftTerms_ == PlayerTradeTerms{{2}, {0,1}}, "Recipient sees only the intended offer");
                 if (preview)
@@ -609,13 +648,14 @@ struct GameBoardIntegrationTest
                     view->render();
                 }
                 check(!peer.colonyDraft()->privateHand(1), "Direct trade keeps opponent hand private");
-                clickDock(actor,actor.turnPanel.tabs_[1]);
+                openPanel(actor,actor.buildButton);
                 commit(actor, actor.turnPanel.upgrades_[0]); // Buy a booster with Fuel after the trade.
                 check(actor.lobby.colonyDraft()->privateHand(id)->at(1) == mine[1]-1, "Traded Fuel is spendable immediately");
-                clickDock(actor,actor.turnPanel.tabs_[TurnPanel::playersTab]);
+                openPanel(actor,actor.offerButton);
                 clickDock(actor,actor.turnPanel.offers_[3]); // Give Food, request Ore.
                 clickDock(actor,actor.turnPanel.requests_[0]);
                 commit(actor, actor.turnPanel.sendOffer_);
+                openPanel(waiting,waiting.offerButton);
                 clickDock(waiting,waiting.turnPanel.editOffer_);
                 clickDock(waiting,waiting.turnPanel.offers_[0]); // Partner increases their own Ore payment.
                 commit(waiting, waiting.turnPanel.sendOffer_);
@@ -632,8 +672,10 @@ struct GameBoardIntegrationTest
                 check(!waiting.lobby.turn()->pendingTrade() && !waiting.turnPanel.editOffer_.isVisible()
                     && *actor.lobby.colonyDraft()->privateHand(id) == after, "Cancel closes partner controls without payment");
             }
-            clickDock(actor,actor.turnPanel.tabs_[2]); // Ships tab.
-            check(actor.turnPanel.selectingShips(actor.lobby),"Ships tab activates board selection");
+            openPanel(actor,actor.buildButton); clickDock(actor,actor.turnPanel.shipsButton_); // Ships tab.
+            if (!actor.turnPanel.selectingShips(actor.lobby))
+                std::cerr<<"Ship selection failed in round "<<round<<" popup "<<int(actor.popup)<<" view "<<int(actor.turnPanel.view_)<<" pending "<<actor.lobby.placementPending()<<"\n";
+            check(actor.turnPanel.selectingShips(actor.lobby),"Build Ship activates board selection");
             const auto beforeSelect=actor.lobby.colonyDraft()->revision();
             clickDock(actor,actor.turnPanel.build_);
             check(actor.lobby.colonyDraft()->revision()==beforeSelect,"No-node confirmation disabled");
@@ -671,7 +713,8 @@ struct GameBoardIntegrationTest
                         actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
                         check(frame && SDL_SavePNG(frame,(std::string(preview)+"-ships.png").c_str()),"Save ship selection UI"); SDL_DestroySurface(frame);
                     }
-                    clickDock(actor,actor.turnPanel.build_);
+                    check(actor.turnPanel.build_.isVisible()==allowed,"Only affordable construction gets an anchor");
+                    if(allowed) clickDock(actor,actor.turnPanel.build_);
                     if (!allowed) { check(actor.lobby.colonyDraft()->revision()==before && !actor.lobby.placementPending(),"Illegal or unaffordable ship confirmation disabled"); continue; }
                     if(actor.lobby.state()==LanLobby::State::Joined) clickDock(actor,actor.turnPanel.build_);
                     pump([&] { return game.lobby.colonyDraft()->revision()==before+1 && peer.colonyDraft()->revision()==before+1; });
@@ -689,8 +732,9 @@ struct GameBoardIntegrationTest
                 actor.boardRenderer.fit(actor.matchBoard.data()->topology,actor.layout.board);
             }
             const auto selectTrade = [&](int offered,int requested) {
-                clickDock(actor,actor.turnPanel.tabs_[0]); // Supply tab.
-                clickDock(actor,actor.turnPanel.offers_[offered]);
+                openPanel(actor,actor.offerButton);
+                for(int n=0;n<supplyTradeRate(static_cast<ResourceCard>(offered));++n)
+                    clickDock(actor,actor.turnPanel.offers_[offered]);
                 clickDock(actor,actor.turnPanel.requests_[requested]);
             };
             const auto transactionRevision = actor.lobby.colonyDraft()->revision();
@@ -711,7 +755,7 @@ struct GameBoardIntegrationTest
                     check(actor.lobby.colonyDraft()->privateHand(id)->at(offered)==hand[offered]-supplyTradeRate(choice.offered),"UI uses correct exchange rate");
                     traded=true; ++uiTrades;
                 }
-            clickDock(actor,actor.turnPanel.tabs_[1]); // Upgrade tab.
+            openPanel(actor,actor.buildButton); // Upgrade tab.
             for (int i=0;i<3;++i)
             {
                 const auto upgrade = static_cast<ShipUpgrade>(i); const auto before = actor.lobby.colonyDraft()->revision();
@@ -738,15 +782,15 @@ struct GameBoardIntegrationTest
             lost.type=SDL_EVENT_WINDOW_RESIZED; actor.turnPanel.handleEvent(lost,actor.lobby);
             held.type=SDL_EVENT_MOUSE_BUTTON_UP; const auto beforeLost=actor.lobby.colonyDraft()->revision(); actor.turnPanel.handleEvent(held,actor.lobby);
             check(actor.lobby.colonyDraft()->revision()==beforeLost && !actor.lobby.placementPending(),"Focus loss and resize cancel purchase press");
-            clickDock(actor,actor.turnPanel.tabs_[3]); // Report is preserved separately.
+            openPanel(actor,actor.turnPanel.reportButton_); // Report is preserved separately.
             SDL_Event scroll{}; scroll.type=SDL_EVENT_MOUSE_WHEEL; scroll.wheel.mouse_x=200; scroll.wheel.mouse_y=500; scroll.wheel.y=-20;
             const auto boardOrigin=actor.boardRenderer.toScreen({0,0},actor.layout.board);
-            SDL_RenderCoordinatesToWindow(actor.renderer,actor.layout.dock.x+200.f,500,&scroll.wheel.mouse_x,&scroll.wheel.mouse_y);
+            SDL_RenderCoordinatesToWindow(actor.renderer,actor.layout.content.x+200.f,500,&scroll.wheel.mouse_x,&scroll.wheel.mouse_y);
             SDL_PushEvent(&scroll); actor.handleEvents();
             const auto afterScroll=actor.boardRenderer.toScreen({0,0},actor.layout.board);
             check(afterScroll.x==boardOrigin.x && afterScroll.y==boardOrigin.y,"Panel scroll does not zoom board");
             check(actor.lobby.turn()->report()==report && actor.lobby.colonyDraft()->boardState()==frozenPieces,"UI transactions preserve production and board");
-            clickDock(actor,actor.turnPanel.tabs_[0]);
+            clickTool(actor,actor.closeButton);
             if (preview && round == 1)
             {
                 actor.render(); auto* frame = SDL_RenderReadPixels(actor.renderer,nullptr);
@@ -757,9 +801,16 @@ struct GameBoardIntegrationTest
             check(!actor.turnPanel.trade_.isVisible() && !actor.turnPanel.build_.isVisible()
                 && !waiting.turnPanel.action_.isVisible() && !waiting.turnPanel.confirmMove_.isVisible()
                 && !waiting.turnPanel.found_.isVisible(), "Phase transition hides old actions on both Game instances");
-            clickDock(actor,actor.turnPanel.action_);
+            game.lobby.update(.3f);
             pump([&] { return game.lobby.turn()->flight().result && peer.turn()->flight().result; });
             check(game.lobby.turn()->flight().result==peer.turn()->flight().result,"Both SDL windows see shared balls and base speed");
+            if (round==1)
+            {
+                capturePresentation(actor,"-shaking");
+                actor.hud.advancePresentation(1);
+                capturePresentation(actor,"-mothership");
+            }
+            actor.hud.advancePresentation(5); waiting.hud.advancePresentation(5);
             if(actor.lobby.turn()->flight().encounter==EncounterState::EncounterPending)
             {
                 if(preview)
@@ -773,6 +824,17 @@ struct GameBoardIntegrationTest
                     auto& responder=game.lobby.turn()->decisionPlayer()==game.lobby.localPlayerId()?game:otherGame;
                     const auto revision=game.lobby.colonyDraft()->revision();
                     const auto request=encounterTestRequest(*responder.lobby.turn(),*responder.lobby.colonyDraft());
+                    if(game.lobby.turn()->automaticAction(*game.lobby.colonyDraft()))
+                    {
+                        if (responder.hud.presenting() && responder.hud.presentation.kind==GameHUD::Event::Outcome)
+                        {
+                            capturePresentation(responder,"-outcome");
+                            if (responder.hud.presentation.record.combat) capturePresentation(responder,"-combat");
+                        }
+                        game.lobby.update(4);
+                        pump([&]{return game.lobby.colonyDraft()->revision()==revision+1 && peer.colonyDraft()->revision()==revision+1;});
+                        continue;
+                    }
                     if(request.encounterChoice->kind==EncounterChoiceKind::Resources) {
                         for(int resource=0;resource<5;++resource) for(int n=0;n<request.encounterChoice->cards[resource];++n)
                             clickDock(responder,responder.turnPanel.encounterPlus_[resource]);
@@ -799,9 +861,28 @@ struct GameBoardIntegrationTest
             const auto shipsBeforeFlight=actor.lobby.colonyDraft()->boardState().ships();
             for(const auto& [shipId,ship]:shipsBeforeFlight) if(ship.ownerPlayerId==id)
             {
-                clickDock(actor,actor.turnPanel.deselect_); // Explicitly select another ship.
                 clickNode(ship.position);
                 check(actor.turnPanel.selectedShip_==shipId && actor.turnPanel.route_.empty(),"Select owned stable ship ID");
+                if (preview && uiMoves==0)
+                {
+                    const auto& choices=actor.turnPanel.routes_;
+                    auto far=std::max_element(choices.begin(),choices.end(),[](const auto& a,const auto& b){
+                        return a.second.path.size()<b.second.path.size();
+                    });
+                    if (far!=choices.end() && far->second.path.size()>1)
+                    {
+                        const auto expected=far->second;
+                        const auto revision=actor.lobby.colonyDraft()->revision();
+                        clickNode(far->first);
+                        check(actor.turnPanel.route_==expected.path && actor.confirmation==&actor.turnPanel.confirmMove_
+                            && actor.lobby.colonyDraft()->revision()==revision,"One click previews multiple steps");
+                        actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
+                        check(frame && SDL_SavePNG(frame,(std::string(preview)+"-shortest.png").c_str()),"Save automatic route");
+                        SDL_DestroySurface(frame);
+                        SDL_Event escape{}; escape.type=SDL_EVENT_KEY_DOWN; escape.key.key=SDLK_ESCAPE;
+                        actor.handleMatchEvent(escape); clickNode(ship.position);
+                    }
+                }
                 for(auto next:flightRules.nextSteps(ship.position))
                 {
                     if(!flightRules.destinationRejection(ship,next,*actor.lobby.colonyDraft()).empty()||flightRules.colonySite(next)) continue;
@@ -809,12 +890,12 @@ struct GameBoardIntegrationTest
                     clickNode(next);
                     check(actor.turnPanel.route_==std::vector<board::VertexCoord>{next}
                         && actor.lobby.colonyDraft()->boardState().findShip(shipId)->position==ship.position,"Preview does not move authoritative ship");
-                    clickNode(ship.position); clickNode(next);
-                    check(actor.turnPanel.route_.size()==3,"Preview permits backtracking and counts steps");
-                    clickDock(actor,actor.turnPanel.undo_);
-                    check(actor.turnPanel.route_.size()==2,"Undo last route step");
-                    clickDock(actor,actor.turnPanel.clear_);
-                    check(actor.turnPanel.route_.empty(),"Clear route");
+                    clickNode(next);
+                    check(actor.turnPanel.route_.size()==1,"Selecting a destination replaces the preview");
+                    SDL_Event escape{}; escape.type=SDL_EVENT_KEY_DOWN; escape.key.key=SDLK_ESCAPE;
+                    actor.handleMatchEvent(escape);
+                    check(!actor.turnPanel.selectedShip_ && actor.turnPanel.route_.empty(),"Escape cancels preview and selection");
+                    clickNode(ship.position);
                     // Held board click is canceled by focus/resize.
                     auto screen=actor.boardRenderer.toScreen(BoardRenderer::world(next),actor.layout.board);
                     SDL_Event heldRoute{}; heldRoute.type=SDL_EVENT_MOUSE_BUTTON_DOWN; heldRoute.button.button=SDL_BUTTON_LEFT;
@@ -830,9 +911,9 @@ struct GameBoardIntegrationTest
                         if(!flightRules.destinationRejection(ship,occupied,*actor.lobby.colonyDraft()).empty())
                         {
                             clickNode(occupied); check(!actor.turnPanel.moveRejection(actor.lobby).empty(),"Illegal endpoint marked/disabled");
-                            clickDock(actor,actor.turnPanel.confirmMove_);
+                            check(!actor.confirmation && !actor.turnPanel.confirmMove_.isVisible(),"No confirmation at an illegal endpoint");
                             check(actor.lobby.colonyDraft()->revision()==before && !actor.lobby.placementPending(),"Illegal confirm cannot submit");
-                            clickDock(actor,actor.turnPanel.clear_); break;
+                            clickNode(ship.position); break;
                         }
                     clickNode(next);
                     check(actor.turnPanel.confirmMove_.isVisible() && actor.turnPanel.moveRejection(actor.lobby).empty(),
@@ -865,7 +946,18 @@ struct GameBoardIntegrationTest
         const auto startingPlacements = game.lobby.colonyDraft()->completedPlacements();
         const auto synchronizedAction = [&](Game& actor, const TurnRequest& request) {
             const auto revision = actor.lobby.colonyDraft()->revision();
-            check(actor.lobby.requestTurnAction(request), "Submit authoritative integration action");
+            if (game.hud.presenting() && game.hud.presentation.kind==GameHUD::Event::Outcome)
+            {
+                capturePresentation(game,"-outcome");
+                if (!game.hud.presentation.record.effects.empty()) capturePresentation(game,"-effects");
+                if (game.hud.presentation.record.combat) capturePresentation(game,"-combat");
+            }
+            if (auto next=game.lobby.turn()->automaticAction(*game.lobby.colonyDraft()))
+            {
+                check(next->action==request.action,"Unexpected automatic action");
+                game.lobby.update(4);
+            }
+            else check(actor.lobby.requestTurnAction(request), "Submit authoritative integration action");
             pump([&] { return game.lobby.colonyDraft()->revision() == revision + 1 && peer.colonyDraft()->revision() == revision + 1; });
         };
         for (int opportunity = 0; opportunity < 16 && uiFoundings < 2; ++opportunity)
@@ -958,7 +1050,6 @@ struct GameBoardIntegrationTest
                     const auto current = actor.lobby.colonyDraft()->boardState().findShip(id)->position;
                     check(actor.lobby.turn()->flight().moves.back().destination() == current, "Discovery snapshot commits the traveled endpoint");
                     actor.boardRenderer.fit(topology, actor.layout.board);
-                    clickDock(actor,actor.turnPanel.deselect_);
                     const auto point = actor.boardRenderer.toScreen(BoardRenderer::world(current), actor.layout.board);
                     clickAcrossFrames(actor, static_cast<float>(point.x), static_cast<float>(point.y));
                     actor.turnPanel.update(actor.lobby); waiting.turnPanel.update(waiting.lobby);
@@ -976,7 +1067,6 @@ struct GameBoardIntegrationTest
                 if (!actor.lobby.turn()->foundingRejection(id, ship.ownerPlayerId, *actor.lobby.colonyDraft(),
                     topology, *actor.lobby.matchSetup()).empty()) continue;
                 actor.boardRenderer.fit(topology, actor.layout.board);
-                clickDock(actor,actor.turnPanel.deselect_);
                 const auto p = actor.boardRenderer.toScreen(BoardRenderer::world(actor.lobby.colonyDraft()->boardState().findShip(id)->position), actor.layout.board);
                 clickAcrossFrames(actor, static_cast<float>(p.x), static_cast<float>(p.y));
                 actor.turnPanel.update(actor.lobby); waiting.turnPanel.update(waiting.lobby);
@@ -1021,7 +1111,8 @@ struct GameBoardIntegrationTest
         clickTool(game,game.fitButton);
         const auto fitted = game.boardRenderer.toScreen({0,0},game.layout.board);
         check(std::abs(origin.x-fitted.x)<0.01 && std::abs(origin.y-fitted.y)<0.01,"Fit Board works across update frames during turns");
-        clickTool(otherGame,otherGame.quitButton);
+        openPanel(otherGame,otherGame.menuButton); clickTool(otherGame,otherGame.quitButton);
+        clickTool(otherGame,otherGame.closeButton);
         check(!otherGame.running,"Quit works across update frames during turns");
         game.render();
         otherGame.render();
@@ -1048,7 +1139,7 @@ struct GameBoardIntegrationTest
         }
 
         // A peer departure ends the match and returns the remaining host to its lobby.
-        clickTool(otherGame,otherGame.leaveButton);
+        openPanel(otherGame,otherGame.menuButton); clickTool(otherGame,otherGame.leaveButton);
         check(peer.state()==LanLobby::State::Idle,"Leave Lobby works across update frames during turns");
         pump([&] { return !game.gameRules && game.lobby.roster().size() == 1; });
         check(game.settingsPanel.placementPreview()->playerCount == 1 && !game.settingsPanel.placementPreview()->valid,
@@ -1102,11 +1193,11 @@ struct GameBoardIntegrationTest
                 const auto node = std::find_if(settlements.begin(),settlements.end(),[&](const auto& item) {
                     return item.second.ownerPlayerId==id && item.second.type==SettlementType::Colony;
                 })->first;
-                clickDock(waiting,waiting.turnPanel.tabs_[4]);
+                clickTool(waiting,waiting.buildButton);
                 clickDock(waiting,waiting.turnPanel.buildPort_);
                 check(!waiting.turnPanel.buildPort_.isVisible() && waiting.lobby.colonyDraft()->revision()==revision,
                     "Waiting player has no Spaceport purchase control");
-                clickDock(actor,actor.turnPanel.tabs_[4]);
+                openPanel(actor,actor.buildButton); clickDock(actor,actor.turnPanel.portsButton_);
                 const auto point = actor.boardRenderer.toScreen(BoardRenderer::world(node),actor.layout.board);
                 clickAcrossFrames(actor,static_cast<float>(point.x),static_cast<float>(point.y));
                 actor.turnPanel.update(actor.lobby);
@@ -1139,7 +1230,7 @@ struct GameBoardIntegrationTest
                         && r==245 && g==245 && b==250, "Owner color and Spaceport diamond in both windows");
                     SDL_DestroySurface(image);
                 }
-                clickDock(actor,actor.turnPanel.tabs_[2]);
+                openPanel(actor,actor.buildButton); clickDock(actor,actor.turnPanel.shipsButton_);
                 const auto launch=peer.colonyDraft()->launchGeometry().at(node).front();
                 const auto p=actor.boardRenderer.toScreen(BoardRenderer::world(launch),actor.layout.board);
                 clickAcrossFrames(actor,static_cast<float>(p.x),static_cast<float>(p.y));
@@ -1213,7 +1304,7 @@ struct GameBoardIntegrationTest
         game.render();
 
         // Use the actual Leave Lobby button event path for the final departure.
-        clickTool(game,game.leaveButton);
+        openPanel(game,game.menuButton); clickTool(game,game.leaveButton);
         game.update(0.005f);
         check(game.lobby.state() == LanLobby::State::Idle && !game.matchBoard.data() && !game.gameRules,
               "Leave button returns to idle lobby and unloads the board");

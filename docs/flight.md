@@ -3,7 +3,7 @@
 ## Replaying Flight after an equipment loss
 
 An encounter can remove a Booster after a ship has moved or retired. Its
-earlier arrival keeps the speed it had at the time. CSF22 checks the latest
+earlier arrival keeps the speed it had at the time. CSF23 checks the latest
 Flight against the recorded movements and bonuses. Older arrivals use the
 physical cap, recorded losses, elapsed turns and Scientist cards held at
 arrival. Newly observed moves cannot use losses that predate the prior
@@ -35,20 +35,22 @@ Current extension: [Friendship Cards (CSF17)](friendship-cards.md). Card selecti
 abilities, 16-step Flight bounds and card snapshot fields supersede the earlier
 milestone descriptions below.
 
-Finish Trade & Build, then **Shake Mothership**. Pilot 1 performs the single
-shared shake. In 5–6-player matches, Pilot 1 moves and finishes before Pilot 2
-moves with the same base result plus their own Boosters. After the last pilot
-finishes, the next turn starts with Production.
+Finish Trade & Build. The host automatically shakes once if either pilot has a ship.
+Both pilots share the base result and add their own bonuses. Resolve any encounter
+before moving. Each pilot explicitly finishes Flight.
 
-Select a ship on the board, click adjacent highlighted intersections, then
-**Confirm Movement**. Selection and route editing never move the actual piece.
-**Undo Step** removes one intersection; **Clear Route** keeps the selection;
-**Change Ship** clears the selection so an adjacent ship can be selected instead
-of adding its occupied node to a route. Green next-step squares are legal
-endpoints; orange squares can be traversed but cannot be final destinations.
-The selected ship has a gold outline, the route has numbered gold lines, and
-the endpoint is green or red. The panel shows ID, type, owner, node, used steps,
-remaining speed and moved status. Opponent ships can be inspected.
+Select a ship and then a destination. Cyan squares show reachable endpoints and gold
+squares mark eligible outposts. Check the numbered line and movement cost. Select
+another endpoint to replace the preview, or press Escape to cancel. Choose
+**Confirm Movement** or **Move & Dock** beside the destination. Choose
+**Establish Colony** separately after a legal arrival.
+
+The bounded breadth-first search expands each intersection once, sorting adjacent
+coordinates before enqueueing. It uses ordinary topology edges and the public view.
+End restrictions filter results without terminating traversal. The first qualifying
+dock in ascending slot order goes into the same request as the displayed path.
+Discovery can truncate the committed path. Choose a fresh destination to spend
+remaining movement. See [the current controls](ui-gameplay-milestone-2.md).
 
 Pan, zoom, Fit Board and resize use the same camera and logical coordinates as
 `BoardNodePicker`. Route clicks commit on release over the pressed node. Focus
@@ -131,9 +133,9 @@ Rules were checked against the included 2019 rulebook pages 6–8, the almanac's
 Colony Sites / Flight Rules / Spaceport Sites entries, and the extension's
 Flight Phase / No Blockade entries. Encounter skipping remains an explicit testing limitation.
 
-## CSF16 and snapshots
+## Historical CSF16 snapshot format
 
-All discovery and TCP consumers now use **CSF16**, incompatible with older builds.
+The following describes the earlier CSF16 milestone. See [CSF23](turn-flow.md) for current validation.
 After the existing construction fields, `TURN_ACTION` appends `shipId stepCount`
 and `x y` pairs, followed by a ship-decision ID (Found Colony or Stop Ship; zero otherwise),
 then a station-dock index (-1 for none, or 0-4 on MoveShip).

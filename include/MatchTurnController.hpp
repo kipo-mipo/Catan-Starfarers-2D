@@ -98,6 +98,7 @@ public:
         StartingColonyDraft&, HostResourceReserve&, const board::BoardTopology&, SectorContentsView, std::string& error);
     bool apply(const TurnRequest&, int sender, StartingColonyDraft&, HostResourceReserve&,
         const board::BoardTopology&, SectorContentsView, std::string& error);
+    const auto& supplyReceipts() const { return supplyReceipts_; }
     std::uint64_t transactionCount() const { return transactions_ + completedTrades_; }
     std::uint64_t playerTradeCount() const { return completedTrades_; }
     std::uint64_t playerTradeActions() const { return tradeActions_; }
@@ -118,9 +119,12 @@ public:
         const board::BoardTopology&, const ResolvedMatchSetup&, DiscoveryState&, std::string& error);
     bool validDiscoverySnapshot(const PublicMatchSetup&, const StartingColonyDraft&, const board::BoardTopology&,
         const PublicMatchSetup* previous = nullptr, std::uint64_t previousRevision = 0) const;
+    std::optional<TurnRequest> automaticAction(const StartingColonyDraft&) const;
     bool shakeRequired(const StartingColonyDraft&) const;
     bool mustVacate(std::uint32_t ship) const;
     const std::map<std::uint32_t, int>& pendingFounding() const { return pendingFounding_; }
+    std::string movementRejection(std::uint32_t shipId, int sender, const StartingColonyDraft&,
+        const board::BoardTopology&, SectorContentsView) const;
     std::string moveRejection(const ShipMoveRequest&, int sender, const StartingColonyDraft&,
         const board::BoardTopology&, SectorContentsView) const;
     std::string finishFlightRejection(const StartingColonyDraft&, const board::BoardTopology&, SectorContentsView) const;
@@ -171,6 +175,14 @@ private:
     std::map<int, int> discards_;
     ProductionReport report_;
     // Paid transactions are checked against supply independently of direct exchanges.
+    struct SupplyReceipt
+    {
+        std::uint64_t revision;
+        int player;
+        SupplyBundle cards;
+        bool operator==(const SupplyReceipt&) const = default;
+    };
+    std::vector<SupplyReceipt> supplyReceipts_;
     std::uint64_t transactions_ = 0, turnTransactions_ = 0;
     std::optional<PendingPlayerTrade> pendingTrade_;
     std::optional<TurnAction> tradeClosure_; // Last explicit cancellation until the next proposal.

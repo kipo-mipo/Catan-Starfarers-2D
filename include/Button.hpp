@@ -33,9 +33,9 @@ public:
     bool handleEvent(const SDL_Event& event);
     void render(SDL_Renderer* renderer) const;
 
-private:
     bool contains(float x, float y) const;
 
+private:
     SDL_FRect bounds;
     std::string text;
     ButtonColors colors;

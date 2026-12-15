@@ -418,6 +418,7 @@ StartingColonyDraft StartingColonyDraft::read(std::istream& input, const board::
         int prior = 0;
         for (const auto& [otherDock, other] : result.board_.tradeStations_)
             if (otherDock.outpostCenter == dock.outpostCenter && other.foundingRevision < station.foundingRevision) ++prior;
+        if (dock.dockIndex!=prior) throw std::runtime_error("Station skipped a free dock.");
         if (station.freightPodsAtFounding <= prior
             || station.freightLossesAtFounding < 0
             || station.freightLossesAtFounding > result.players_.at(station.ship.ownerPlayerId).encounterEquipmentLost[1]

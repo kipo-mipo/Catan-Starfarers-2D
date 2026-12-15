@@ -356,6 +356,43 @@ void transactions(const board::BoardDefinition& board, ResolvedMatchSetup setup)
         if (turn.pilot2()) check(apply(TurnRequest{TurnAction::FinishFlight},turn.pilot2()), "Pilot 2 flight after purchases");
         check(apply(TurnRequest{TurnAction::Roll},turn.pilot1()), "Production next turn after purchases"); conserved(state,reserve);
     }
+    {
+        GameSettings settings;
+        settings.startingOre=settings.startingCarbon=settings.startingGoods=5;
+        HostResourceReserve reserve(2,19);
+        auto state=ready(board,2,reserve,settings);
+        MatchTurnController turn(state,seedFor(6),reserve.supply());
+        std::string error;
+        int id=turn.pilot1();
+        check(turn.apply(TurnAction::Roll,id,0,{},state,reserve,topology,setup,error),"Batch production");
+        auto before=state;
+        auto old=turn;
+        TurnRequest request{TurnAction::TradeWithSupply};
+        const auto reject=[&](SupplyBundle cards){
+            request.trade=SupplyTrade{cards};
+            check(!turn.apply(request,id,state,reserve,topology,setup,error) && wire(state)==wire(before)
+                && wire(turn)==wire(old) && reserve.supply()==old.supply(),"Atomic batch rejection");
+        };
+        reject({{1,0,2},{0,1}});
+        reject({{3,0,3},{2}});
+        reject({{27},{0,9}});
+        reject({{3},{0,2}});
+        const SupplyBundle batch{{3,0,3},{0,1,0,1}};
+        request.trade=SupplyTrade{batch};
+        std::stringstream data;
+        writeTurnRequest(data,request);
+        auto decoded=readTurnRequest(data);
+        check(decoded.trade->batch==batch && turn.apply(decoded,id,state,reserve,topology,setup,error),"Batch round trip");
+        check(state.revision()==before.revision()+1 && turn.transactionCount()==1 && turn.extends(old,state,before)
+            && *state.privateHand(id)==PlayerTradeRules::after(*before.privateHand(id),batch.give,batch.receive),"Mixed exchange commits once");
+        std::istringstream snapshot(wire(turn));
+        check(MatchTurnController::read(snapshot,state).supplyReceipts()==turn.supplyReceipts(),"Batch recovery");
+        conserved(state,reserve);
+        const ResourceHand ample{9,9,9,9,9};
+        for (SupplyBundle cards : {SupplyBundle{{6},{0,2}},SupplyBundle{{3,0,0,0,2},{0,0,0,2}},SupplyBundle{{3,3},{1,1}}})
+            check(quoteSupply(cards,ample,ample,state.boardState(),id,false).error.empty(),"Valid groups and crossed assignments");
+        check(!quoteSupply({{6},{0,2}},ample,{0,1},state.boardState(),id,false).error.empty(),"Cannot partially fill order");
+    }
     // Each ordinary rate, repeated purchases up to every cap, and no payment at cap.
     for (int resource=0;resource<5;++resource)
     {

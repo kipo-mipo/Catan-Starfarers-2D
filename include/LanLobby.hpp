@@ -39,7 +39,8 @@ public:
 
     void begin();
     void leave();
-    void update(); // Nonblocking; call once per frame.
+    void update();
+    void update(float elapsedSeconds); // Nonblocking; call once per frame.
     bool startMatch(std::optional<std::uint32_t> fixedSeed = std::nullopt);
     const std::optional<PublicMatchSetup>& matchSetup() const;
     const std::string& setupError() const;

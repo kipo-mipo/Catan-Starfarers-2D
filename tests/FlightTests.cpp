@@ -116,6 +116,12 @@ void geometry(const board::BoardDefinition& board,const ResolvedMatchSetup& setu
     check(!rules.routeRejection(ship,longPath,11,state).empty(),"Hard speed bound");
     FlightTestAccess::add(state,2,ShipType::Trade,next);
     check(rules.routeRejection(ship,{next,ship.position},2,state).empty(),"Pass through occupied ship");
+    const auto paths=rules.routes(ship,6,state);
+    check(!paths.contains(next) && !paths.empty() && rules.routes(ship,0,state).empty(),"No occupied or over-budget endpoints");
+    const auto repeat=rules.routes(ship,6,state);
+    for (const auto& [end,move]:paths)
+        check(move.path==repeat.at(end).path && move.path.size()==pathTo(rules,ship.position,end,6).size()
+            && rules.routeRejection(ship,move.path,6,state,false,move.stationDock).empty(),"Deterministic shortest legal preview");
     check(!rules.routeRejection(ship,{next},2,state).empty(),"Cannot stop at ship");
     FlightTestAccess::ships(state).erase(state.boardState().ships().rbegin()->first);
     for(auto type:{SettlementType::Colony,SettlementType::Spaceport})
@@ -625,8 +631,8 @@ void presentation(const board::BoardDefinition& board, ResolvedMatchSetup setup)
     check(LocalActionContext::query(setupState, nullptr, waiting, false).message("Alex", waiting)
         == "Waiting for Alex to select a starting colony...", "Specific synchronized setup waiting message");
     auto query = [&](int id, bool pending = false) { return LocalActionContext::query(state, &turn, id, pending, &topology, &setup); };
-    check(query(active).roll && !query(waiting).roll && !query(active, true).roll, "Authorized roll only; pending suppresses controls");
-    check(query(waiting).message("Morgan", waiting) == "Waiting for Morgan to roll the dice...", "Synchronized name in waiting message");
+    check(!query(active).roll && !query(waiting).roll && !query(active, true).roll, "Neither player can trigger production");
+    check(query(waiting).message("Morgan", waiting) == "Morgan is rolling production dice.", "Synchronized name in waiting message");
     check(query(active, true).message("Morgan", active) == "Waiting for host confirmation...", "Pending status");
     std::mt19937 dice(seedFor(false) ^ 0x44494345u);
     const int total = std::uniform_int_distribution<int>(1, 6)(dice) + std::uniform_int_distribution<int>(1, 6)(dice);
@@ -675,7 +681,7 @@ void presentation(const board::BoardDefinition& board, ResolvedMatchSetup setup)
     activeObserver.observe(1, active, state, &turn);
     for (int i = 0; i < 4; ++i) check(activeObserver.resources().front().delta[i] == -1, "Ship purchase shows actual spent cards");
     check(turn.apply({TurnAction::FinishTradeAndBuild}, active, state, reserve, topology, setup, error), error);
-    check(!query(active).tradeAndBuild && query(active).shake && !query(waiting).shake, "Flight controls belong to current pilot");
+    check(!query(active).tradeAndBuild && !query(active).shake && !query(waiting).shake, "Shake is automatic for both pilots");
     observer.observe(2, waiting, state, &turn);
     check(observer.resources().empty() && observer.activity().empty(), "Restart clears history and baseline");
     // Off-turn mandatory response uses the same query on host and client.

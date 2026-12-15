@@ -47,11 +47,6 @@ void StartingColonyPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
     update(lobby);
 
     const auto phase = lobby.colonyDraft()->phase();
-    if (phase == MatchSetupPhase::StartingShips)
-    {
-        if (colonyShipButton_.handleEvent(event) && !lobby.placementPending()) shipType_ = ShipType::Colony;
-        if (tradeShipButton_.handleEvent(event) && !lobby.placementPending()) shipType_ = ShipType::Trade;
-    }
     if (phase == MatchSetupPhase::StartingMothershipUpgrades)
     {
         for (int type = 0; type < 3; ++type)
@@ -60,14 +55,6 @@ void StartingColonyPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
                 lobby.requestStartingBonus(static_cast<ShipUpgrade>(type));
         if (skipButton_.handleEvent(event) && !lobby.placementPending()
             && lobby.colonyDraft()->bonusRejection(lobby.localPlayerId(), std::nullopt).empty()) lobby.requestSkipBonus();
-    }
-    if (placeButton_.handleEvent(event) && canConfirm(lobby))
-    {
-        const auto node = *picker_.selected();
-        const auto revision = lobby.colonyDraft()->revision();
-        const bool accepted = phase == MatchSetupPhase::StartingSpaceports ? lobby.requestStartingSpaceport(node)
-            : phase == MatchSetupPhase::StartingShips ? lobby.requestStartingShip(shipType_, node) : lobby.requestColony(node);
-        if (accepted) { submitted_ = node; submittedRevision_ = revision; }
     }
     update(lobby);
 }
@@ -124,51 +111,12 @@ void StartingColonyPanel::renderControls(SDL_Renderer* r, const LanLobby& lobby)
 {
     using namespace ui;
     const auto& draft = *lobby.colonyDraft();
-    const int local = lobby.localPlayerId();
-    const bool ports = draft.phase() == MatchSetupPhase::StartingSpaceports;
-    const bool ships = draft.phase() == MatchSetupPhase::StartingShips;
-    const bool bonus = draft.phase() == MatchSetupPhase::StartingMothershipUpgrades;
-    const auto& board = draft.boardState();
-    const auto& e = draft.players().at(local).equipment;
-    const char* title = ports ? "Starting spaceport" : ships ? "Starting ship"
-        : bonus ? "Mothership bonus" : draft.complete() ? "Setup complete" : "Colony placement";
-    text(r,{0,176,352,30},title,28);
-    std::string progress;
-    if (bonus) progress = std::to_string(draft.resolvedBonuses())+" / "+std::to_string(draft.order().size())+" chosen";
-    else if (draft.phase()==MatchSetupPhase::StartingColonies)
-        progress = std::to_string(draft.completedPlacements())+" / "+std::to_string(draft.plan().totalPlacements)+" placed";
-    else progress = "Your colonies   "+std::to_string(board.colonyCount(local))+"     Spaceports   "+std::to_string(board.spaceportCount(local));
-    text(r,{0,211,352,20},progress,16,muted);
-    if (bonus)
-    {
-        for (const auto& button : bonusButtons_) button.render(r);
-        skipButton_.render(r);
-        if (skipButton_.isVisible()) text(r,{0,391,352,18},"No remaining upgrade fits your equipment limits.",16,gold);
-    }
-    else
-    {
-        if (ships) { colonyShipButton_.render(r); tradeShipButton_.render(r); }
-        if (const auto node = picker_.selected())
-        {
-            text(r,{0,290,352,22},"Node   "+std::to_string(node->x)+" , "+std::to_string(node->y),18,cyan);
-            if (draft.activePlayer()==local && !canConfirm(lobby))
-                wrap(r,{0,318,352,40},selectionRejection(lobby),16,gold);
-        }
-        else if (!ships && draft.activePlayer()==local)
-            text(r,{0,254,352,22},"Choose a location on the map to continue.",18,cyan);
-        placeButton_.render(r);
-    }
+    text(r,{0,185,352,30},"Mothership bonus",28);
+    text(r,{0,218,352,20},std::to_string(draft.resolvedBonuses())+" / "+std::to_string(draft.order().size())+" chosen",16,muted);
+    for (const auto& button : bonusButtons_) button.render(r);
+    skipButton_.render(r);
+    if (skipButton_.isVisible()) text(r,{0,391,352,18},"No remaining upgrade fits your equipment limits.",16,gold);
     wrap(r,{0,412,352,36},lobby.placementError(),16,gold);
-    fill(r,{0,458,352,1},line);
-    text(r,{0,470,352,22},"YOUR MOTHERSHIP",16,cyan);
-    text(r,{0,498,352,22},"Boosters  "+std::to_string(e[0])+" / 6      Pods  "+std::to_string(e[1])+
-        " / 5      Cannons  "+std::to_string(e[2])+" / 6",16);
-    std::string order;
-    for (int id : draft.order()) for (const auto& p : lobby.roster())
-        if (id == p.id) order += (order.empty() ? "" : "   >   ") + p.name;
-    text(r,{0,535,352,20},"SEATING ORDER",16,cyan);
-    wrap(r,{0,557,352,54},order,16);
-    text(r,{0,625,352,22},"Middle drag to pan    /    Scroll to zoom",16,muted);
 }
 
 void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
@@ -227,6 +175,13 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
     if (showInspection && picker_.hovered()) ring(renderer, point(*picker_.hovered()), 10, {255, 255, 255, 255});
     if (showInspection && picker_.selected())
     {
+        if (canConfirm(lobby))
+        {
+            const auto p=point(*picker_.selected());
+            for (const auto& player : roster) if (player.id==local)
+                art::piece(renderer,{float(p.x),float(p.y)},{player.color.r,player.color.g,player.color.b,180},
+                    ports ? art::Piece::Spaceport : ships ? (shipType_==ShipType::Trade ? art::Piece::TradeShip : art::Piece::ColonyShip) : art::Piece::Colony);
+        }
         ring(renderer, point(*picker_.selected()), 13, {255, 210, 65, 255});
         ring(renderer, point(*picker_.selected()), 15, {255, 210, 65, 255});
     }
