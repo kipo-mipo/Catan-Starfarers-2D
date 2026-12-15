@@ -1,4 +1,5 @@
 #include "TurnPanel.hpp"
+#include "MatchUI.hpp"
 #include <algorithm>
 
 namespace
@@ -142,16 +143,16 @@ void TurnPanel::renderPlayerTrade(SDL_Renderer* renderer, const LanLobby& lobby)
     const bool partner = trade && trade->partner == local;
     const bool spectator = trade && !partner && trade->active != local;
     const auto line = [&](float x, float y, const std::string& label) {
-        SDL_RenderDebugText(renderer, x, y, label.c_str());
+        ui::detail(renderer,y,label,x,352-x);
     };
     if (!trade && !context(lobby).offerTrade)
     {
-        line(80, 458, lobby.placementPending() ? "Waiting for host confirmation..."
+        line(0, 458, lobby.placementPending() ? "Waiting for host confirmation..."
             : turn.tradingPermission() == TradingPermission::SupplyOnly ? "Pilot 2 may trade with the supply only."
             : "No open player trade.");
         int row = 0;
         for (auto it = turn.recentTrades().rbegin(); it != turn.recentTrades().rend() && row < 7; ++it)
-            line(80, 484.f + 19 * row++, "Trade " + std::to_string(it->revision) + "  "
+            line(0, 484.f + 19 * row++, "Trade " + std::to_string(it->revision) + "  "
                 + playerName(lobby, it->agreement.active) + " / " + playerName(lobby, it->agreement.partner));
         return;
     }
@@ -171,17 +172,17 @@ void TurnPanel::renderPlayerTrade(SDL_Renderer* renderer, const LanLobby& lobby)
         title = !trade->agreed() ? "Waiting for " + other : other
             + (trade->status == PlayerTradeStatus::Countered ? " proposed a counteroffer" : " accepted your offer");
     }
-    line(80, 456, title);
+    line(0, 456, title);
     nextPartner_.render(renderer);
-    line(spectator ? 146.f : 158.f, 475, spectator ? playerName(lobby, trade->active).substr(0, 12) + " gives" : "YOU GIVE");
-    line(315, 475, spectator ? playerName(lobby, trade->partner).substr(0, 12) + " gives" : "YOU RECEIVE");
+    line(70, 475, spectator ? playerName(lobby, trade->active).substr(0, 12) + " gives" : "YOU GIVE");
+    line(228, 475, spectator ? playerName(lobby, trade->partner).substr(0, 12) + " gives" : "YOU RECEIVE");
     auto terms = draftTerms_;
     for (int row = 0; row < 5; ++row)
     {
         const float y = 494.f + 23 * row;
-        line(80, y, resourceName(static_cast<ResourceCard>(row)));
+        line(0, y, resourceName(static_cast<ResourceCard>(row)));
         for (int side = 0; side < 2; ++side)
-            line(210.f + 192 * side, y, std::to_string(column(terms, partner, side)[row]));
+            line(120.f + 168 * side, y, std::to_string(column(terms, partner, side)[row]));
     }
     for (const auto& button : amounts_) button.render(renderer);
     sendOffer_.render(renderer);
@@ -189,9 +190,9 @@ void TurnPanel::renderPlayerTrade(SDL_Renderer* renderer, const LanLobby& lobby)
     closeOffer_.render(renderer);
     if (!sendOffer_.isVisible() && !spectator && !lobby.placementPending())
     {
-        if (!trade) line(80, 614, "Choose two different, nonempty bundles.");
-        else if (editingTrade_) line(80, 614, "Change the terms");
+        if (!trade) line(0, 614, "Choose two different, nonempty bundles.");
+        else if (editingTrade_) line(0, 614, "Change the terms");
         else if ((partner && !trade->agreed()) || (!partner && trade->agreed()))
-            line(80, 614, "Insufficient cards");
+            line(0, 614, "Insufficient cards");
     }
 }

@@ -22,6 +22,7 @@ class BoardRenderer
 {
 public:
     void reset();
+    bool fitted() const { return fitted_; }
     void fit(const board::BoardTopology& topology, SDL_FRect viewport);
     // Input must already be converted to SDL renderer coordinates.
     void handleEvent(const SDL_Event& event, SDL_FRect viewport);
@@ -38,4 +39,5 @@ private:
     BoardPoint center_;
     double scale_ = 32;
     bool dragging_ = false;
+    bool fitted_ = false;
 };

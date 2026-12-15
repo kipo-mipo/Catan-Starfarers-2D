@@ -22,8 +22,18 @@ if(WIN32)
 endif()
 
 add_executable(MyGame src/main.cpp)
+# Embed the pre-baked OFL font. Running the game never requires Python or a font path.
+set(atlas "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/barlow.png")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${atlas}")
+file(READ "${atlas}" atlas_hex HEX)
+string(REGEX REPLACE "(..)" "0x\\1," atlas_bytes "${atlas_hex}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/barlow.inc" CONTENT "${atlas_bytes}")
+add_library(MatchUI STATIC src/MatchUI.cpp src/SpaceArt.cpp)
+target_include_directories(MatchUI PUBLIC include PRIVATE assets/fonts "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(MatchUI PUBLIC SDL3::SDL3)
+
 add_library(GameUI STATIC
-    src/Game.cpp
+    src/Game.cpp src/GameHUD.cpp
     src/GameOverPanel.cpp
     src/Button.cpp
     src/Slider.cpp
@@ -52,7 +62,7 @@ target_include_directories(GameUI PUBLIC
 )
 
 target_link_libraries(MyGame PRIVATE GameUI)
-target_link_libraries(GameUI PUBLIC
+target_link_libraries(GameUI PUBLIC MatchUI
     SDL3::SDL3
     LanLobby
     GameLogic
@@ -144,6 +154,9 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(MatchUITests tests/MatchUITests.cpp)
+    target_link_libraries(MatchUITests PRIVATE GameUI)
+    add_test(NAME MatchUITests COMMAND MatchUITests)
     add_executable(FullMatchTests tests/FullMatchTests.cpp)
     target_link_libraries(FullMatchTests PRIVATE GameLogic)
     foreach(scenario IN ITEMS Rotation Victory Authority Endurance)
@@ -190,7 +203,7 @@ if(BUILD_TESTING)
     target_link_libraries(StartingColonyDraftTests PRIVATE GameLogic)
     add_test(NAME StartingColonyDraftTests COMMAND StartingColonyDraftTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json")
     add_executable(BoardNodePickerTests tests/BoardNodePickerTests.cpp src/BoardNodePicker.cpp src/BoardRenderer.cpp)
-    target_link_libraries(BoardNodePickerTests PRIVATE BoardCore MatchSetup SDL3::SDL3)
+    target_link_libraries(BoardNodePickerTests PRIVATE MatchUI BoardCore MatchSetup SDL3::SDL3)
     add_test(NAME BoardNodePickerTests COMMAND BoardNodePickerTests)
     add_executable(StartingPlacementTests tests/StartingPlacementTests.cpp)
     target_link_libraries(StartingPlacementTests PRIVATE GameLogic)
@@ -205,7 +218,7 @@ if(BUILD_TESTING)
     # Includes full public-view recovery and malformed-snapshot validation in Debug.
     set_tests_properties(LanMatchProtocolTests PROPERTIES TIMEOUT 120)
     add_executable(MatchSetupTests tests/MatchSetupTests.cpp src/BoardRenderer.cpp)
-    target_link_libraries(MatchSetupTests PRIVATE MatchSetup SDL3::SDL3)
+    target_link_libraries(MatchSetupTests PRIVATE MatchUI MatchSetup SDL3::SDL3)
     target_include_directories(MatchSetupTests SYSTEM PRIVATE external/json)
     add_test(NAME MatchSetupTests COMMAND MatchSetupTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/seeded-board.png")
@@ -225,7 +238,7 @@ if(BUILD_TESTING)
     # Headless SDL now also explores before founding; allow the bounded extra turns.
     set_tests_properties(GameBoardIntegrationTests PROPERTIES TIMEOUT 120)
     add_executable(MatchBoardTests tests/MatchBoardTests.cpp src/MatchBoard.cpp src/BoardRenderer.cpp)
-    target_link_libraries(MatchBoardTests PRIVATE BoardCore MatchSetup SDL3::SDL3)
+    target_link_libraries(MatchBoardTests PRIVATE MatchUI BoardCore MatchSetup SDL3::SDL3)
     add_test(NAME MatchBoardTests COMMAND MatchBoardTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
     add_executable(BoardTests tests/BoardTests.cpp)
     target_link_libraries(BoardTests PRIVATE BoardCore)
@@ -233,7 +246,7 @@ if(BUILD_TESTING)
     add_test(NAME BoardTests COMMAND BoardTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
     add_executable(ButtonTests tests/ButtonTests.cpp src/Button.cpp)
     target_include_directories(ButtonTests PRIVATE include)
-    target_link_libraries(ButtonTests PRIVATE SDL3::SDL3)
+    target_link_libraries(ButtonTests PRIVATE MatchUI SDL3::SDL3)
     add_test(NAME ButtonTests COMMAND ButtonTests)
     add_executable(LanLobbyTests tests/LanLobbyTests.cpp)
     target_link_libraries(LanLobbyTests PRIVATE LanLobby)
@@ -243,7 +256,7 @@ if(BUILD_TESTING)
         PROPERTIES ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
     add_executable(SettingsTests tests/SettingsTests.cpp src/Slider.cpp src/SettingsPanel.cpp src/Button.cpp)
     target_include_directories(SettingsTests PRIVATE include)
-    target_link_libraries(SettingsTests PRIVATE SDL3::SDL3 GameLogic)
+    target_link_libraries(SettingsTests PRIVATE MatchUI SDL3::SDL3 GameLogic)
     add_test(NAME SettingsTests COMMAND SettingsTests)
     add_executable(LobbyIdentityTests tests/LobbyIdentityTests.cpp src/LobbyIdentityPanel.cpp)
     target_include_directories(LobbyIdentityTests PRIVATE include)

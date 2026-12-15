@@ -57,7 +57,7 @@ struct GameBoardIntegrationTest
             e.type = SDL_EVENT_MOUSE_BUTTON_UP; SDL_PushEvent(&e); game.handleEvents(); game.update(0.016f);
         };
         const auto clickNode = [&](Game& game, board::VertexCoord node) {
-            const auto p = game.boardRenderer.toScreen(BoardRenderer::world(node), Game::boardViewport);
+            const auto p = game.boardRenderer.toScreen(BoardRenderer::world(node), game.layout.board);
             click(game, static_cast<float>(p.x), static_cast<float>(p.y));
         };
         host.lobby.begin(); pump([&] { return host.lobby.state() == LanLobby::State::Hosting; });
@@ -158,7 +158,7 @@ struct GameBoardIntegrationTest
                         for(Game* screen:{&host,&client}) {
                             const auto& events=screen->observer.activity();
                             check(std::any_of(events.begin(),events.end(),[](const auto& e){return e.description.find("permanent VP")!=std::string::npos;}),"Both observers announce liberation");
-                            const auto pixel=screen->boardRenderer.toScreen(BoardRenderer::world({2*planet.hex.q+planet.hex.r,3*planet.hex.r}),Game::boardViewport);
+                            const auto pixel=screen->boardRenderer.toScreen(BoardRenderer::world({2*planet.hex.q+planet.hex.r,3*planet.hex.r}),screen->layout.board);
                             screen->planetPointer=pixel; screen->render();
                             auto* image=SDL_RenderReadPixels(screen->renderer,nullptr);
                             check(image && SDL_SavePNG(image,(preview.string()+(ice?"-ice":"-pirate")+(screen==&host?"-host.png":"-client.png")).c_str()),"Capture liberated appearance and contextual information");

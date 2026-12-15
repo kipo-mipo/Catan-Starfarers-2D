@@ -1,16 +1,17 @@
 #include "TurnPanel.hpp"
+#include "MatchUI.hpp"
 #include <algorithm>
 namespace {
-void text(SDL_Renderer* r,float y,const std::string& value) { SDL_RenderDebugText(r,80,y,value.c_str()); }
+void text(SDL_Renderer* r,float y,const std::string& value) { ui::detail(r,y,value); }
 std::string name(const LanLobby& lobby,int id) { for(const auto& p:lobby.roster()) if(p.id==id) return p.name; return "Player"; }
 }
 void TurnPanel::updateEncounter(const LanLobby& lobby)
 {
     if(encounterOptions_.empty()) {
-        for(int i=0;i<6;++i) encounterOptions_.emplace_back(SDL_FRect{80.0f+(i%2)*205,497.0f+(i/2)*32,195,28},"Choice");
+        for(int i=0;i<6;++i) encounterOptions_.emplace_back(SDL_FRect{(i%2)*180.f,497.0f+(i/2)*32,172,28},"Choice");
         for(int i=0;i<5;++i) {
-            encounterMinus_.emplace_back(SDL_FRect{350,490.0f+i*21,55,19},"-");
-            encounterPlus_.emplace_back(SDL_FRect{420,490.0f+i*21,55,19},"+");
+            encounterMinus_.emplace_back(SDL_FRect{236,490.0f+i*21,55,19},"-");
+            encounterPlus_.emplace_back(SDL_FRect{297,490.0f+i*21,55,19},"+");
         }
     }
     if(encounterRevision_!=lobby.colonyDraft()->revision()) {
@@ -89,7 +90,9 @@ void TurnPanel::renderEncounter(SDL_Renderer* r,const LanLobby& lobby) const
             return name(lobby,id).substr(0,9)+": "+movementBallName(roll.balls.first)+"+"+movementBallName(roll.balls.second)
                 +" C"+std::to_string(roll.cannons)+" S"+std::to_string(roll.scientist)+" = "+std::to_string(roll.strength());
         };
-        text(r,574,line(combat->pilot,combat->active)); text(r,587,line(combat->adversary,combat->opposing));
+        // Keep the complete six-option grid and every payment row unobstructed.
+        text(r,637,line(combat->pilot,combat->active));
+        text(r,651,line(combat->adversary,combat->opposing));
     }
     confirmEncounter_.render(r);
 }

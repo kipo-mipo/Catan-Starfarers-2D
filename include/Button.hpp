@@ -20,7 +20,9 @@ public:
     void setPosition(float x, float y);
     void setSize(float width, float height);
     void setColors(ButtonColors colors);
-    // Single-line ASCII text, drawn with SDL's built-in bitmap font.
+    SDL_FPoint center() const { return {bounds.x + bounds.w/2, bounds.y + bounds.h/2}; }
+    void setPrimary(bool value = true) { primary = value; }
+    void setSelected(bool value) { selected = value; }
     void setText(std::string text);
     void setVisible(bool visible);
     bool isVisible() const { return visible; }
@@ -39,5 +41,7 @@ private:
     ButtonColors colors;
     bool hovered = false;
     bool pressed = false;
+    bool primary = false;
+    bool selected = false;
     bool visible = true;
 };

@@ -1,0 +1,89 @@
+#include "MatchLayout.hpp"
+#include "MatchUI.hpp"
+#include "BoardRenderer.hpp"
+#include <cstdlib>
+#include <iostream>
+
+namespace
+{
+void check(bool pass, const char* message)
+{
+    if (!pass) { std::cerr << message << " " << SDL_GetError() << '\n'; std::exit(1); }
+}
+void layout(int w,int h)
+{
+    const auto l=MatchLayout::calculate(w,h);
+    check(l.width >= 1080 && l.height >= 720 && std::abs(l.width*h-l.height*w)<=std::max(w,h),
+        "Logical aspect follows output");
+    const auto inside=[&](SDL_FRect b) {
+        return b.x>=0 && b.y>=0 && b.x+b.w<=l.width+.01f && b.y+b.h<=l.height+.01f;
+    };
+    check(inside(l.board) && inside(l.rail) && l.board.w*l.board.h>760*390 &&
+        l.board.w>.63f*l.width && l.dock.h>=660,"Room for map and entire action panel");
+    if (w==1280) check(l.board.w>=.70f*l.width,"Desktop board width");
+    check(l.compact==(w==1024 || w==800),"Compact layout only on narrow windows");
+    for (const auto b:{l.hand,l.players,l.rail,l.fit,l.quit,l.leave,l.receipts,l.activity})
+        check(inside(b) && (b.x>=l.board.x+l.board.w || b.y>=l.board.y+l.board.h || b.y+b.h<=l.board.y),
+            "Board cannot overlap HUD");
+    check(!l.onBoard({l.rail.x,200}) && !l.onBoard({200,l.hand.y}) && l.onBoard({l.rail.x-1,l.hand.y-1}),
+        "Edge pixels have exactly one input owner");
+    check(!SDL_HasRectIntersectionFloat(&l.receipts,&l.activity) &&
+        !SDL_HasRectIntersectionFloat(&l.fit,&l.leave) && !SDL_HasRectIntersectionFloat(&l.leave,&l.quit) &&
+        l.fit.y>=l.dock.h,"Utility controls and scrolling regions separated");
+    for (int i=0;i<5;++i)
+    {
+        const auto card=l.card(i);
+        check(inside(card) && card.w>=128 && card.h>=76,"Five readable resource cards");
+        if (i) check(l.card(i-1).x+l.card(i-1).w<card.x,"Resource gap");
+    }
+    for (int n=2;n<=6;++n)
+        for (int i=0;i<n;++i)
+            check(inside(l.player(i,n)) && l.player(i,n).w>106,"Public roster fits");
+    const auto screen=l.toScreen({151,610});
+    SDL_Event e{};
+    e.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.x=screen.x; e.button.y=screen.y;
+    const auto local=l.toDock(e);
+    check(local.button.x==151 && local.button.y==610,"Dock inverse hit test");
+    BoardRenderer camera;
+    const auto p=camera.toWorld(camera.toScreen({-3,1.5},l.board),l.board);
+    check(std::abs(p.x+3)<.001 && std::abs(p.y-1.5)<.001,"Camera round trip");
+}
+}
+
+int main()
+{
+    layout(1280,720); layout(1600,900); layout(1024,768); layout(800,600);
+    layout(960,540); layout(1920,1080); layout(3440,1440);
+    auto* surface=SDL_CreateSurface(400,100,SDL_PIXELFORMAT_RGBA32);
+    auto* r=SDL_CreateSoftwareRenderer(surface);
+    check(r && ui::initialize(r) && ui::initialize(r),"Font atlas initializes once per renderer");
+    SDL_SetRenderDrawColor(r,0,0,0,255); SDL_RenderClear(r);
+    SDL_Rect outer{10,10,350,80};
+    SDL_SetRenderClipRect(r,&outer);
+    {
+        ui::Clip clip(r,{5,20,390,80});
+        ui::text(r,{0,20,390,40},"Trade & Build",28);
+        ui::fill(r,{0,70,400,30},ui::cyan);
+    }
+    SDL_Rect restored{};
+    SDL_GetRenderClipRect(r,&restored);
+    check(SDL_RectsEqual(&restored,&outer),"Parent clip restored");
+    SDL_SetRenderClipRect(r,nullptr);
+    SDL_RenderPresent(r);
+    int lit=0;
+    for (int y=0;y<100;++y) for (int x=0;x<400;++x)
+    {
+        Uint8 red,green,blue,alpha;
+        SDL_ReadSurfacePixel(surface,x,y,&red,&green,&blue,&alpha);
+        if (green)
+        {
+            check(x>=10 && x<360 && y>=20 && y<90,"Nested clip intersection respected");
+            if (y<70) ++lit;
+        }
+    }
+    check(lit>150,"Embedded font renders visible glyphs");
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+    SDL_Quit();
+}

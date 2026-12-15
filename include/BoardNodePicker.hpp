@@ -11,6 +11,7 @@ public:
     void handleEvent(const SDL_Event& event, const board::BoardTopology& topology,
                      const BoardRenderer& camera, SDL_FRect viewport);
     void refresh(const board::BoardTopology& topology, const BoardRenderer& camera, SDL_FRect viewport);
+    void clearHover() { hovered_.reset(); mouse_.reset(); }
     void clearSelection() { selected_.reset(); }
     void reset() { selected_.reset(); hovered_.reset(); mouse_.reset(); }
     const std::optional<board::VertexCoord>& selected() const { return selected_; }

@@ -1,4 +1,6 @@
 #include "Game.hpp"
+#include "MatchUI.hpp"
+#include "SpaceArt.hpp"
 
 #include <iostream>
 #include <algorithm>
@@ -54,6 +56,12 @@ bool Game::init()
     }
 
     SDL_SetRenderLogicalPresentation(renderer, 1280, 720, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    if (!ui::initialize(renderer))
+    {
+        std::cerr << "Cannot initialize embedded HUD font: " << SDL_GetError() << '\n';
+        return false;
+    }
+    if (!art::initialize(renderer)) SDL_Log("Starfield fallback: %s",SDL_GetError());
     running = true;
     return true;
 }
@@ -85,6 +93,102 @@ void Game::run()
     }
 }
 
+void Game::cancelMatchInput()
+{
+    planetPointer.reset();
+    hud.clearPointer();
+    capturedButton = 0;
+    pointerOnBoard = false;
+    SDL_Event lost{};
+    lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    boardRenderer.handleEvent(lost,layout.board);
+    colonyPanel.cancelPresses();
+    turnPanel.cancelPresses();
+    fitButton.handleEvent(lost);
+    leaveButton.handleEvent(lost);
+    quitButton.handleEvent(lost);
+}
+
+void Game::layoutMatch()
+{
+    const bool playing = gameRules && !results;
+    int w=0, h=0;
+    if (!SDL_GetRenderOutputSize(renderer,&w,&h) || w<=0 || h<=0) return;
+    const auto next = MatchLayout::calculate(w,h);
+    if (playing == matchCanvas && (!playing || (layout.width == next.width && layout.height == next.height))) return;
+    matchCanvas = playing;
+    SDL_SetBooleanProperty(SDL_GetRendererProperties(renderer),ui::matchButtons,playing);
+    cancelMatchInput();
+    layout = next;
+    SDL_SetRenderLogicalPresentation(renderer,playing ? layout.width : 1280,playing ? layout.height : 720,
+        SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    if (playing)
+    {
+        fitButton.setBounds(layout.fit);
+        leaveButton.setBounds(layout.leave);
+        quitButton.setBounds(layout.quit);
+        // Keep a user-chosen pan/zoom. Only a fitted map tracks the new bounds.
+        if (matchBoard.data() && boardRenderer.fitted())
+            boardRenderer.fit(matchBoard.data()->topology,layout.board);
+    }
+}
+
+void Game::handleMatchEvent(const SDL_Event& e)
+{
+    if (e.type==SDL_EVENT_WINDOW_MOUSE_LEAVE || e.type==SDL_EVENT_WINDOW_FOCUS_LOST ||
+        e.type==SDL_EVENT_WINDOW_RESIZED || e.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
+    {
+        cancelMatchInput();
+        return;
+    }
+    SDL_FPoint p{};
+    if (e.type==SDL_EVENT_MOUSE_MOTION) p={e.motion.x,e.motion.y};
+    else if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN || e.type==SDL_EVENT_MOUSE_BUTTON_UP) p={e.button.x,e.button.y};
+    else if (e.type==SDL_EVENT_MOUSE_WHEEL) p={e.wheel.mouse_x,e.wheel.mouse_y};
+    else return;
+
+    // One pointer gesture belongs to one surface. Crossing the boundary cancels
+    // the gesture, including any partially plotted Flight step.
+    const bool onBoard = matchBoard.data() && layout.onBoard(p);
+    if (capturedButton && (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN || e.type==SDL_EVENT_MOUSE_WHEEL)) return;
+    if (onBoard!=pointerOnBoard)
+    {
+        const bool held = capturedButton!=0;
+        cancelMatchInput();
+        pointerOnBoard = onBoard;
+        if (held && e.type!=SDL_EVENT_MOUSE_MOTION) return;
+    }
+    if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN) capturedButton=e.button.button;
+    if (e.type==SDL_EVENT_MOUSE_BUTTON_UP)
+    {
+        if (e.button.button!=capturedButton) return;
+        capturedButton=0;
+    }
+    if (!onBoard)
+    {
+        hud.handleEvent(e,layout,observer);
+        if (quitButton.handleEvent(e)) { running=false; return; }
+        if (leaveButton.handleEvent(e)) { lobby.leave(); return; }
+        if (!matchBoard.data()) return;
+        if (fitButton.handleEvent(e)) { boardRenderer.fit(matchBoard.data()->topology,layout.board); return; }
+        const auto local = layout.toDock(e);
+        if (lobby.turn()) turnPanel.handleEvent(local,lobby);
+        else colonyPanel.handleEvent(local,lobby);
+        return;
+    }
+    planetPointer = BoardPoint{p.x,p.y};
+    const auto& topology = matchBoard.data()->topology;
+    if (turnPanel.selectingShips(lobby) || turnPanel.selectingSpaceports(lobby) || turnPanel.selectingFlight(lobby))
+        turnPanel.handleBoardEvent(e,lobby,topology,boardRenderer,layout.board);
+    else colonyPanel.handleBoardEvent(e,topology,boardRenderer,layout.board);
+    boardRenderer.handleEvent(e,layout.board);
+    if (e.type==SDL_EVENT_MOUSE_BUTTON_UP && e.button.button==SDL_BUTTON_LEFT)
+    {
+        if (lobby.turn()) turnPanel.update(lobby);
+        else colonyPanel.update(lobby);
+    }
+}
+
 void Game::handleEvents()
 {
     SDL_Event event;
@@ -96,9 +200,11 @@ void Game::handleEvents()
             running = false;
         }
 
+        if (event.type==SDL_EVENT_WINDOW_RESIZED || event.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
+            layoutMatch();
         // Keep hit testing aligned with rendering on high-DPI displays.
         if (!SDL_ConvertEventToRenderCoordinates(renderer, &event)) continue;
-        if (event.type == SDL_EVENT_MOUSE_MOTION) planetPointer = BoardPoint{event.motion.x, event.motion.y};
+        if (results && event.type == SDL_EVENT_MOUSE_MOTION) planetPointer = BoardPoint{event.motion.x, event.motion.y};
         if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) planetPointer.reset();
         const auto state = lobby.state();
         const bool canEditSettings = state == LanLobby::State::Hosting && !lobby.matchStarted();
@@ -122,6 +228,13 @@ void Game::handleEvents()
             settingsPanel.open();
             continue;
         }
+        if (lobby.matchStarted() && !results)
+        {
+            // Victory or startup can commit before this event queue drains.
+            if (gameRules && !(lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft())))
+                handleMatchEvent(event);
+            continue;
+        }
         if (quitButton.handleEvent(event))
         {
             running = false;
@@ -137,23 +250,8 @@ void Game::handleEvents()
             if (leaveButton.handleEvent(event)) lobby.leave();
             continue;
         }
-        // A host-local click can commit victory before this event queue drains.
-        if (lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft())) continue;
+        if (gameRules) continue; // Leaving, before the next update.
         boardSelectionPanel.handleEvent(event, lobby);
-        if (lobby.matchStarted() && matchBoard.data())
-        {
-            if (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x >= 500 && event.wheel.mouse_x < 835
-                && event.wheel.mouse_y >= 510 && !observer.resources().empty())
-            {
-                const int next = static_cast<int>(resourceHistoryIndex) - static_cast<int>(event.wheel.y);
-                resourceHistoryIndex = static_cast<std::size_t>(std::clamp(next, 0, static_cast<int>(observer.resources().size()) - 1));
-            }
-            boardRenderer.handleEvent(event, boardViewport);
-            if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, boardViewport);
-            if (!turnPanel.selectingShips(lobby) && !turnPanel.selectingSpaceports(lobby) && !turnPanel.selectingFlight(lobby)) colonyPanel.handleEvent(event, lobby, matchBoard.data()->topology, boardRenderer, boardViewport);
-            turnPanel.handleBoardEvent(event, lobby, matchBoard.data()->topology, boardRenderer, boardViewport);
-            turnPanel.handleEvent(event, lobby);
-        }
         if (!lobby.matchStarted())
         {
             if (identityPanel.handleEvent(event, window))
@@ -174,7 +272,7 @@ void Game::handleEvents()
     }
 }
 
-void Game::update(float /* deltaTime */)
+void Game::update(float deltaTime)
 {
     lobby.update();
     boardSelectionPanel.update(lobby);
@@ -185,11 +283,12 @@ void Game::update(float /* deltaTime */)
         planetPointer.reset();
         colonyPanel.reset();
         turnPanel.reset();
-        observer.reset(); resourceHistoryIndex = 0;
+        observer.reset(); hud = {};
         // The same validated host snapshot initializes the host and every client.
         gameRules.emplace(lobby.settings());
         if (lobby.selectedBoard() && matchBoard.load(*lobby.selectedBoard()))
-            boardRenderer.fit(matchBoard.data()->topology, boardViewport);
+            boardRenderer.fit(matchBoard.data()->topology,layout.board);
+        cancelMatchInput();
     }
     else if (!lobby.matchStarted() && gameRules)
     {
@@ -201,7 +300,7 @@ void Game::update(float /* deltaTime */)
         boardRenderer.reset();
         colonyPanel.reset();
         turnPanel.reset();
-        observer.reset(); resourceHistoryIndex = 0;
+        observer.reset(); hud = {};
         fitButton.setBounds({80, 430, 400, 56});
     }
 
@@ -232,10 +331,10 @@ void Game::update(float /* deltaTime */)
     }
     if (lobby.matchStarted() && lobby.colonyDraft())
     {
-        const auto before = observer.resources().empty() ? 0 : observer.resources().front().revision;
         observer.observe(lobby.matchId(), lobby.localPlayerId(), *lobby.colonyDraft(), lobby.turn() ? &*lobby.turn() : nullptr, lobby.matchSetup() ? &*lobby.matchSetup() : nullptr);
-        if (!observer.resources().empty() && observer.resources().front().revision != before) resourceHistoryIndex = 0;
+        hud.update(deltaTime,lobby,observer);
     }
+    layoutMatch();
     startButton.setVisible(lobby.canStart());
     settingsButton.setVisible(lobby.state() == LanLobby::State::Hosting && !lobby.matchStarted());
     if (results)
@@ -244,11 +343,7 @@ void Game::update(float /* deltaTime */)
         leaveButton.setBounds({520,636,240,50});
         quitButton.setBounds({810,636,240,50});
     }
-    else if (lobby.turn())
-    {
-        fitButton.setBounds({80,650,125,40}); leaveButton.setBounds({215,650,125,40}); quitButton.setBounds({350,650,130,40});
-    }
-    else
+    else if (!gameRules)
     {
         fitButton.setBounds({80,430,400,56}); leaveButton.setBounds({80,510,400,64}); quitButton.setBounds({80,590,400,64});
     }
@@ -256,6 +351,7 @@ void Game::update(float /* deltaTime */)
 
 void Game::render()
 {
+    layoutMatch();
     SDL_SetRenderDrawColor(renderer, 30, 30, 40, 255);
     SDL_RenderClear(renderer);
     if (lobby.matchStarted() && gameRules)
@@ -349,33 +445,33 @@ void Game::renderMatch()
         quitButton.render(renderer);
         return;
     }
-    SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-    SDL_RenderDebugText(renderer, 80, 40, "CATAN STARFARERS 2D | MATCH");
-    wrappedText(renderer, lobby.status(), 80, 65, 48, 3);
-    if (const auto& data = matchBoard.data())
+    SDL_BlendMode previous{};
+    SDL_GetRenderDrawBlendMode(renderer,&previous);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    if (const auto& data = matchBoard.data(); data && lobby.colonyDraft())
     {
-        wrappedText(renderer, "Board: " + data->definition.name, 520, 40, 90, 2);
-        SDL_RenderDebugText(renderer, 520, 85, "Middle drag: pan | Wheel: zoom | Fit Board: reset view");
-        boardRenderer.render(renderer, data->definition, data->topology, boardViewport,
-                             lobby.matchSetup() ? &*lobby.matchSetup() : nullptr,
-                             {lobby.colonyDraft() ? lobby.colonyDraft()->revision() : 0,
-                              lobby.colonyDraft() ? &lobby.colonyDraft()->boardState() : nullptr});
-        colonyPanel.render(renderer, lobby, boardRenderer, boardViewport, !turnPanel.selectingShips(lobby) && !turnPanel.selectingSpaceports(lobby) && !turnPanel.selectingFlight(lobby));
-        turnPanel.render(renderer, lobby);
-        turnPanel.renderConstructionSites(renderer, lobby, boardRenderer, boardViewport);
-        renderUpdates();
+        const auto board = layout.board;
+        boardRenderer.render(renderer,data->definition,data->topology,board,
+            lobby.matchSetup() ? &*lobby.matchSetup() : nullptr,
+            {hud.highlightRevision(), &lobby.colonyDraft()->boardState()});
+        colonyPanel.render(renderer,lobby,boardRenderer,board,!turnPanel.selectingShips(lobby)
+            && !turnPanel.selectingSpaceports(lobby) && !turnPanel.selectingFlight(lobby));
+        turnPanel.renderConstructionSites(renderer,lobby,boardRenderer,board);
+        hud.render(renderer,layout,lobby,observer,turnPanel.context(lobby),turnPanel.emphasizedResources(lobby));
+        SDL_SetRenderViewport(renderer,&layout.dock);
+        if (lobby.turn()) turnPanel.render(renderer,lobby);
+        else colonyPanel.renderControls(renderer,lobby);
+        SDL_SetRenderViewport(renderer,nullptr);
         renderPlanetInfo();
         fitButton.render(renderer);
     }
     else
     {
-        SDL_SetRenderDrawColor(renderer, 255, 170, 155, 255);
-        SDL_RenderDebugText(renderer, 520, 120, "BOARD LOAD FAILED");
-        wrappedText(renderer, matchBoard.error(), 520, 155, 88, 25);
-        SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-        SDL_RenderDebugText(renderer, 520, 610, "See the console for full details. Fix the map, then leave");
-        SDL_RenderDebugText(renderer, 520, 630, "and start a new match to retry. LAN updates remain active.");
+        ui::text(renderer,{24,38,layout.board.w-48,42},"Board unavailable",28,ui::gold);
+        ui::wrap(renderer,{24,100,layout.board.w-48,320},matchBoard.error(),18);
+        ui::text(renderer,{24,430,layout.board.w-48,26},"Fix the map, leave and start a new match to retry.",18);
     }
+    SDL_SetRenderDrawBlendMode(renderer,previous);
     leaveButton.render(renderer);
     quitButton.render(renderer);
 }
@@ -384,7 +480,7 @@ void Game::renderPlanetInfo()
 {
     if (!planetPointer || !lobby.matchSetup() || !lobby.colonyDraft()) return;
     const SDL_FPoint pointer{static_cast<float>(planetPointer->x), static_cast<float>(planetPointer->y)};
-    const auto viewport = results ? GameOverPanel::viewport : boardViewport;
+    const auto viewport = results ? GameOverPanel::viewport : layout.board;
     if (!SDL_PointInRectFloat(&pointer, &viewport)) return;
     const auto world = boardRenderer.toWorld(*planetPointer, viewport);
     const auto& state = *lobby.colonyDraft();
@@ -395,7 +491,15 @@ void Game::renderPlanetInfo()
         if (dx * dx + dy * dy > 0.55 * 0.55) continue;
         const auto* ice = std::get_if<IcePlanetDisc>(&planet.disc.content);
         const auto* pirate = std::get_if<PirateBaseDisc>(&planet.disc.content);
-        if (!ice && !pirate) return;
+        if (!ice && !pirate)
+        {
+            const float x = viewport.x+10;
+            const float y = pointer.y < viewport.y+viewport.h/2 ? viewport.y+viewport.h-53 : viewport.y+10;
+            ui::box(renderer,{x,y,260,43},ui::navy,ui::line);
+            ui::text(renderer,{x+12,y,236,43},std::string(resourceName(static_cast<ResourceCard>(planet.resource)))
+                +"    /    Production   "+discLabel(planet.disc),18);
+            return;
+        }
         const auto* record = state.boardState().liberation(planet.hex);
         const auto& player = state.players().at(lobby.localPlayerId());
         const int physical = player.equipment[static_cast<int>(ice ? ShipUpgrade::Freightpod : ShipUpgrade::Cannon)];
@@ -418,83 +522,12 @@ void Game::renderPlanetInfo()
             if (!results) lines.push_back("Move a ship to an adjacent node to liberate.");
             lines.push_back("No production or adjacent colonies until freed.");
         }
-        const float boxX = pointer.x < 880 ? 826.0f : 510.0f;
-        const float boxY = pointer.y < 305 ? 400.0f : 116.0f;
-        const SDL_FRect box{boxX, boxY, 424, 94};
-        SDL_SetRenderDrawColor(renderer, 18, 27, 42, 245); SDL_RenderFillRect(renderer, &box);
-        SDL_SetRenderDrawColor(renderer, ice ? 160 : 255, ice ? 225 : 160, ice ? 255 : 145, 255);
-        for (std::size_t i = 0; i < lines.size(); ++i)
-            SDL_RenderDebugText(renderer, boxX + 8, boxY + 8 + static_cast<float>(i) * 16, lines[i].c_str());
+        const float x = viewport.x + 10;
+        const float y = pointer.y < viewport.y + viewport.h/2 ? viewport.y + viewport.h - 119 : viewport.y+10;
+        ui::box(renderer,{x,y,420,109},ui::navy,ice ? ui::cyan : ui::gold);
+        for (std::size_t i=0;i<lines.size();++i)
+            ui::text(renderer,{x+12,y+6+static_cast<float>(i)*19,396,19},lines[i],16,i ? ui::ink : ui::cyan);
         return;
-    }
-}
-
-void Game::renderUpdates()
-{
-    if (!lobby.colonyDraft()) return;
-    const auto& state = *lobby.colonyDraft();
-    const auto roster = lobby.roster();
-    const auto name = [&](int id) {
-        for (const auto& p : roster) if (p.id == id) return p.name;
-        return std::string("Player");
-    };
-    const SDL_FRect background{500, 510, 760, 190};
-    SDL_SetRenderDrawColor(renderer, 24, 31, 44, 255); SDL_RenderFillRect(renderer, &background);
-    SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
-    SDL_RenderDebugText(renderer, 510, 518, "YOUR RESOURCE UPDATES");
-    const auto& updates = observer.resources();
-    if (updates.empty()) SDL_RenderDebugText(renderer, 510, 540, "No resource changes yet.");
-    else
-    {
-        const auto index = std::min(resourceHistoryIndex, updates.size() - 1);
-        const auto& update = updates[index];
-        const auto total = "Cards: " + std::to_string(update.before) + " -> " + std::to_string(update.after)
-            + " | Update " + std::to_string(index + 1) + "/" + std::to_string(updates.size());
-        SDL_RenderDebugText(renderer, 510, 536, total.c_str());
-        float y = 554;
-        for (int i = 0; i < 5; ++i) if (update.delta[i])
-        {
-            const SDL_FRect row{507, y - 2, 315, 15};
-            SDL_SetRenderDrawColor(renderer, update.delta[i] > 0 ? 30 : 65, 53, 55, 255); SDL_RenderFillRect(renderer, &row);
-            SDL_SetRenderDrawColor(renderer, update.delta[i] > 0 ? 130 : 255, 230, 185, 255);
-            const auto line = std::string(update.delta[i] > 0 ? "+" : "") + std::to_string(update.delta[i])
-                + " " + resourceName(static_cast<ResourceCard>(i));
-            SDL_RenderDebugText(renderer, 510, y, line.c_str()); y += 17;
-        }
-        SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
-        wrappedText(renderer, (update.sourcePlayer ? name(update.sourcePlayer) + " " : "") + update.cause, 510, 644, 39, 2);
-        SDL_RenderDebugText(renderer, 510, 681, "Wheel here: recent resource history");
-    }
-    SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
-    SDL_RenderDebugText(renderer, 838, 518, "PLAYER     Cards VP B/P/C Ship Col Port F L");
-    for (std::size_t i = 0; i < roster.size(); ++i)
-    {
-        const auto& identity = roster[i]; const auto& p = state.players().at(identity.id);
-        auto label = identity.name.substr(0, 10); label.resize(11, ' ');
-        label += std::to_string(p.resourceCount) + "   " + std::to_string(state.setupVictoryPoints(identity.id))
-            + "  " + std::to_string(p.equipment[0]) + "/" + std::to_string(p.equipment[1]) + "/" + std::to_string(p.equipment[2])
-            + "   " + std::to_string(state.boardState().shipCount(identity.id))
-            + "   " + std::to_string(state.boardState().colonyCount(identity.id))
-            + "   " + std::to_string(state.boardState().spaceportCount(identity.id))
-            + "   " + std::to_string(p.fameMedalPieces)
-            + " " + std::to_string(state.boardState().liberationVictoryPoints(identity.id));
-        if (observer.changedPlayers().contains(identity.id))
-        {
-            const SDL_FRect row{835, 533 + static_cast<float>(i) * 15, 420, 15};
-            SDL_SetRenderDrawColor(renderer, 42, 65, 67, 255); SDL_RenderFillRect(renderer, &row);
-        }
-        SDL_SetRenderDrawColor(renderer, identity.color.r, identity.color.g, identity.color.b, 255);
-        SDL_RenderDebugText(renderer, 838, 536 + static_cast<float>(i) * 15, label.c_str());
-    }
-    SDL_SetRenderDrawColor(renderer, 225, 235, 250, 255);
-    SDL_RenderDebugText(renderer, 838, 635, "PUBLIC ACTIVITY | L = liberation medals");
-    int row = 0;
-    for (const auto& event : observer.activity())
-    {
-        if (row == 3) break;
-        const auto label = event.partner ? name(event.player).substr(0, 12) + " " + event.description + " " + name(event.partner).substr(0, 12)
-            : name(event.player).substr(0, 16) + " " + event.description;
-        SDL_RenderDebugText(renderer, 838, 652 + row++ * 15.0f, label.substr(0, 52).c_str());
     }
 }
 
@@ -505,7 +538,7 @@ void Game::shutdown()
     results.reset();
     observer.reset();
     initializedMatchId = 0;
-    resourceHistoryIndex = 0;
+    hud = {};
     matchBoard.reset();
     boardRenderer.reset();
     colonyPanel.reset();

@@ -1,0 +1,263 @@
+#include "SpaceArt.hpp"
+#include "MatchUI.hpp"
+#include <algorithm>
+#include <cmath>
+#include <random>
+
+namespace art
+{
+namespace
+{
+constexpr SDL_Color white{245,245,250,255}, dark{7,14,30,255};
+SDL_Color shade(SDL_Color c, float k)
+{
+    auto channel=[&](Uint8 v){return static_cast<Uint8>(std::clamp(k*v,0.f,255.f));};
+    return {channel(c.r),channel(c.g),channel(c.b),c.a};
+}
+
+// Small convex facets drawn in design units relative to an icon or a board node.
+struct Pen
+{
+    SDL_Renderer* r;
+    float x,y,s;
+    void face(SDL_Color color, std::initializer_list<SDL_FPoint> points) const
+    {
+        SDL_Vertex v[8]{};
+        int n=0;
+        for (auto p:points)
+            v[n++]={{x+p.x*s,y+p.y*s},{color.r/255.f,color.g/255.f,color.b/255.f,color.a/255.f},{}};
+        constexpr int fan[]{0,1,2,0,2,3,0,3,4,0,4,5,0,5,6,0,6,7};
+        SDL_RenderGeometry(r,nullptr,v,n,fan,(n-2)*3);
+    }
+    void stroke(SDL_Color c,float ax,float ay,float bx,float by) const
+    {
+        SDL_SetRenderDrawColor(r,c.r,c.g,c.b,c.a);
+        SDL_RenderLine(r,x+ax*s,y+ay*s,x+bx*s,y+by*s);
+    }
+    void rect(SDL_Color c,float a,float b,float w,float h) const
+    { ui::fill(r,{x+a*s,y+b*s,w*s,h*s},c); }
+};
+
+constexpr auto skyKey = "starfarers.sky";
+constexpr auto lightKey = "starfarers.planetLight";
+
+// One transparent lighting layer for every resource and zoom level. The
+// geometry and the unshaded base pigment are supplied by BoardRenderer.
+void initializeLight(SDL_Renderer* r)
+{
+    auto* surface = SDL_CreateSurface(160,160,SDL_PIXELFORMAT_RGBA32);
+    if (!surface) return;
+    for (int y=0;y<160;++y) for (int x=0;x<160;++x)
+    {
+        const float u = (x-79.5f)/64, v = (y-79.5f)/64;
+        const float distance = std::sqrt(u*u+v*v);
+        const float z = std::sqrt(std::max(0.f,1-distance*distance));
+        const float light = z*.55f-u*.48f-v*.68f;
+        const float rim = std::max(0.f,1-std::abs(1-distance)*5);
+        const float shadow = std::clamp((.28f-light)*1.4f,0.f,1.f);
+        const float highlight = std::max(0.f,light-.75f);
+        const bool night = distance<.94f && shadow>0;
+        const auto alpha = night ? 164*shadow : 90*rim*rim + 300*highlight;
+        SDL_WriteSurfacePixel(surface,x,y,night ? 5 : 201,night ? 10 : 234,night ? 33 : 255,
+            static_cast<Uint8>(alpha));
+    }
+    auto* texture = SDL_CreateTextureFromSurface(r,surface);
+    SDL_DestroySurface(surface);
+    if (texture) SDL_SetPointerProperty(SDL_GetRendererProperties(r),lightKey,texture);
+}
+SDL_Texture* sky(SDL_Renderer* r)
+{
+    return static_cast<SDL_Texture*>(SDL_GetPointerProperty(SDL_GetRendererProperties(r),skyKey,nullptr));
+}
+}
+
+bool initialize(SDL_Renderer* r)
+{
+    if (sky(r)) return true;
+    initializeLight(r);
+    auto* surface=SDL_CreateSurface(640,400,SDL_PIXELFORMAT_RGBA32);
+    if (!surface) return false;
+    std::mt19937 rng(736);
+    for (int y=0;y<400;++y)
+        for (int x=0;x<640;++x)
+        {
+            const float t=y+x*.53f+22*std::sin(x*.029f)+9*std::cos(y*.072f+x*.04f);
+            const float cloud=std::max(0.f,1-std::abs(t-350)/135);
+            const float glow=cloud*cloud*(.6f+.17f*std::sin(x*.035f+y*.061f)+.06f*std::cos(t*.14f));
+            const float n=static_cast<float>(rng()%4);
+            SDL_WriteSurfacePixel(surface,x,y,Uint8(5+n+25*glow),Uint8(11+n+28*glow),
+                Uint8(25+n+72*glow),255);
+        }
+    auto* texture=SDL_CreateTextureFromSurface(r,surface);
+    SDL_DestroySurface(surface);
+    return texture && SDL_SetPointerProperty(SDL_GetRendererProperties(r),skyKey,texture);
+}
+
+void stars(SDL_Renderer* r, SDL_FRect b)
+{
+    if (auto* texture=sky(r)) SDL_RenderTexture(r,texture,nullptr,&b);
+    else ui::fill(r,b,ui::navy);
+    // A fixed background is independent of game randomness and hidden sectors.
+    std::mt19937 rng(231);
+    for (int i=0;i<720;++i)
+    {
+        const float x=b.x+b.w*(rng()%10000)/10000.f, y=b.y+b.h*(rng()%10000)/10000.f;
+        const auto c=shade({160,211,255,255},.18f+(rng()%70)*.01f);
+        if (i%43==0)
+        {
+            ui::fill(r,{x-3,y,7,1},shade(c,.52f));
+            ui::fill(r,{x,y-3,1,7},shade(c,.52f));
+        }
+        SDL_SetRenderDrawColor(r,c.r,c.g,c.b,255);
+        SDL_RenderPoint(r,x,y);
+    }
+}
+
+void resource(SDL_Renderer* r, int index, SDL_FRect b)
+{
+    const Pen p{r,b.x,b.y,b.w/64};
+    const SDL_Color c=resources[index], mid=shade(c,.68f), deep=shade(c,.36f);
+    switch (index)
+    {
+    case 0: // Faceted ferrous rock with a chipped satellite.
+        p.face(c,{{5,35},{15,17},{37,10},{51,23},{45,44},{20,53}});
+        p.face({255,151,131,255},{{5,35},{15,17},{37,10},{23,29}});
+        p.face(mid,{{23,29},{37,10},{51,23}});
+        p.face(deep,{{23,29},{51,23},{45,44},{20,53}});
+        p.face(c,{{23,29},{41,32},{20,53}});
+        p.face(mid,{{5,35},{23,29},{20,53}});
+        p.face({255,129,119,255},{{46,44},{57,36},{61,46},{52,55},{44,53}});
+        p.face(deep,{{46,44},{61,46},{52,55},{44,53}});
+        p.stroke(white,15,17,37,10);
+        p.stroke(white,5,35,15,17);
+        p.stroke(c,25,31,48,25);
+        break;
+    case 1: // Power cell, collar, luminous plasma and contact pins.
+        p.rect(mid,24,4,16,7);
+        p.face(deep,{{13,16},{20,9},{44,9},{51,16},{51,49},{44,56},{20,56},{13,49}});
+        p.rect(c,17,18,30,28);
+        p.rect({255,195,66,255},22,18,20,28);
+        p.face(white,{{33,19},{27,33},{31,33},{34,31},{38,19}});
+        p.face(white,{{27,33},{37,30},{30,45},{31,33}});
+        for (float y:{11.f,46.f})
+        {
+            p.rect({116,126,144,255},15,y,34,8);
+            p.rect({203,219,223,255},20,y,13,7);
+            p.rect(deep,38,y,7,8);
+            p.stroke(white,17,y,47,y);
+        }
+        p.rect(white,18,21,2,20);
+        p.rect(c,51,24,3,15);
+        break;
+    case 2: // Cluster of graphite prisms.
+        for (auto offset:{SDL_FPoint{15,23},SDL_FPoint{49,17},SDL_FPoint{31,5}})
+        {
+            const Pen q{r,b.x+offset.x*p.s,b.y+offset.y*p.s,p.s};
+            const float h=54-offset.y;
+            q.face(mid,{{-11,11},{1,0},{10,9},{10,h-4},{0,h},{-11,h-6}});
+            q.face({120,195,255,255},{{-11,11},{1,0},{-2,17}});
+            q.face(c,{{1,0},{10,9},{-2,17}});
+            q.face(deep,{{-2,17},{10,9},{10,h-4},{0,h}});
+            q.stroke(c,0,h,-2,17);
+            q.stroke(white,-11,11,1,0);
+        }
+        break;
+    case 3: // Hydroponic seedling and nutrient tray.
+        p.face(c,{{31,43},{14,37},{5,17},{23,21},{32,33}});
+        p.face({156,236,132,255},{{5,17},{23,21},{32,33},{31,39}});
+        p.face(c,{{31,35},{36,16},{57,7},{53,27},{40,36}});
+        p.face({172,244,154,255},{{31,35},{36,16},{57,7}});
+        p.stroke(white,32,36,52,12);
+        p.rect(c,30,32,4,14);
+        p.face(mid,{{13,44},{51,44},{43,57},{21,57}});
+        p.rect({147,178,186,255},12,42,40,6);
+        p.rect(white,16,42,17,3);
+        p.rect(ui::cyan,25,50,14,3);
+        break;
+    case 4: // Sealed container, two side faces and shock straps.
+        p.face({223,155,255,255},{{6,19},{33,7},{58,19},{32,32}});
+        p.face(c,{{6,19},{32,32},{32,59},{6,46}});
+        p.face(mid,{{32,32},{58,19},{58,46},{32,59}});
+        for (float dx:{6.f,20.f})
+        {
+            p.face(deep,{{6+dx,19+dx/2},{9+dx,20+dx/2},{9+dx,47+dx/2},{6+dx,46+dx/2}});
+            p.stroke(white,6+dx,19+dx/2,32+dx,7+dx/2);
+            p.stroke(deep,32+dx,32-dx/2,32+dx,58-dx/2);
+        }
+        p.face(white,{{40,34},{50,29},{50,36},{40,41}});
+        p.stroke(white,6,19,32,32);
+        p.stroke(white,32,32,58,19);
+        break;
+    }
+}
+
+void planet(SDL_Renderer* r, SDL_FPoint center, float radius, SDL_Color c, int variant)
+{
+    const Pen p{r,center.x,center.y,radius};
+    // Layered lit crescent and angular terrain over the solid resource sphere.
+    p.face(shade(c,1.32f),{{-.9f,-.23f},{-.64f,-.62f},{-.18f,-.9f},{.2f,-.88f},{-.41f,-.55f}});
+    p.face(shade(c,.61f),{{.53f,-.7f},{.92f,-.22f},{.92f,.21f},{.64f,.63f},{.37f,.76f},{.66f,.14f}});
+    if (variant%2)
+    {
+        p.stroke(shade(c,1.42f),-.79f,-.34f,.48f,-.68f);
+        p.stroke(shade(c,.72f),-.54f,.7f,.74f,.33f);
+    }
+    else
+    {
+        p.face(shade(c,.78f),{{-.83f,.11f},{-.58f,.14f},{-.45f,.6f},{-.69f,.46f}});
+        p.face(shade(c,1.22f),{{-.31f,-.61f},{-.01f,-.85f},{.37f,-.63f},{.14f,-.48f}});
+    }
+    if (auto* light=static_cast<SDL_Texture*>(SDL_GetPointerProperty(SDL_GetRendererProperties(r),lightKey,nullptr)))
+    {
+        const float extent = radius*1.25f;
+        const SDL_FRect bounds{center.x-extent,center.y-extent,extent*2,extent*2};
+        SDL_RenderTexture(r,light,nullptr,&bounds);
+    }
+    p.stroke(white,-.73f,-.54f,-.43f,-.8f);
+}
+
+void piece(SDL_Renderer* r, SDL_FPoint center, SDL_Color c, Piece kind)
+{
+    const Pen p{r,std::floor(center.x),std::floor(center.y),1};
+    if (kind==Piece::Colony || kind==Piece::Spaceport)
+    {
+        if (kind==Piece::Spaceport)
+        {
+            p.face(dark,{{0,-12},{12,0},{0,12},{-12,0}});
+            p.stroke(white,0,-12,12,0); p.stroke(white,12,0,0,12);
+            p.stroke(white,0,12,-12,0); p.stroke(white,-12,0,0,-12);
+            p.rect(white,-7,-8,2,15); p.rect(white,5,-8,2,15);
+            p.rect(ui::cyan,-3,-8,6,2);
+        }
+        else
+        {
+            p.face(white,{{-8,6},{-8,-2},{-3,-7},{3,-7},{8,-2},{8,6}});
+            p.face(dark,{{-7,5},{-7,-1},{-3,-6},{3,-6},{7,-1},{7,5}});
+            p.rect(dark,-9,5,18,3);
+        }
+        p.rect(c,-5,-3,10,8);
+        p.rect(c,-3,-5,6,3);
+        p.rect(white,-3,3,6,1);
+    }
+    else if (kind==Piece::ColonyShip)
+    {
+        p.face(white,{{-11,8},{0,-12},{11,8}});
+        p.face(dark,{{-9,7},{0,-10},{9,7}});
+        p.face(c,{{-8,6},{0,-8},{8,6}});
+        p.rect(dark,-3,3,6,6); p.rect(ui::cyan,-2,8,4,2);
+        p.rect(white,-1,-5,2,3);
+    }
+    else
+    {
+        p.face(white,{{0,-11},{10,0},{0,11},{-10,0}});
+        p.face(dark,{{0,-9},{9,0},{0,9},{-9,0}});
+        p.rect(c,-4,-5,8,11);
+        for (float x:{-10.f,5.f})
+        {
+            p.rect(white,x,-6,5,12); p.rect(dark,x+1,-5,3,10);
+            p.rect(c,x+1,-4,3,8); p.rect(ui::cyan,x+1,6,3,2);
+        }
+        p.rect(white,-2,-5,4,2);
+    }
+}
+}

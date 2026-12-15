@@ -160,7 +160,7 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
                     for (int roll : production->rolls) disc += (disc.empty() ? "" : "/") + std::to_string(roll);
                 else if (const auto* pirate = std::get_if<PirateBaseDisc>(&planet.disc.content)) disc = "Pirate base " + std::to_string(pirate->cannonStrength);
                 else if (const auto* ice = std::get_if<IcePlanetDisc>(&planet.disc.content)) disc = "Ice planet " + std::to_string(ice->requirement);
-                add(record.player, std::string(names[static_cast<int>(planet.resource)]) + ": " + disc);
+                add(record.player, std::string("revealed ") + names[static_cast<int>(planet.resource)] + " planet  " + disc);
             }
             // Keep the discovery summary visible at the top of the compact feed.
             add(record.player, description + " (ship #" + std::to_string(record.ship) + ").");

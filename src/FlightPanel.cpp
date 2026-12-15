@@ -1,10 +1,11 @@
 #include "TurnPanel.hpp"
+#include "MatchUI.hpp"
 #include "TradeStationRules.hpp"
 #include <algorithm>
 
 namespace
 {
-void text(SDL_Renderer* r, float y, const std::string& value) { SDL_RenderDebugText(r, 80, y, value.c_str()); }
+void text(SDL_Renderer* r, float y, const std::string& value) { ui::detail(r,y,value); }
 }
 ShipMoveRequest TurnPanel::selectedMove() const
 {
@@ -46,7 +47,7 @@ void TurnPanel::updateFlight(const LanLobby& lobby)
     {
         const bool available = choosingDock && !lobby.colonyDraft()->boardState().tradeStations().contains({route_.back(), i});
         docks_[i].setVisible(available);
-        docks_[i].setText(std::string(selectedDock_ && selectedDock_->dockIndex == i ? "*Dock " : "Dock ") + std::to_string(i + 1));
+        docks_[i].setSelected(selectedDock_ && selectedDock_->dockIndex == i);
     }
     undo_.setVisible(actions.movement && !route_.empty());
     clear_.setVisible(actions.movement && !route_.empty());
@@ -77,7 +78,8 @@ void TurnPanel::handleFlightBoardEvent(const SDL_Event& event, const LanLobby& l
     const board::BoardTopology& topology, const BoardRenderer& camera, SDL_FRect viewport)
 {
     shipPicker_.handleEvent(event, topology, camera, viewport);
-    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_RESIZED
+    if ((event.type == SDL_EVENT_MOUSE_MOTION && !shipPicker_.hovered())
+        || event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_RESIZED
         || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE
         || event.type == SDL_EVENT_MOUSE_WHEEL
         || (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button != SDL_BUTTON_LEFT))
@@ -168,7 +170,7 @@ void TurnPanel::renderFlight(SDL_Renderer* renderer, const LanLobby& lobby) cons
         for (const auto& dock : docks_) dock.render(renderer);
         undo_.render(renderer); clear_.render(renderer); deselect_.render(renderer); confirmMove_.render(renderer);
         const auto reason = moveRejection(lobby);
-        if (context(lobby).movement)
+        if (context(lobby).movement && lobby.placementError().empty())
         {
             text(renderer, 635, reason.empty() ? "Ready to dock and establish a station." : reason.substr(0, 50));
             if (reason.size() > 50) text(renderer, 648, reason.substr(50, 50));
@@ -203,15 +205,15 @@ void TurnPanel::renderFlight(SDL_Renderer* renderer, const LanLobby& lobby) cons
         text(renderer, 550, "Confirm arrival to check colony founding.");
     stop_.render(renderer);
     undo_.render(renderer); clear_.render(renderer); deselect_.render(renderer); confirmMove_.render(renderer); found_.render(renderer);
-    SDL_SetRenderDrawColor(renderer, 160, 230, 190, 255); text(renderer, 638, flight.interrupted(selectedShip_) ? "NEW SECTOR DISCOVERED - plan remaining movement" : feedback_.substr(0, 50));
+    if (lobby.placementError().empty())
+        ui::text(renderer,{0,638,352,19},flight.interrupted(selectedShip_) ?
+            "NEW SECTOR DISCOVERED - plan remaining movement" : feedback_,14,ui::cyan);
 }
 void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport) const
 {
     const auto* ship = lobby.colonyDraft()->boardState().findShip(selectedShip_);
     if (!ship) return;
-    SDL_Rect previous; const bool clipped = SDL_RenderClipEnabled(renderer); SDL_GetRenderClipRect(renderer, &previous);
-    const SDL_Rect clip{static_cast<int>(viewport.x), static_cast<int>(viewport.y), static_cast<int>(viewport.w), static_cast<int>(viewport.h)};
-    SDL_SetRenderClipRect(renderer, &clip);
+    ui::Clip clip(renderer,viewport);
     const auto point = [&](board::VertexCoord node) { return camera.toScreen(BoardRenderer::world(node), viewport); };
     const auto mark = [&](board::VertexCoord node, float radius, SDL_Color color) {
         const auto p = point(node);
@@ -221,8 +223,7 @@ void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const
     const FlightRules rules(topology(lobby), *lobby.matchSetup());
     const auto& turn = *lobby.turn();
     mark(ship->position, 17, {255, 220, 80, 255});
-    if (turn.decisionPlayer() == lobby.localPlayerId() && ship->ownerPlayerId == lobby.localPlayerId()
-        && turn.flight().result && turn.flight().encounter != EncounterState::EncounterPending
+    if (context(lobby).movement && ship->ownerPlayerId == lobby.localPlayerId()
         && !turn.flight().moved(ship->id) && route_.size() < static_cast<std::size_t>(turn.remainingSpeed(ship->id, ship->ownerPlayerId)))
         for (auto next : rules.nextSteps(route_.empty() ? ship->position : route_.back()))
         {
@@ -239,11 +240,13 @@ void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const
     {
         const auto a = point(from), b = point(node);
         SDL_SetRenderDrawColor(renderer, 255, 220, 80, 255);
-        SDL_RenderLine(renderer, static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(b.x), static_cast<float>(b.y));
+        for (int dx=-1;dx<=1;++dx)
+            SDL_RenderLine(renderer,float(a.x)+dx,float(a.y),float(b.x)+dx,float(b.y));
         const auto label = std::to_string(++step);
-        SDL_RenderDebugText(renderer, static_cast<float>(b.x) + 8, static_cast<float>(b.y) - 12, label.c_str());
+        const SDL_FRect badge{float(b.x)-8,float(b.y)-8,16,16};
+        ui::box(renderer,badge,ui::navy,ui::gold);
+        ui::text(renderer,badge,label,14,ui::gold,ui::Align::Center);
         from = node;
     }
     if (!route_.empty()) mark(route_.back(), 12, moveRejection(lobby).empty() ? SDL_Color{100,255,160,255} : SDL_Color{255,100,100,255});
-    SDL_SetRenderClipRect(renderer, clipped ? &previous : nullptr);
 }

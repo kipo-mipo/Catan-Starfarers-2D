@@ -1,4 +1,5 @@
 #include "Button.hpp"
+#include "MatchUI.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -108,6 +109,22 @@ void Button::render(SDL_Renderer* renderer) const
     SDL_GetRenderDrawBlendMode(renderer, &previousBlend);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
+    if (SDL_GetBooleanProperty(SDL_GetRendererProperties(renderer),ui::matchButtons,false))
+    {
+        const bool active = primary || selected;
+        const auto bg = pressed && hovered ? SDL_Color{26,95,111,255}
+            : primary ? (hovered ? SDL_Color{112,245,228,255} : ui::cyan)
+            : selected ? (hovered ? SDL_Color{35,107,121,255} : SDL_Color{22,73,90,255})
+            : hovered ? SDL_Color{43,77,104,255} : SDL_Color{28,46,69,255};
+        ui::box(renderer,bounds,bg,hovered || active ? ui::cyan : SDL_Color{54,82,109,255});
+        const float inset = bounds.w > 80 ? 7.f : 3.f;
+        ui::text(renderer,{bounds.x+inset,bounds.y+(pressed ? 1 : 0),bounds.w-inset*2,bounds.h},text,
+            bounds.h >= 32 ? 18 : bounds.h >= 25 ? 16 : 14,
+            primary && !(pressed && hovered) ? ui::navy : selected ? ui::cyan : ui::ink,ui::Align::Center);
+        SDL_SetRenderDrawColor(renderer,previousColor.r,previousColor.g,previousColor.b,previousColor.a);
+        SDL_SetRenderDrawBlendMode(renderer,previousBlend);
+        return;
+    }
     const SDL_Color background = hovered ? colors.hover : colors.normal;
     SDL_SetRenderDrawColor(renderer, background.r, background.g,
                           background.b, background.a);

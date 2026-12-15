@@ -1,4 +1,6 @@
 #include "BoardRenderer.hpp"
+#include "MatchUI.hpp"
+#include "SpaceArt.hpp"
 
 #include <algorithm>
 #include <array>
@@ -58,7 +60,7 @@ void circle(SDL_Renderer* renderer, SDL_FPoint center, float radius, SDL_Color f
 {
     std::array<SDL_Vertex, 26> vertices;
     std::array<int, 72> indices;
-    const SDL_FColor c{fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, 1};
+    const SDL_FColor c{fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, fill.a / 255.f};
     vertices[0] = {center, c, {0, 0}};
     for (int i = 0; i <= 24; ++i)
     {
@@ -68,21 +70,8 @@ void circle(SDL_Renderer* renderer, SDL_FPoint center, float radius, SDL_Color f
         if (i < 24) { indices[3 * i] = 0; indices[3 * i + 1] = i + 1; indices[3 * i + 2] = i + 2; }
     }
     SDL_RenderGeometry(renderer, nullptr, vertices.data(), static_cast<int>(vertices.size()), indices.data(), static_cast<int>(indices.size()));
-    color(renderer, {235, 235, 245, 255});
+    color(renderer, {194, 221, 244, 255});
     ring(renderer, center, radius);
-}
-
-SDL_Color resourceColor(PlanetResource resource)
-{
-    switch (resource)
-    {
-    case PlanetResource::Ore: return {205, 65, 68, 255};
-    case PlanetResource::Fuel: return {235, 145, 45, 255};
-    case PlanetResource::Carbon: return {65, 130, 225, 255};
-    case PlanetResource::Food: return {65, 180, 100, 255};
-    case PlanetResource::Goods: return {191, 95, 215, 255}; // Temporary contrasting violet.
-    }
-    return {255, 255, 255, 255};
 }
 
 void label(SDL_Renderer* renderer, SDL_FPoint center, const std::string& text, SDL_Color ink)
@@ -92,7 +81,7 @@ void label(SDL_Renderer* renderer, SDL_FPoint center, const std::string& text, S
     color(renderer, {18, 25, 35, 255});
     SDL_RenderFillRect(renderer, &backing);
     color(renderer, ink);
-    SDL_RenderDebugText(renderer, center.x - width / 2, center.y - 4, text.c_str());
+    ui::text(renderer,backing,text,14,ink,ui::Align::Center);
 }
 }
 
@@ -124,6 +113,7 @@ void BoardRenderer::reset()
 {
     center_ = {};
     scale_ = 32;
+    fitted_ = false;
     dragging_ = false;
 }
 
@@ -131,6 +121,7 @@ void BoardRenderer::fit(const board::BoardTopology& topology, SDL_FRect viewport
 {
     reset();
     if (!usable(viewport) || topology.nodes().empty()) return;
+    fitted_ = true;
     BoardPoint low{std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
     BoardPoint high{-low.x, -low.y};
     for (const auto& node : topology.nodes())
@@ -153,6 +144,7 @@ void BoardRenderer::handleEvent(const SDL_Event& event, SDL_FRect viewport)
     case SDL_EVENT_MOUSE_WHEEL:
         if (contains(viewport, event.wheel.mouse_x, event.wheel.mouse_y) && std::isfinite(event.wheel.y))
         {
+            fitted_ = false;
             const BoardPoint mouse{event.wheel.mouse_x, event.wheel.mouse_y};
             const auto before = toWorld(mouse, viewport);
             const double amount = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
@@ -173,10 +165,13 @@ void BoardRenderer::handleEvent(const SDL_Event& event, SDL_FRect viewport)
         if (!(event.motion.state & SDL_BUTTON_MMASK)) dragging_ = false;
         if (dragging_ && std::isfinite(event.motion.xrel) && std::isfinite(event.motion.yrel))
         {
+            fitted_ = false;
             center_.x -= event.motion.xrel / scale_;
             center_.y -= event.motion.yrel / scale_;
         }
         break;
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         dragging_ = false;
@@ -192,15 +187,10 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
     if (!usable(viewport)) return;
     SDL_Color previousColor;
     SDL_GetRenderDrawColor(renderer, &previousColor.r, &previousColor.g, &previousColor.b, &previousColor.a);
-    const bool hadClip = SDL_RenderClipEnabled(renderer);
-    SDL_Rect previousClip;
-    SDL_GetRenderClipRect(renderer, &previousClip);
-    SDL_Rect clip{static_cast<int>(viewport.x), static_cast<int>(viewport.y),
-                  static_cast<int>(viewport.w), static_cast<int>(viewport.h)};
-    if (hadClip) SDL_GetRectIntersection(&clip, &previousClip, &clip);
-    SDL_SetRenderClipRect(renderer, &clip);
-    color(renderer, {18, 25, 35, 255});
-    SDL_RenderFillRect(renderer, &viewport);
+    SDL_BlendMode mode; SDL_GetRenderDrawBlendMode(renderer,&mode);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    ui::Clip clip(renderer,viewport);
+    art::stars(renderer,viewport);
 
     std::map<board::HexCoord, board::SectorType> footprints;
     for (const auto& sector : definition.sectors)
@@ -209,10 +199,10 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
 
     for (const auto& hex : definition.hexes)
     {
-        SDL_Color fill{38, 51, 69, 255};
+        SDL_Color fill{19, 36, 59, 110};
         if (const auto sector = footprints.find(hex.coord); sector != footprints.end())
             fill = sectorColor(sector->second, true);
-        const SDL_FColor fillColor{fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, 1};
+        const SDL_FColor fillColor{fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, fill.a / 255.f};
         std::array<SDL_Vertex, 6> vertices;
         std::array<SDL_FPoint, 7> outline;
         const auto corners = board::corners(hex.coord);
@@ -224,7 +214,7 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
         outline.back() = outline.front();
         constexpr int indices[]{0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5};
         SDL_RenderGeometry(renderer, nullptr, vertices.data(), 6, indices, 12);
-        color(renderer, {69, 88, 108, 255});
+        color(renderer, {46, 67, 95, 255});
         SDL_RenderLines(renderer, outline.data(), static_cast<int>(outline.size()));
     }
 
@@ -260,7 +250,6 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
             {
                 color(renderer, {255, 220, 80, 255});
                 ring(renderer, center, static_cast<float>(scale_ * 1.8));
-                label(renderer, {center.x, center.y - static_cast<float>(scale_ * 1.9)}, "NEW SECTOR", {255, 220, 80, 255});
             }
             for (const auto& planet : content.planets)
             {
@@ -268,7 +257,14 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
                 const auto hexCenter = world({2 * planet.hex.q + planet.hex.r, 3 * planet.hex.r});
                 const auto position = point(toScreen(hexCenter, viewport));
                 const float radius = static_cast<float>(scale_ * 0.55);
-                circle(renderer, position, radius, resourceColor(planet.resource));
+                const auto tint = art::resources[static_cast<int>(planet.resource)];
+                if (radius >= 6)
+                {
+                    color(renderer,{tint.r,tint.g,tint.b,100});
+                    ring(renderer,position,radius+2);
+                }
+                circle(renderer,position,radius,tint);
+                if (radius >= 6) art::planet(renderer,position,radius,tint,planet.hex.q+planet.hex.r);
                 const auto* liberated = presentation.state ? presentation.state->liberation(planet.hex) : nullptr;
                 const bool ice = !liberated && std::holds_alternative<IcePlanetDisc>(planet.disc.content);
                 const bool pirate = !liberated && std::holds_alternative<PirateBaseDisc>(planet.disc.content);
@@ -307,20 +303,38 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
                     const float radius = static_cast<float>(scale_ * 0.15);
                     const SDL_FRect slot{static_cast<float>(p.x) - radius, static_cast<float>(p.y) - radius, radius * 2, radius * 2};
                     SDL_RenderRect(renderer, &slot);
-                    if (scale_ >= 15) SDL_RenderDebugText(renderer, slot.x, slot.y - 10, std::to_string(dock + 1).c_str());
+                    if (scale_ >= 15) ui::text(renderer,{slot.x-2,slot.y-15,14,14},std::to_string(dock+1),14,ui::cyan);
                 }
             }
             continue;
         }
         const SDL_FRect backing{center.x - 10, center.y - 7, 20, 14};
-        color(renderer, {20, 29, 40, 255});
-        SDL_RenderFillRect(renderer, &backing);
-        color(renderer, sectorColor(sector.type, false));
-        ring(renderer, center, 13);
-        const char* symbol = sector.type == board::SectorType::StartingPlanet ? "SP"
-            : sector.type == board::SectorType::OneStar ? "*" : "**";
-        SDL_RenderDebugText(renderer, center.x - (sector.type == board::SectorType::OneStar ? 4 : 8), center.y - 4, symbol);
+        circle(renderer,center,12,{13,25,43,255});
+        color(renderer,sectorColor(sector.type,false));
+        ring(renderer,center,12);
+        for (float direction : {-1.f,1.f})
+        {
+            const float x=center.x + direction*14;
+            SDL_RenderLine(renderer,x,center.y,x+direction*4,center.y);
+        }
+        if (sector.type == board::SectorType::StartingPlanet)
+            ui::text(renderer,backing,"SP",14,sectorColor(sector.type,false),ui::Align::Center);
+        else
+        {
+            const int stars=sector.type==board::SectorType::OneStar ? 1 : 2;
+            for (int i=0;i<stars;++i)
+            {
+                const float x=center.x + (stars==1 ? 0 : i*10-5);
+                const float y=center.y;
+                for (int j=-3;j<=3;++j)
+                {
+                    const float d=6.f/(1+std::abs(j))-1;
+                    SDL_RenderLine(renderer,x+j,y-d,x+j,y+d);
+                }
+            }
+        }
     }
-    SDL_SetRenderClipRect(renderer, hadClip ? &previousClip : nullptr);
+
+    SDL_SetRenderDrawBlendMode(renderer,mode);
     color(renderer, previousColor);
 }

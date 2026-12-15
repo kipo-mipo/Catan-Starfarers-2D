@@ -1,7 +1,8 @@
 #include "TurnPanel.hpp"
+#include "MatchUI.hpp"
 #include <algorithm>
 namespace {
-void text(SDL_Renderer* r, float y, const std::string& value) { SDL_RenderDebugText(r,80,y,value.c_str()); }
+void text(SDL_Renderer* r, float y, const std::string& value) { ui::detail(r,y,value); }
 std::string name(const LanLobby& lobby,int id) { for(const auto& p:lobby.roster()) if(p.id==id) return p.name; return "Player"; }
 }
 bool TurnPanel::friendshipPanel(const LanLobby& lobby) const
@@ -12,6 +13,7 @@ void TurnPanel::updateFriendship(const LanLobby& lobby)
     const auto actions=context(lobby); const auto pending=turn.pendingFriendship(state);
     const bool relief=turn.step()==ProductionStep::GalacticRelief;
     cardsButton_.setVisible(!pending && !relief);
+    cardsButton_.setSelected(cardsView_);
     cardsButton_.setText(cardsView_?"Return to Turn":"Friendship Cards");
     const bool collection=cardsView_ && !pending && !relief;
     collectionButton_.setVisible(collection); collectionButton_.setText(collectionView_?"Card Abilities":"Card Collection");
@@ -70,8 +72,8 @@ bool TurnPanel::handleFriendship(const SDL_Event& event,LanLobby& lobby)
         if(confirmHelping_.handleEvent(event) && !selectedHelping_.empty()) {
             TurnRequest request{TurnAction::HelpingHand}; request.helpingTargets=selectedHelping_; submit(request,lobby); return true;
         }
-    } else if(event.type==SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x<490 && event.wheel.mouse_y>=450 && event.wheel.mouse_y<650)
-        cardsScroll_-=static_cast<int>(event.wheel.y*3);
+    } else if(event.type==SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x>=0 && event.wheel.mouse_x<352 && event.wheel.mouse_y>=450 && event.wheel.mouse_y<650)
+        cardsScroll_-=static_cast<int>(event.wheel.y*(event.wheel.direction==SDL_MOUSEWHEEL_FLIPPED ? -3 : 3));
     updateFriendship(lobby); return turn.pendingFriendship(state).has_value() || turn.step()==ProductionStep::GalacticRelief;
 }
 std::vector<std::string> TurnPanel::friendshipLines(const LanLobby& lobby) const

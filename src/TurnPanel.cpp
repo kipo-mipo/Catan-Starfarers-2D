@@ -1,4 +1,5 @@
 #include "TurnPanel.hpp"
+#include "MatchUI.hpp"
 #include <algorithm>
 
 namespace
@@ -9,7 +10,7 @@ std::string name(const LanLobby& lobby, int id)
     for (const auto& p : lobby.roster()) if (p.id == id) return p.name;
     return "Waiting";
 }
-void text(SDL_Renderer* r, float y, const std::string& s) { SDL_RenderDebugText(r, 80, y, s.c_str()); }
+void text(SDL_Renderer* r, float y, const std::string& s) { ui::detail(r,y,s); }
 }
 LocalActionContext TurnPanel::context(const LanLobby& lobby) const
 {
@@ -28,6 +29,9 @@ const board::BoardTopology& TurnPanel::topology(const LanLobby& lobby) const
 }
 void TurnPanel::reset()
 {
+    for (auto* button : {&action_,&trade_,&confirmMove_,&found_,&build_,&buildPort_,&sendOffer_,
+                         &confirmCard_,&confirmRelief_,&confirmHelping_,&confirmEncounter_})
+        button->setPrimary();
     action_.setVisible(false);
     encounterOptions_.clear(); encounterMinus_.clear(); encounterPlus_.clear();
     encounterSelection_.reset(); encounterPayment_ = {}; encounterRevision_ = 0;
@@ -35,39 +39,39 @@ void TurnPanel::reset()
     selectedCard_.reset(); selectedRelief_.reset(); selectedHelping_.clear();
     cardOptions_.clear(); reliefOptions_.clear(); helpingOptions_.clear();
     for(int i=0;i<5;++i) {
-        cardOptions_.emplace_back(SDL_FRect{80,450.0f+i*27,400,24}, "Card");
-        reliefOptions_.emplace_back(SDL_FRect{80.0f+i*81,490,76,28}, resources[i]);
+        cardOptions_.emplace_back(SDL_FRect{0,452.0f+i*27,352,24}, "Card");
+        reliefOptions_.emplace_back(SDL_FRect{i*71.f,490,68,28}, resources[i]);
     }
-    for(int i=0;i<6;++i) helpingOptions_.emplace_back(SDL_FRect{80.0f+(i%2)*205,531.0f+(i/2)*23,195,21}, "Opponent");
+    for(int i=0;i<6;++i) helpingOptions_.emplace_back(SDL_FRect{(i%2)*180.f,531.0f+(i/2)*23,172,21}, "Opponent");
     discard_ = {}; revision_ = 0; reportScroll_ = 0;
     selectedDock_.reset(); inspectedOutpost_.reset(); stationFeedback_ = 0; docks_.clear();
     for (int i = 0; i < stationDockCount; ++i)
-        docks_.emplace_back(SDL_FRect{80.0f + i * 81, 538, 76, 22}, "Dock " + std::to_string(i + 1));
+        docks_.emplace_back(SDL_FRect{i * 71.f, 538, 68, 22}, "Dock " + std::to_string(i + 1));
     selectedShip_ = 0; route_.clear(); pressedFlightNode_.reset(); selectedPosition_.reset();
     flightMatch_ = 0; flightTurn_ = flightPilot_ = 0; inFlight_ = false;
     topology_.reset(); topologyMatch_ = 0; flightReport_ = false;
     tradeView_ = 0; offered_ = ResourceCard::Ore; requested_ = ResourceCard::Food;
     portPicker_.reset(); shipPicker_.reset(); shipType_ = ShipType::Colony; shipTypes_.clear();
     for (int i = 0; i < 2; ++i)
-        shipTypes_.emplace_back(SDL_FRect{80.0f + i * 205, 482, 195, 28}, shipName(static_cast<ShipType>(i)));
+        shipTypes_.emplace_back(SDL_FRect{i * 180.f, 482, 172, 28}, shipName(static_cast<ShipType>(i)));
     feedbackRequest_.reset(); feedback_.clear(); feedbackRevision_ = 0;
     tabs_.clear(); offers_.clear(); requests_.clear(); upgrades_.clear();
     for (int i = 0; i < 5; ++i)
     {
         constexpr const char* labels[]{"Supply", "Upgrades", "Ships", "Report", "Spaceports"};
-        tabs_.emplace_back(SDL_FRect{80.0f + i * 81, 420, 79, 26}, labels[i]);
-        if (i < 3) upgrades_.emplace_back(SDL_FRect{340, 470.0f + i * 55, 140, 30}, std::string("Buy ") + upgradeName(static_cast<ShipUpgrade>(i)));
+        tabs_.emplace_back(SDL_FRect{i * 71.f, 420, 68, 26}, labels[i]);
+        if (i < 3) upgrades_.emplace_back(SDL_FRect{224, 470.0f + i * 55, 128, 30}, std::string("Buy ") + upgradeName(static_cast<ShipUpgrade>(i)));
     }
     for (int i = 0; i < 5; ++i)
     {
-        offers_.emplace_back(SDL_FRect{80.0f + i * 81, 473, 76, 28}, resources[i]);
-        requests_.emplace_back(SDL_FRect{80.0f + i * 81, 522, 76, 28}, resources[i]);
+        offers_.emplace_back(SDL_FRect{i * 71.f, 473, 68, 28}, resources[i]);
+        requests_.emplace_back(SDL_FRect{i * 71.f, 522, 68, 28}, resources[i]);
     }
-    tabs_.emplace_back(SDL_FRect{365, 387, 115, 26}, "Players");
+    tabs_.emplace_back(SDL_FRect{180, 390, 172, 24}, "Players");
     partner_ = 0; displayedVersion_ = 0; editingTrade_ = false; draftTerms_ = {};
     amounts_.clear();
     for (int row = 0; row < 5; ++row)
-        for (float x : {158.f, 233.f, 350.f, 425.f})
+        for (float x : {70.f, 140.f, 238.f, 308.f})
             amounts_.emplace_back(SDL_FRect{x, 488.f + row * 23, 44, 21}, amounts_.size() % 2 ? "+" : "-");
     cancelPresses();
     minus_.clear(); plus_.clear(); targets_.clear(); enabled_ = false;
@@ -75,10 +79,10 @@ void TurnPanel::reset()
     for (int i = 0; i < 5; ++i)
     {
         const float y = 220.0f + i * 24;
-        minus_.emplace_back(SDL_FRect{360, y, 50, 21}, "-");
-        plus_.emplace_back(SDL_FRect{425, y, 50, 21}, "+");
+        minus_.emplace_back(SDL_FRect{239, y, 50, 21}, "-");
+        plus_.emplace_back(SDL_FRect{302, y, 50, 21}, "+");
     }
-    for (int i = 0; i < 6; ++i) targets_.emplace_back(SDL_FRect{80, 218.0f + i * 19, 400, 17}, "Steal");
+    for (int i = 0; i < 6; ++i) targets_.emplace_back(SDL_FRect{0, 198.f + i * 24, 352, 22}, "Steal");
 }
 void TurnPanel::update(const LanLobby& lobby)
 {
@@ -86,6 +90,9 @@ void TurnPanel::update(const LanLobby& lobby)
     if (plus_.empty()) reset();
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
     const auto actions = context(lobby);
+    if (revision_ != lobby.colonyDraft()->revision() &&
+        (actions.encounter || actions.discard || actions.steal || actions.friendshipChoice || actions.relief))
+        cardsView_ = false;
     updatePlayerTrade(lobby, actions);
     reportButton_.setVisible(t.phase() == TurnPhase::Flight && !t.encounter().active());
     reportButton_.setText(flightReport_ ? "Flight" : "Production");
@@ -135,15 +142,14 @@ void TurnPanel::update(const LanLobby& lobby)
     }
     trade_.setVisible(tradeView_ == 0 && canTrade(lobby));
     for (int i = 0; i < 3; ++i) upgrades_[i].setVisible(tradeView_ == 1 && canBuy(lobby, static_cast<ShipUpgrade>(i)));
-    const ButtonColors selected{{45,115,105,255},{60,140,125,255},{255,255,255,255}};
     for (int i = 0; i <= playersTab; ++i)
     {
-        tabs_[i].setColors(i == tradeView_ ? selected : ButtonColors{});
+        tabs_[i].setSelected(i == tradeView_);
         tabs_[i].setVisible(t.phase() == TurnPhase::TradeAndBuild);
     }
     for (int i = 0; i < 2; ++i)
     {
-        shipTypes_[i].setColors(i == static_cast<int>(shipType_) ? selected : ButtonColors{});
+        shipTypes_[i].setSelected(i == static_cast<int>(shipType_));
         shipTypes_[i].setVisible(actions.tradeAndBuild && tradeView_ == 2);
     }
     buildPort_.setVisible(selectingSpaceports(lobby) && portRejection(lobby).empty());
@@ -151,8 +157,8 @@ void TurnPanel::update(const LanLobby& lobby)
     build_.setText(lobby.placementPending() ? "Waiting for host..." : "Confirm Build Ship");
     for (int i = 0; i < 5; ++i)
     {
-        offers_[i].setColors(i == static_cast<int>(offered_) ? selected : ButtonColors{});
-        requests_[i].setColors(i == static_cast<int>(requested_) ? selected : ButtonColors{});
+        offers_[i].setSelected(i == static_cast<int>(offered_));
+        requests_[i].setSelected(i == static_cast<int>(requested_));
         offers_[i].setVisible(actions.tradeAndBuild && tradeView_ == 0);
         requests_[i].setVisible(actions.tradeAndBuild && tradeView_ == 0);
     }
@@ -207,22 +213,29 @@ void TurnPanel::update(const LanLobby& lobby)
                     + " (" + std::to_string(lobby.colonyDraft()->players().at(local).equipment[i]) + "/" + std::to_string(equipmentCaps[i]) + ").";
             }
         }
+        if (feedback_ == "Waiting for host...") feedback_.clear();
         feedbackRequest_.reset();
     }
     const int visible = t.phase() == TurnPhase::TradeAndBuild ? 11 : 13;
     reportScroll_ = std::clamp(reportScroll_, 0, std::max(0, static_cast<int>(reportLines(lobby).size()) - visible));
     updateFriendship(lobby);
     updateEncounter(lobby);
+    // A concrete confirmation takes visual precedence over ending the phase.
+    action_.setPrimary(!trade_.isVisible() && !build_.isVisible() && !buildPort_.isVisible()
+        && !confirmMove_.isVisible() && !found_.isVisible() && !sendOffer_.isVisible());
 }
 void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
 {
     if (!lobby.turn()) return;
     update(lobby);
-    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_RESIZED
+    if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE || event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_RESIZED
         || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) cancelPresses();
-    if (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x < 490 && event.wheel.mouse_y >= 450 && event.wheel.mouse_y < 650
+    if (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x >= 0 && event.wheel.mouse_x < 352
+        && event.wheel.mouse_y >= (lobby.turn()->phase() == TurnPhase::TradeAndBuild ? 450 : 420) && event.wheel.mouse_y < 650
+        && !friendshipPanel(lobby) && !lobby.turn()->encounter().active()
+        && (lobby.turn()->phase() != TurnPhase::Flight || flightReport_)
         && (lobby.turn()->phase() != TurnPhase::TradeAndBuild || tradeView_ == 3))
-    { reportScroll_ -= static_cast<int>(event.wheel.y * 3); update(lobby); }
+    { reportScroll_ -= static_cast<int>(event.wheel.y * (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -3 : 3)); update(lobby); }
     if (handleFriendship(event,lobby)) return;
     if (handleEncounter(event,lobby)) return;
     const auto& t = *lobby.turn(); const int local = lobby.localPlayerId();
@@ -358,82 +371,68 @@ std::vector<std::string> TurnPanel::reportLines(const LanLobby& lobby) const
     if (t.step() == ProductionStep::Complete) lines.push_back("Production complete.");
     return lines;
 }
+ResourceHand TurnPanel::emphasizedResources(const LanLobby& lobby) const
+{
+    ResourceHand result{};
+    if (!lobby.turn()) return result;
+    const auto actions = context(lobby);
+    if (actions.discard) return discard_;
+    if (actions.encounter) return encounterPayment_;
+    if (actions.relief && selectedRelief_) result[static_cast<int>(*selectedRelief_)] = 1;
+    if (friendshipPanel(lobby)) return result;
+    if (actions.tradeAndBuild && tradeView_ == 2) return shipConstructionCost(shipType_);
+    if (actions.tradeAndBuild && tradeView_ == 4) return spaceportCost;
+    if (actions.tradeAndBuild && tradeView_ == 0)
+    {
+        result[static_cast<int>(offered_)] = 1;
+        result[static_cast<int>(requested_)] = 1;
+    }
+    if (tradeView_ == playersTab &&
+        (actions.offerTrade || actions.manageTrade || actions.respondTrade))
+        for (int i=0;i<5;++i)
+            result[i] = draftTerms_.offeredByActive[i] + draftTerms_.requestedFromPartner[i];
+    return result;
+}
+
 void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
 {
     if (!lobby.turn()) return;
-    const auto& t = *lobby.turn(); const auto& state = *lobby.colonyDraft(); const int local = lobby.localPlayerId();
-    SDL_SetRenderDrawColor(r, 240,240,250,255);
-    const char* phases[]{"ROLL DICE", "RESOLVING PRODUCTION", "TRADE & BUILD", "FLIGHT"};
-    text(r, 110, "TURN " + std::to_string(t.turnNumber()) + " | " + phases[static_cast<int>(t.phase())]);
-    text(r, 124, "Pilot 1: " + name(lobby,t.pilot1()).substr(0,10) + (t.pilot2() ? " | Pilot 2: " + name(lobby,t.pilot2()).substr(0,10) : ""));
-    text(r, 140, t.total() ? "Dice: [" + std::to_string(t.die1()) + "] + [" + std::to_string(t.die2()) + "] = " + std::to_string(t.total()) : "Dice: [ ] + [ ]");
-    const auto actions = context(lobby);
-    const auto message = actions.discard ? "Choose exactly " + std::to_string(t.pendingDiscards().at(local))
-        + " cards (" + std::to_string(handSize(discard_)) + " selected)."
-        : actions.message(name(lobby, actions.decisionPlayer), local);
-    // Two lines retain the full synchronized name and specific pending action.
-    if (!action_.isVisible())
-    {
-        text(r, 350, message.substr(0, 50));
-        if (message.size() > 50) text(r, 363, message.substr(50, 50));
-    }
-    if (t.phase() == TurnPhase::Flight || t.phase() == TurnPhase::TradeAndBuild)
-        text(r, 338, "Stations: " + std::to_string(state.boardState().tradeStationCount(local))
-            + " | Friendship cards: " + std::to_string(FriendshipCardRules::claimCount(state.boardState())));
-    text(r, 154, t.decisionPlayer() == local ? "YOUR TURN" : std::string(t.encounter().active()?"Decision: ":"Current pilot: ") + name(lobby,t.decisionPlayer()));
-    const auto roster = lobby.roster();
-    for (std::size_t i = 0; i < roster.size(); ++i)
-    {
-        const auto& p = roster[i]; SDL_SetRenderDrawColor(r,p.color.r,p.color.g,p.color.b,255);
-        const auto label = p.name.substr(0,10) + " C:" + std::to_string(state.players().at(p.id).resourceCount)
-            + " VP:" + std::to_string(state.setupVictoryPoints(p.id));
-        SDL_RenderDebugText(r,80 + static_cast<float>(i % 2) * 208,172 + static_cast<float>(i / 2) * 13,label.c_str());
-    }
+    const auto& t = *lobby.turn();
+    const int local = lobby.localPlayerId();
     SDL_SetRenderDrawColor(r,240,240,250,255);
     if (t.step() == ProductionStep::Steal)
     {
-        for (std::size_t i = 0; i < roster.size(); ++i) targets_[i].render(r);
-        if (const auto* hand = state.privateHand(local))
-        {
-            std::string own = "Your O/F/C/Fd/G:";
-            for (int n : *hand) own += " " + std::to_string(n);
-            text(r,338,own);
-        }
+        for (const auto& target : targets_) target.render(r);
     }
-    else if (const auto* hand = state.privateHand(local))
-        for (int i = 0; i < 5; ++i)
-        {
-            text(r,225.0f + i * 24,std::string(resources[i]) + ": " + std::to_string((*hand)[i])
-                + (t.pendingDiscards().contains(local) ? "   discard: " + std::to_string(discard_[i]) : ""));
-            if (t.pendingDiscards().contains(local)) { minus_[i].render(r); plus_[i].render(r); }
-        }
-    if (t.step() == ProductionStep::Discards)
-        text(r,207,t.pendingDiscards().contains(local) ? "YOU MUST DISCARD " + std::to_string(t.pendingDiscards().at(local)) + " CARDS"
-            : "Waiting for the remaining players to discard...");
-    else if (t.phase() == TurnPhase::TradeAndBuild && t.report().reserveRequested != t.report().reserveCards)
+    else if (t.pendingDiscards().contains(local))
     {
-        const auto& report = t.report();
-        const auto summary = report.reserveRequested.contains(local)
-            ? "You received " + std::to_string(report.reserveCards.at(local)) + " of " + std::to_string(report.reserveRequested.at(local)) + " cards."
-            : "See Report for awards.";
-        text(r,207,"RESERVE SUPPLY LOW | " + summary);
-    }
-    else if (actions.tradeAndBuild) text(r,207,"Trade and buy below; finish when ready.");
-    else if (actions.movement) text(r,207,"FLIGHT - select a ship to inspect or move.");
-    if (t.phase() == TurnPhase::TradeAndBuild)
-        for (std::size_t i = 0; i < roster.size(); ++i)
+        ui::text(r,{0,172,352,28},"Discard   "+std::to_string(handSize(discard_))+" / "+
+            std::to_string(t.pendingDiscards().at(local)),22,ui::gold);
+        for (int i=0;i<5;++i)
         {
-            const auto& equipment = state.players().at(roster[i].id).equipment;
-            const auto label = roster[i].name.substr(0,8) + " B:" + std::to_string(equipment[0])
-                + " C:" + std::to_string(equipment[2]) + " F:" + std::to_string(equipment[1]);
-            SDL_RenderDebugText(r,270,225.0f + static_cast<float>(i)*19,label.c_str());
+            ui::text(r,{0,220.f+i*24,210,21},std::string(resources[i])+"     "+std::to_string(discard_[i]),16);
+            minus_[i].render(r);
+            plus_[i].render(r);
         }
+    }
     action_.render(r);
-    SDL_SetRenderDrawColor(r,240,240,250,255);
-    std::string supply = "Supply O/F/C/Fd/G:";
-    for (int n : t.supply()) supply += " " + std::to_string(n);
-    text(r,391,supply);
-    SDL_SetRenderDrawColor(r,255,180,150,255); text(r,405,lobby.placementError().substr(0,50));
+    if (!action_.isVisible() && !lobby.placementError().empty())
+        ui::wrap(r,{0,350,352,36},lobby.placementError(),16,ui::gold);
+    else if (!action_.isVisible() && t.phase()==TurnPhase::Flight && context(lobby).movement)
+        ui::wrap(r,{0,350,352,36},t.finishFlightRejection(*lobby.colonyDraft(),topology(lobby),*lobby.matchSetup()),16,ui::gold);
+    else if (!action_.isVisible())
+    {
+        const auto actions = context(lobby);
+        const char* hint = actions.encounter ? "Choose an encounter response below"
+            : actions.respondTrade ? "Respond to the offer in Players"
+            : actions.relief ? "Choose a resource or decline below"
+            : actions.friendshipChoice ? "Choose a Friendship Card below"
+            : actions.discard ? "Select the required number of cards"
+            : "Hover over a player or resource to inspect";
+        ui::text(r,{0,350,352,34},hint,16,ui::muted);
+    }
+    if (!lobby.placementError().empty() && action_.isVisible())
+        ui::text(r,{0,637,352,20},lobby.placementError(),14,ui::gold);
     SDL_SetRenderDrawColor(r,210,220,235,255);
     cardsButton_.render(r);
     if (friendshipPanel(lobby)) { renderFriendship(r,lobby); return; }
@@ -447,7 +446,7 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     }
     const auto lines = reportLines(lobby);
     for (int i = 0; i < 13 && i + reportScroll_ < static_cast<int>(lines.size()); ++i)
-        text(r,425.0f + i * 15,lines[i + reportScroll_].substr(0,50));
+        text(r,425.0f + i * 15,lines[i + reportScroll_]);
     if (lines.size() > 13) text(r,625,"Scroll here to read the full production report.");
 }
 void TurnPanel::cancelPresses()
@@ -464,6 +463,7 @@ void TurnPanel::cancelPresses()
     reportButton_.handleEvent(lost);
     for(auto* button : {&cardsButton_, &collectionButton_, &confirmCard_, &confirmRelief_, &declineRelief_, &buyFame_, &confirmHelping_}) button->handleEvent(lost);
     for(auto* buttons : {&cardOptions_, &reliefOptions_, &helpingOptions_}) for(auto& button:*buttons) button.handleEvent(lost);
+    shipPicker_.clearHover(); portPicker_.clearHover();
     pressedFlightNode_.reset();
     for (auto* buttons : {&minus_, &plus_, &targets_, &tabs_, &offers_, &requests_, &upgrades_, &shipTypes_, &docks_})
         for (auto& button : *buttons) button.handleEvent(lost);
@@ -497,7 +497,14 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
     if (tradeView_ == playersTab) renderPlayerTrade(r, lobby);
     else if (tradeView_ == 0)
     {
-        text(r,456,"TRADE WITH SUPPLY | You give:");
+        if (!canTransact(lobby))
+        {
+            text(r,464,"SUPPLY");
+            for (int i=0;i<5;++i)
+                text(r,492.f+i*23,std::string(resources[i])+"    "+std::to_string(lobby.turn()->supply()[i]));
+            return;
+        }
+        text(r,456,"TRADE WITH SUPPLY    /    You give");
         for (const auto& button : offers_) button.render(r);
         SDL_SetRenderDrawColor(r,240,240,250,255); text(r,507,"You receive:");
         for (const auto& button : requests_) button.render(r);
@@ -506,9 +513,15 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
         if (const auto* hand = state.privateHand(local))
             text(r,576,"Your " + std::string(resourceName(offered_)) + ": " + std::to_string(hand->at(static_cast<int>(offered_)))
                 + " | Supply " + resourceName(requested_) + ": " + std::to_string(lobby.turn()->supply()[static_cast<int>(requested_)]));
-        trade_.render(r);
+        if (trade_.isVisible()) trade_.render(r);
+        else if (const auto* hand = state.privateHand(local))
+        {
+            const auto rate = lobby.turn()->tradeRate(state,local,offered_);
+            const auto reason = supplyTradeRejection({offered_,requested_},*hand,lobby.turn()->supply(),rate);
+            ui::text(r,{0,595,352,26},reason,16,ui::gold);
+        }
         if(offered_ == ResourceCard::Goods && FriendshipCardRules::count(state.boardState(),local,FriendshipAbility::GoodsExchange))
-            text(r,628,lobby.turn()->used(local,FriendshipUse::Goods) ? "Merchant special used; ordinary Goods rate 2:1." : "Merchant special exchange remaining: 1");
+            text(r,626,lobby.turn()->used(local,FriendshipUse::Goods) ? "Merchant special used; ordinary Goods rate 2:1." : "Merchant special exchange remaining: 1");
     }
     else if (tradeView_ == 1)
     {
@@ -517,7 +530,7 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
         {
             SDL_SetRenderDrawColor(r,240,240,250,255);
             const auto upgrade = static_cast<ShipUpgrade>(i); const auto cost = upgradeCost(upgrade);
-            text(r,473.0f + i*55, std::string(upgradeName(upgrade)) + " | Cost: 2 " + resourceName(cost.resource));
+            text(r,473.0f + i*55, std::string(upgradeName(upgrade)) + " | Cost: " + std::to_string(cost.count) + " " + resourceName(cost.resource));
             text(r,489.0f + i*55,"Owned: " + std::to_string(state.players().at(local).equipment[i]) + " / " + std::to_string(equipmentCaps[i]));
             if (const auto* hand = state.privateHand(local); hand && !canBuy(lobby, upgrade))
                 text(r,505.0f + i*55,"Have: " + std::to_string((*hand)[static_cast<int>(cost.resource)])
@@ -534,7 +547,7 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
         SDL_SetRenderDrawColor(r,240,240,250,255);
         text(r,518,std::string("Selected: ") + shipName(shipType_));
         text(r,533,"Cost: " + shipCostText(shipType_));
-        text(r,548,"Select a highlighted site at your spaceport.");
+        if (selectingShips(lobby)) text(r,548,"Select a highlighted site at your spaceport.");
         if (shipPicker_.selected()) text(r,563,"Selected node: (" + std::to_string(shipPicker_.selected()->x) + ", " + std::to_string(shipPicker_.selected()->y) + ")");
         else text(r,563,"No node selected.");
         const auto reason = buildRejection(lobby);
@@ -546,7 +559,7 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
     {
         const auto& board = state.boardState();
         text(r,458,"BUILD SPACEPORT   |   " + std::to_string(board.spaceportCount(local)) + " / 3 built");
-        text(r,480,"Cost   3 Carbon + 2 Food     |   +1 VP");
+        text(r,480,"Cost   "+std::to_string(spaceportCost[2])+" Carbon + "+std::to_string(spaceportCost[3])+" Food     |   +1 VP");
         if (const auto* hand = state.privateHand(local))
             text(r,498,"Hand   " + std::to_string((*hand)[2]) + " Carbon, " + std::to_string((*hand)[3]) + " Food");
         if (selectingSpaceports(lobby))
@@ -564,10 +577,11 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
     {
         const auto lines = reportLines(lobby);
         for (int i = 0; i < 11 && i + reportScroll_ < static_cast<int>(lines.size()); ++i)
-            text(r,454.0f + i*15,lines[i+reportScroll_].substr(0,50));
+            text(r,454.0f + i*15,lines[i+reportScroll_]);
         if (lines.size() > 11) text(r,621,"Scroll here for more production results.");
     }
-    SDL_SetRenderDrawColor(r,160,230,190,255); text(r,638,feedback_.substr(0,50));
+    if (lobby.placementError().empty())
+        ui::text(r,{0,640,352,19},feedback_,14,ui::cyan);
 }
 
 bool TurnPanel::selectingSpaceports(const LanLobby& lobby) const
@@ -618,9 +632,7 @@ void TurnPanel::renderConstructionSites(SDL_Renderer* renderer, const LanLobby& 
     if (selectingFlight(lobby)) { renderRoute(renderer, lobby, camera, viewport); return; }
     const bool ports = selectingSpaceports(lobby);
     if (!ports && !selectingShips(lobby)) return;
-    SDL_Rect previous; const bool clipped = SDL_RenderClipEnabled(renderer); SDL_GetRenderClipRect(renderer,&previous);
-    const SDL_Rect clip{static_cast<int>(viewport.x),static_cast<int>(viewport.y),static_cast<int>(viewport.w),static_cast<int>(viewport.h)};
-    SDL_SetRenderClipRect(renderer,&clip);
+    ui::Clip clip(renderer,viewport);
     const auto mark = [&](board::VertexCoord node, float radius, SDL_Color color) {
         const auto p = camera.toScreen(BoardRenderer::world(node),viewport);
         const SDL_FRect rect{static_cast<float>(p.x)-radius,static_cast<float>(p.y)-radius,2*radius,2*radius};
@@ -637,5 +649,4 @@ void TurnPanel::renderConstructionSites(SDL_Renderer* renderer, const LanLobby& 
     const auto& picker = ports ? portPicker_ : shipPicker_;
     if (picker.hovered()) mark(*picker.hovered(),12,{255,255,255,255});
     if (picker.selected()) mark(*picker.selected(),14,{255,210,65,255});
-    SDL_SetRenderClipRect(renderer,clipped ? &previous : nullptr);
 }

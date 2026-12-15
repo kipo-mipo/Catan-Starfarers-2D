@@ -99,7 +99,7 @@ struct GameBoardIntegrationTest
         check(host().setSettings(config.settings()) && host().startMatch(config.seed),"Start seeded match");
         converge(0);
         for (const auto& game : games)
-            check(!game->results && !game->resourceHistoryIndex && game->observer.activity().empty()
+            check(!game->results && !game->hud.resourceIndex && game->observer.activity().empty()
                 && !game->turnPanel.selectedShip_ && game->turnPanel.route_.empty() && !game->turnPanel.partner_
                 && !game->turnPanel.selectedCard_ && !game->turnPanel.encounterSelection_,"Stale UI after match start");
     }
@@ -269,6 +269,33 @@ struct GameBoardIntegrationTest
     void run()
     {
         setup();
+        for (auto& game : games)
+        {
+            const auto& lobby = game->lobby;
+            const auto& turn = *lobby.turn();
+            const auto context = game->turnPanel.context(lobby);
+            check(context.decisionPlayer==turn.pilot1() && context.roll==(lobby.localPlayerId()==turn.pilot1())
+                && game->turnPanel.action_.isVisible()==context.roll, "Only Pilot 1 sees Roll Dice");
+            check(game->hud.hand && *game->hud.hand==*lobby.colonyDraft()->privateHand(lobby.localPlayerId()),
+                "Recipient-specific hand on every screen");
+        }
+        if (games.size()==6)
+        {
+            const auto& turn = *host().turn();
+            check(turn.pilot2() && turn.pilot2()!=turn.pilot1(), "Six players have both pilots");
+            auto& second = owner(turn.pilot2());
+            second.render();
+            Frame image(SDL_RenderReadPixels(second.renderer,nullptr),SDL_DestroySurface);
+            check(image && SDL_SavePNG(image.get(),(output/"six-player-hud.png").string().c_str()),"Save Pilot 2 HUD");
+            const auto roster = second.lobby.roster();
+            for (int i=0;i<6;++i)
+            {
+                const auto b = second.layout.player(i,6);
+                Uint8 r,g,blue,a;
+                check(SDL_ReadSurfacePixel(image.get(),int(b.x+7),int(b.y+14),&r,&g,&blue,&a)
+                    && PlayerColor{r,g,blue}==roster[i].color,"All six player swatches retain exact synchronized RGB");
+            }
+        }
         auto& client = games.back()->lobby;
         const auto initial = host().colonyDraft()->revision();
         check(client.requestTurnAction(Action::FinishFlight) && client.placementPending(),"Queue rejected request");
@@ -290,13 +317,15 @@ struct GameBoardIntegrationTest
             if (request.action == Action::BuildSpaceport)
             {
                 // This includes the winning request in the six-player game.
-                click(game,445,433);
+                const auto tab = game.layout.toScreen(game.turnPanel.tabs_[4].center());
+                click(game,tab.x,tab.y);
                 const auto node = request.spaceportBuild->colonyNode;
-                const auto point = game.boardRenderer.toScreen(BoardRenderer::world(node),Game::boardViewport);
+                const auto point = game.boardRenderer.toScreen(BoardRenderer::world(node),game.layout.board);
                 click(game,static_cast<float>(point.x),static_cast<float>(point.y));
                 check(game.turnPanel.portPicker_.selected() == node && game.turnPanel.buildPort_.isVisible()
                     && peer.colonyDraft()->revision() == revision,"Select Spaceport before committing");
-                click(game,200,614);
+                const auto confirm = game.layout.toScreen(game.turnPanel.buildPort_.center());
+                click(game,confirm.x,confirm.y);
             }
             else if (!peer.requestTurnAction(request))
                 throw std::runtime_error("Rejected legal request " + peer.placementError());
