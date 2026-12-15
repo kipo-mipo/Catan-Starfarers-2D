@@ -1,6 +1,7 @@
 #include "EncounterTestSupport.hpp"
 #include "MatchTurnController.hpp"
 #include "TradeStationRules.hpp"
+#include "GameRules.hpp"
 #include "LocalActionContext.hpp"
 #include "MatchStateObserver.hpp"
 #include "board/BoardSerializer.hpp"
@@ -299,6 +300,13 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
                     const int expected = count == 2 && (completed == 3 || completed == 4) ? second : first;
                     check(markers.at(station->civilization) == expected, "First/strict-majority/tie-incumbent marker rule");
                     check(state.boardState().friendshipVictoryPoints(expected) == 2, "One marker contributes exactly two VP");
+                    for (int player : state.order())
+                    {
+                        const auto points = GameRules::breakdown(state,player);
+                        check(points.friendship == (player == expected ? 2 : 0)
+                            && points.total() == state.setupVictoryPoints(player),
+                            "Standings must follow marker transfers without scoring the station or card");
+                    }
                     check(state.setupVictoryPoints(expected) == initial.setupVictoryPoints(expected) + 2 + state.players().at(expected).fameVictoryPoints() - initial.players().at(expected).fameVictoryPoints(), "All existing score components preserved");
                     check(requiredFreightPods(state.boardState(), target) == completed + 1, "Freight requirement includes every owner's stations");
                     observer.observe(91, first, state, &turn, &view); const auto events = observer.activity().size();

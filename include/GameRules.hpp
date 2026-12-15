@@ -10,6 +10,14 @@ GameSettings.hpp changes rule parameters
 #include "Player.hpp"
 #include "BoardState.hpp"
 
+class StartingColonyDraft;
+struct VictoryBreakdown
+{
+    int colonies, spaceports, friendship, liberation, fame;
+    int total() const { return colonies + spaceports + friendship + liberation + fame; }
+    bool operator==(const VictoryBreakdown&) const = default;
+};
+
 class GameRules
 {
 public:
@@ -27,6 +35,7 @@ public:
     static int calculateVictoryPoints(const Player& player);
     static int settlementVictoryPoints(const BoardState& board, int playerId);
     static int boardVictoryPoints(const BoardState& board, int playerId);
+    static VictoryBreakdown breakdown(const StartingColonyDraft&, int playerId);
 
 private:
     GameSettings matchSettings;

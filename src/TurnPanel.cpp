@@ -28,6 +28,7 @@ const board::BoardTopology& TurnPanel::topology(const LanLobby& lobby) const
 }
 void TurnPanel::reset()
 {
+    action_.setVisible(false);
     encounterOptions_.clear(); encounterMinus_.clear(); encounterPlus_.clear();
     encounterSelection_.reset(); encounterPayment_ = {}; encounterRevision_ = 0;
     cardsView_ = false; collectionView_ = true; cardsScroll_ = 0;

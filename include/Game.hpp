@@ -12,6 +12,7 @@
 #include "BoardSelectionPanel.hpp"
 #include "StartingColonyPanel.hpp"
 #include "TurnPanel.hpp"
+#include "GameOverPanel.hpp"
 #include "MatchStateObserver.hpp"
 
 #include <optional>
@@ -49,6 +50,7 @@ private:
     BoardRenderer boardRenderer;
     StartingColonyPanel colonyPanel;
     TurnPanel turnPanel;
+    std::optional<GameOverPanel> results;
     MatchStateObserver observer;
     std::size_t resourceHistoryIndex = 0;
     std::uint64_t initializedMatchId = 0;

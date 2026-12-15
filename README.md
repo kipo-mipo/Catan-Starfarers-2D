@@ -1,5 +1,22 @@
 # Catan Starfarers 2D
 
+## Finishing a match
+
+At victory, **Game Over** shows the winner's name, color, points and target on
+every connected screen. Select any standing to inspect its five VP sources.
+**View Board** keeps discoveries and pieces visible, with pan, zoom and
+**Fit Board**. **Final Scores** returns to the standings. Hidden sectors stay
+hidden and gameplay controls are unavailable.
+
+**Leave Lobby** disconnects you. As during play, a departure ends the match
+for everyone. Use **Auto Host / Join** to rejoin or create a lobby. The host
+can then start a fresh match. **Quit** exits the game.
+
+See [full-match testing](docs/full-match-testing.md) for seeded 2–6 player
+games, loopback verification, SDL screenshots and the manual acceptance list.
+
+## Multiplayer gameplay
+
 All players need **CSF21**. Use **Players** during Trade & Build for
 [negotiated resource exchanges](docs/turn-flow.md#player-trading). Accept or
 counter on the receiving screen, then choose **Finalize Trade** on the active

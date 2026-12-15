@@ -126,6 +126,19 @@ void Game::handleEvents()
         {
             running = false;
         }
+        if (results)
+        {
+            results->handleEvent(event);
+            if (results->viewingBoard() && matchBoard.data())
+            {
+                boardRenderer.handleEvent(event, GameOverPanel::viewport);
+                if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, GameOverPanel::viewport);
+            }
+            if (leaveButton.handleEvent(event)) lobby.leave();
+            continue;
+        }
+        // A host-local click can commit victory before this event queue drains.
+        if (lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft())) continue;
         boardSelectionPanel.handleEvent(event, lobby);
         if (lobby.matchStarted() && matchBoard.data())
         {
@@ -168,6 +181,8 @@ void Game::update(float /* deltaTime */)
     if (lobby.matchStarted() && (!gameRules || initializedMatchId != lobby.matchId()))
     {
         initializedMatchId = lobby.matchId();
+        results.reset();
+        planetPointer.reset();
         colonyPanel.reset();
         turnPanel.reset();
         observer.reset(); resourceHistoryIndex = 0;
@@ -179,6 +194,8 @@ void Game::update(float /* deltaTime */)
     else if (!lobby.matchStarted() && gameRules)
     {
         initializedMatchId = 0;
+        results.reset();
+        planetPointer.reset();
         gameRules.reset();
         matchBoard.reset();
         boardRenderer.reset();
@@ -200,8 +217,19 @@ void Game::update(float /* deltaTime */)
         settingsButton.handleEvent(lost);
     }
     if (lobby.matchStarted()) identityPanel.cancelInteraction(window);
-    colonyPanel.update(lobby);
-    turnPanel.update(lobby);
+    if (!results && lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft()))
+    {
+        turnPanel.reset();
+        colonyPanel.reset();
+        planetPointer.reset();
+        results.emplace(lobby);
+        if (matchBoard.data()) boardRenderer.fit(matchBoard.data()->topology, GameOverPanel::viewport);
+    }
+    if (!results)
+    {
+        colonyPanel.update(lobby);
+        turnPanel.update(lobby);
+    }
     if (lobby.matchStarted() && lobby.colonyDraft())
     {
         const auto before = observer.resources().empty() ? 0 : observer.resources().front().revision;
@@ -210,7 +238,13 @@ void Game::update(float /* deltaTime */)
     }
     startButton.setVisible(lobby.canStart());
     settingsButton.setVisible(lobby.state() == LanLobby::State::Hosting && !lobby.matchStarted());
-    if (lobby.turn())
+    if (results)
+    {
+        fitButton.setBounds({32,636,176,50});
+        leaveButton.setBounds({520,636,240,50});
+        quitButton.setBounds({810,636,240,50});
+    }
+    else if (lobby.turn())
     {
         fitButton.setBounds({80,650,125,40}); leaveButton.setBounds({215,650,125,40}); quitButton.setBounds({350,650,130,40});
     }
@@ -299,6 +333,22 @@ void Game::render()
 
 void Game::renderMatch()
 {
+    if (results)
+    {
+        results->render(renderer);
+        const auto& data = matchBoard.data();
+        if (results->viewingBoard() && data)
+        {
+            boardRenderer.render(renderer, data->definition, data->topology, GameOverPanel::viewport,
+                &*lobby.matchSetup(), {0, &lobby.colonyDraft()->boardState()});
+            colonyPanel.render(renderer, lobby, boardRenderer, GameOverPanel::viewport, false);
+            renderPlanetInfo();
+            fitButton.render(renderer);
+        }
+        leaveButton.render(renderer);
+        quitButton.render(renderer);
+        return;
+    }
     SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
     SDL_RenderDebugText(renderer, 80, 40, "CATAN STARFARERS 2D | MATCH");
     wrappedText(renderer, lobby.status(), 80, 65, 48, 3);
@@ -334,8 +384,9 @@ void Game::renderPlanetInfo()
 {
     if (!planetPointer || !lobby.matchSetup() || !lobby.colonyDraft()) return;
     const SDL_FPoint pointer{static_cast<float>(planetPointer->x), static_cast<float>(planetPointer->y)};
-    if (!SDL_PointInRectFloat(&pointer, &boardViewport)) return;
-    const auto world = boardRenderer.toWorld(*planetPointer, boardViewport);
+    const auto viewport = results ? GameOverPanel::viewport : boardViewport;
+    if (!SDL_PointInRectFloat(&pointer, &viewport)) return;
+    const auto world = boardRenderer.toWorld(*planetPointer, viewport);
     const auto& state = *lobby.colonyDraft();
     for (const auto& sector : lobby.matchSetup()->sectors) for (const auto& planet : sector.planets)
     {
@@ -357,14 +408,14 @@ void Game::renderPlanetInfo()
         {
             lines.push_back("Liberated | Production: " + discLabel(record->production));
             lines.push_back("Permanent medal: Player " + std::to_string(record->player) + " (+1 VP)");
-            lines.push_back("Any eligible player may colonize.");
+            if (!results) lines.push_back("Any eligible player may colonize.");
         }
         else
         {
             lines.push_back(std::string(ice ? "Freight pods" : "Cannons") + " required: " + std::to_string(required)
                 + " | Yours: " + std::to_string(physical) + (bonus ? " + " + std::to_string(bonus) + " card" : ""));
             lines.push_back(physical + bonus >= required ? "Requirements met | Reward: 1 permanent VP" : "Insufficient upgrades | Reward: 1 permanent VP");
-            lines.push_back("Move a ship to an adjacent node to liberate.");
+            if (!results) lines.push_back("Move a ship to an adjacent node to liberate.");
             lines.push_back("No production or adjacent colonies until freed.");
         }
         const float boxX = pointer.x < 880 ? 826.0f : 510.0f;
@@ -451,6 +502,10 @@ void Game::shutdown()
 {
     running = false;
     lobby.leave();
+    results.reset();
+    observer.reset();
+    initializedMatchId = 0;
+    resourceHistoryIndex = 0;
     matchBoard.reset();
     boardRenderer.reset();
     colonyPanel.reset();

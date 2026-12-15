@@ -1,4 +1,5 @@
 #include "GameRules.hpp"
+#include "StartingColonyDraft.hpp"
 
 #include <stdexcept>
 
@@ -57,4 +58,11 @@ int GameRules::boardVictoryPoints(const BoardState& board, int playerId)
 {
     return settlementVictoryPoints(board, playerId) + board.friendshipVictoryPoints(playerId)
         + board.liberationVictoryPoints(playerId);
+}
+
+VictoryBreakdown GameRules::breakdown(const StartingColonyDraft& state, int id)
+{
+    const auto& board = state.boardState();
+    return {board.colonyCount(id), 2 * board.spaceportCount(id), board.friendshipVictoryPoints(id),
+        board.liberationVictoryPoints(id), state.players().at(id).fameVictoryPoints()};
 }

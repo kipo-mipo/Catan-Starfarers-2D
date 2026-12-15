@@ -1,5 +1,15 @@
 # Host-authoritative Flight
 
+## Replaying Flight after an equipment loss
+
+An encounter can remove a Booster after a ship has moved or retired. Its
+earlier arrival keeps the speed it had at the time. CSF21 checks the latest
+Flight against the recorded movements and bonuses. Older arrivals use the
+physical cap, recorded losses, elapsed turns and Scientist cards held at
+arrival. Newly observed moves cannot use losses that predate the prior
+snapshot. Accepted routes remain immutable. See the six-player Static Storm
+regression in [full-match testing](full-match-testing.md).
+
 ## CSF20 and new Spaceports
 
 An opponent already at a newly created launch site must leave at their next

@@ -1,5 +1,10 @@
 # Explorer Variant discovery (CSF16)
 
+In CSF21, **View Board** after victory uses the same public sector view as
+play. It cannot reveal new sectors. The client stages this view before
+validating movement and commits it with the matching private hand.
+See [Game Over](turn-flow.md#game-over).
+
 Current extension: [Ice Planets and Pirate Bases (CSF18)](special-planets.md).
 Liberation, permanent medals, reserve number discs, and match victory are now implemented.
 The earlier milestone notes below retain their historical scope.

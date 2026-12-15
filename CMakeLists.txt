@@ -21,9 +21,10 @@ if(WIN32)
     target_link_libraries(LanLobby PRIVATE ws2_32)
 endif()
 
-add_executable(MyGame
-    src/main.cpp
+add_executable(MyGame src/main.cpp)
+add_library(GameUI STATIC
     src/Game.cpp
+    src/GameOverPanel.cpp
     src/Button.cpp
     src/Slider.cpp
     src/SettingsPanel.cpp
@@ -46,11 +47,12 @@ add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp
     src/CombatRules.cpp src/EncounterRules.cpp src/MatchEncounter.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
-target_include_directories(MyGame PRIVATE
+target_include_directories(GameUI PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-target_link_libraries(MyGame PRIVATE
+target_link_libraries(MyGame PRIVATE GameUI)
+target_link_libraries(GameUI PUBLIC
     SDL3::SDL3
     LanLobby
     GameLogic
@@ -60,6 +62,7 @@ set_property(TARGET MyGame PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRE
 
 # Helpful compiler warnings.
 if(MSVC)
+    target_compile_options(GameUI PRIVATE /W4 /permissive-)
     target_compile_options(GameLogic PRIVATE /W4 /permissive-)
     target_compile_options(LanLobby PRIVATE /W4 /permissive-)
     target_compile_options(MyGame PRIVATE
@@ -67,6 +70,7 @@ if(MSVC)
         /permissive-
     )
 else()
+    target_compile_options(GameUI PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(GameLogic PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(LanLobby PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(MyGame PRIVATE
@@ -140,6 +144,13 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(FullMatchTests tests/FullMatchTests.cpp)
+    target_link_libraries(FullMatchTests PRIVATE GameLogic)
+    foreach(scenario IN ITEMS Rotation Victory Authority Endurance)
+        add_test(NAME FullMatch${scenario} COMMAND FullMatchTests "${CMAKE_CURRENT_SOURCE_DIR}/assets" ${scenario})
+        set_tests_properties(FullMatch${scenario} PROPERTIES TIMEOUT 180 LABELS "full-match")
+    endforeach()
+    set_tests_properties(FullMatchEndurance PROPERTIES LABELS "full-match;endurance")
     add_executable(EncounterTests tests/EncounterTests.cpp)
     target_link_libraries(EncounterTests PRIVATE GameLogic)
     add_test(NAME EncounterTests COMMAND EncounterTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
@@ -198,24 +209,18 @@ if(BUILD_TESTING)
     target_include_directories(MatchSetupTests SYSTEM PRIVATE external/json)
     add_test(NAME MatchSetupTests COMMAND MatchSetupTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/seeded-board.png")
-    add_executable(SpecialPlanetIntegrationTests tests/SpecialPlanetIntegrationTests.cpp
-        src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
-        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/PlayerTradePanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp src/EncounterPanel.cpp)
-    target_link_libraries(SpecialPlanetIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
+    add_executable(SpecialPlanetIntegrationTests tests/SpecialPlanetIntegrationTests.cpp)
+    target_link_libraries(SpecialPlanetIntegrationTests PRIVATE GameUI)
     add_test(NAME SpecialPlanetIntegrationTests COMMAND SpecialPlanetIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/special-planets")
     set_tests_properties(SpecialPlanetIntegrationTests PROPERTIES TIMEOUT 120)
-    add_executable(TradeStationIntegrationTests tests/TradeStationIntegrationTests.cpp
-        src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
-        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/PlayerTradePanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp src/EncounterPanel.cpp)
-    target_link_libraries(TradeStationIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
+    add_executable(TradeStationIntegrationTests tests/TradeStationIntegrationTests.cpp)
+    target_link_libraries(TradeStationIntegrationTests PRIVATE GameUI)
     add_test(NAME TradeStationIntegrationTests COMMAND TradeStationIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards/classic.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sectors/starfarers_sector_catalog.json" "${CMAKE_CURRENT_BINARY_DIR}/trade-stations")
     set_tests_properties(TradeStationIntegrationTests PROPERTIES TIMEOUT 120)
-    add_executable(GameBoardIntegrationTests tests/GameBoardIntegrationTests.cpp
-        src/Game.cpp src/MatchBoard.cpp src/BoardRenderer.cpp src/BoardNodePicker.cpp src/StartingColonyPanel.cpp src/Button.cpp
-        src/Slider.cpp src/SettingsPanel.cpp src/LobbyIdentityPanel.cpp src/BoardSelectionPanel.cpp src/TurnPanel.cpp src/PlayerTradePanel.cpp src/FlightPanel.cpp src/FriendshipPanel.cpp src/EncounterPanel.cpp)
-    target_link_libraries(GameBoardIntegrationTests PRIVATE BoardCore SDL3::SDL3 LanLobby GameLogic)
+    add_executable(GameBoardIntegrationTests tests/GameBoardIntegrationTests.cpp)
+    target_link_libraries(GameBoardIntegrationTests PRIVATE GameUI)
     add_test(NAME GameBoardIntegrationTests COMMAND GameBoardIntegrationTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards" "${CMAKE_CURRENT_BINARY_DIR}/seeded-match.png")
     # Headless SDL now also explores before founding; allow the bounded extra turns.
     set_tests_properties(GameBoardIntegrationTests PROPERTIES TIMEOUT 120)
@@ -244,4 +249,14 @@ if(BUILD_TESTING)
     target_include_directories(LobbyIdentityTests PRIVATE include)
     target_link_libraries(LobbyIdentityTests PRIVATE SDL3::SDL3)
     add_test(NAME LobbyIdentityTests COMMAND LobbyIdentityTests)
+    add_executable(FullMatchIntegrationTests tests/FullMatchIntegrationTests.cpp)
+    target_link_libraries(FullMatchIntegrationTests PRIVATE GameUI)
+    foreach(players IN ITEMS 2 6)
+        add_test(NAME FullMatchLAN${players} COMMAND FullMatchIntegrationTests ${players} "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(FullMatchLAN${players} PROPERTIES TIMEOUT 180 LABELS "lan;sdl;full-match"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
+    endforeach()
+    set_tests_properties(LanMatchProtocolTests LanLobbyTests PROPERTIES LABELS lan)
+    set_tests_properties(GameBoardIntegrationTests TradeStationIntegrationTests SpecialPlanetIntegrationTests PROPERTIES LABELS "sdl;lan")
 endif()

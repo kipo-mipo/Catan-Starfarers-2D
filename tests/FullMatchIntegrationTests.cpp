@@ -1,0 +1,345 @@
+#include "Game.hpp"
+#include "FullMatchTestSupport.hpp"
+#include <cstring>
+#include <thread>
+
+using namespace fullmatch;
+using namespace std::chrono_literals;
+
+struct GameBoardIntegrationTest
+{
+    Config config;
+    std::filesystem::path output;
+    std::vector<std::unique_ptr<Game>> games;
+    Trace trace;
+
+    GameBoardIntegrationTest(int count, const char* directory)
+        : config{"Loopback",count,42,734,42,9}, output(directory), trace{config}
+    {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER,"software");
+        const std::array<PlayerColor,6> colors{{{255,99,99},{72,186,255},{253,190,46},{175,118,230},{67,210,140},{8,8,8}}};
+        const std::array names{"Morgan","Ray","Jordan","Alexandra Vega Starfield","Emery","Kai"};
+        for (int i=0; i<count; ++i)
+        {
+            auto& game = *games.emplace_back(std::make_unique<Game>(static_cast<std::uint16_t>(45930+count)));
+            check(game.init(),"SDL initialization");
+            check(game.lobby.setIdentity(names[i],colors[i]),"Set synchronized identity");
+        }
+    }
+    ~GameBoardIntegrationTest()
+    {
+        for (auto& game : games) game->shutdown();
+    }
+
+    LanLobby& host() { return games.front()->lobby; }
+    Game& owner(int id)
+    {
+        for (auto& game : games) if (game->lobby.localPlayerId() == id) return *game;
+        throw std::runtime_error("Decision owner missing on loopback " + std::to_string(id));
+    }
+    void pump(auto done)
+    {
+        const auto until = Clock::now()+15s;
+        do
+        {
+            for (auto& game : games)
+            {
+                game->update(0.005f);
+                const auto& peer = game->lobby;
+                check(peer.state() != LanLobby::State::Error, "Peer failed: " + peer.status());
+            }
+            if (done()) return;
+            std::this_thread::sleep_for(2ms);
+        } while (Clock::now() < until);
+        for (auto& game : games)
+        {
+            const auto& peer = game->lobby;
+            std::cerr << peer.localPlayerId() << " " << peer.status() << " " << peer.placementError()
+                << " rev=" << (peer.colonyDraft() ? peer.colonyDraft()->revision() : 0) << " pending=" << peer.placementPending() << '\n';
+        }
+        throw std::runtime_error("Timed out waiting for loopback convergence");
+    }
+    void converge(std::uint64_t revision)
+    {
+        pump([&] {
+            return std::all_of(games.begin(),games.end(),[&](const auto& game) {
+                const auto& peer = game->lobby;
+                return peer.colonyDraft() && peer.colonyDraft()->revision() == revision && !peer.placementPending();
+            });
+        });
+        const auto& s = *host().colonyDraft();
+        const auto draft = wire(s);
+        const auto turn = host().turn() ? wire(*host().turn()) : "";
+        const int winner = host().turn() ? host().turn()->winner(s) : 0;
+        for (auto& game : games)
+        {
+            const auto& peer = game->lobby;
+            const auto& local = *peer.colonyDraft();
+            check(peer.matchId() == host().matchId() && peer.matchSetup() == host().matchSetup()
+                && peer.settings() == host().settings() && peer.roster() == host().roster()
+                && draft == wire(local) && s.boardState() == local.boardState() && s.players() == local.players(),
+                "Public board, discovery or roster diverged");
+            check(bool(peer.turn()) == bool(host().turn()) && bool(game->results) == bool(winner),"Wrong presentation phase");
+            if (!peer.turn()) continue;
+            check(wire(*peer.turn()) == turn && peer.turn()->winner(local) == winner,"Turn, decision or winner diverged");
+            for (int id : s.order())
+            {
+                check(s.setupVictoryPoints(id) == local.setupVictoryPoints(id),"Score mismatch");
+                if (peer.localPlayerId() == id)
+                    check(local.privateHand(id) && *s.privateHand(id) == *local.privateHand(id)
+                        && s.privateReserveDraw(id) == local.privateReserveDraw(id),"Wrong recipient hand or draw");
+                else if (&peer != &host()) check(!local.privateHand(id),"Opponent hand exposed");
+            }
+        }
+    }
+    void start()
+    {
+        pump([&] { return host().canStart() && host().roster().size() == games.size(); });
+        check(host().setSettings(config.settings()) && host().startMatch(config.seed),"Start seeded match");
+        converge(0);
+        for (const auto& game : games)
+            check(!game->results && !game->resourceHistoryIndex && game->observer.activity().empty()
+                && !game->turnPanel.selectedShip_ && game->turnPanel.route_.empty() && !game->turnPanel.partner_
+                && !game->turnPanel.selectedCard_ && !game->turnPanel.encounterSelection_,"Stale UI after match start");
+    }
+
+    void setup()
+    {
+        host().begin();
+        pump([&] { return host().state() == LanLobby::State::Hosting; });
+        check(host().setBoard(board::BoardSerializer::load("assets/boards/classic.json")),"Select Classic");
+        for (std::size_t i=1; i<games.size(); ++i)
+        {
+            games[i]->lobby.begin();
+            pump([&] { return games[i]->lobby.state() == LanLobby::State::Joined; });
+        }
+        start();
+        while (!host().turn())
+        {
+            const auto& s = *host().colonyDraft();
+            const auto revision = s.revision();
+            auto& peer = owner(s.activePlayer()).lobby;
+            bool ok = false;
+            switch (s.phase())
+            {
+            case MatchSetupPhase::StartingColonies: ok = peer.requestColony(setupSite(s)); break;
+            case MatchSetupPhase::StartingSpaceports: ok = peer.requestStartingSpaceport(setupSite(s)); break;
+            case MatchSetupPhase::StartingShips: ok = peer.requestStartingShip(startingShip(s),setupSite(s)); break;
+            case MatchSetupPhase::StartingMothershipUpgrades:
+                if (auto choice = bonus(s)) ok = peer.requestStartingBonus(*choice);
+                else ok = peer.requestSkipBonus();
+                break;
+            default: break;
+            }
+            check(ok,"Setup request failed");
+            const auto lastChoice = s.plan().totalPlacements + 3*config.players;
+            converge(revision + (revision+1 == static_cast<unsigned>(lastChoice) ? 2 : 1));
+        }
+    }
+
+    static void click(Game& game, float x, float y)
+    {
+        SDL_Event e{};
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.windowID = SDL_GetWindowID(game.window);
+        SDL_RenderCoordinatesToWindow(game.renderer,x,y,&e.button.x,&e.button.y);
+        for (auto type : {SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_EVENT_MOUSE_BUTTON_UP})
+        {
+            e.type = type;
+            check(SDL_PushEvent(&e),"Queue click");
+            game.handleEvents();
+            game.update(0.016f);
+        }
+    }
+    using Frame = std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)>;
+    Frame frame(Game& game, std::string name = {})
+    {
+        game.render();
+        // Read the entire window, including letterbox bars outside the logical viewport.
+        SDL_SetRenderLogicalPresentation(game.renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
+        Frame image(SDL_RenderReadPixels(game.renderer,nullptr),SDL_DestroySurface);
+        SDL_SetRenderLogicalPresentation(game.renderer,1280,720,SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        check(bool(image),"Read SDL frame");
+        if (!name.empty()) check(SDL_SavePNG(image.get(),(output/("game-over-"+name+".png")).string().c_str()),"Save preview");
+        return image;
+    }
+    void inspect()
+    {
+        auto& game = *games.front();
+        const auto& s = *host().colonyDraft();
+        const auto winner = host().turn()->winner(s);
+        const auto& rows = game.results->rows_;
+        check(rows.front().player.id == winner && rows.size() == games.size(),"Wrong winning identity or player count");
+        for (std::size_t i=0; i<rows.size(); ++i)
+        {
+            const auto& row = rows[i];
+            const auto roster = host().roster();
+            check(row.points.total() == s.setupVictoryPoints(row.player.id) && std::find(roster.begin(),roster.end(),row.player) != roster.end(),
+                "Name, color or breakdown mismatch");
+            if (i > 1)
+            {
+                const auto seat = [&](int id) { return std::find(s.order().begin(),s.order().end(),id); };
+                const auto& prev = rows[i-1];
+                check(prev.points.total() > row.points.total() || (prev.points.total() == row.points.total()
+                    && seat(prev.player.id) < seat(row.player.id)),"Unstable tied rank");
+            }
+        }
+        const auto reference = frame(game,std::to_string(games.size()));
+        for (auto& peer : games)
+        {
+            peer->update(0.016f);
+            check(peer->results->rows_ == rows && !peer->turnPanel.action_.isVisible()
+                && !peer->turnPanel.enabled_ && !peer->lobby.placementPending()
+                && !peer->turnPanel.portPicker_.selected() && peer->turnPanel.route_.empty()
+                && !peer->turnPanel.feedbackRequest_,"Results or gameplay controls differ");
+            const auto& feed = peer->observer.activity();
+            check(std::count_if(feed.begin(),feed.end(),[winner](const auto& item) {
+                return item.player == winner && item.description == "won the game!";
+            }) == 1,"Missing or duplicate victory announcement");
+            const auto image = frame(*peer);
+            check(image->w == 1280 && image->h == 720 && image->pitch == reference->pitch
+                && std::memcmp(image->pixels,reference->pixels,image->h*image->pitch) == 0,"Final frames differ");
+        }
+        auto& client = *games.back();
+        const auto original = wire(s);
+        click(client,300,330);
+        check(client.results->selected_ == 1,"Select second player's breakdown");
+        if (games.size() == 6)
+        {
+            frame(client,"breakdown");
+            check(SDL_SetWindowSize(client.window,1024,768),"Resize");
+            SDL_SyncWindow(client.window);
+            client.handleEvents();
+            const auto resized = frame(client,"resized");
+            check(resized->w == 1024 && resized->h == 768,"Expected letterboxed capture");
+        }
+        click(client,330,665);
+        check(client.results->viewingBoard(),"View Board");
+        const auto origin = [&] { return client.boardRenderer.toScreen({0,0},GameOverPanel::viewport); };
+        const auto fitted = origin();
+        click(client,560,340);
+        SDL_Event zoom{};
+        zoom.type = SDL_EVENT_MOUSE_WHEEL;
+        zoom.wheel.y = 3;
+        SDL_RenderCoordinatesToWindow(client.renderer,380,270,&zoom.wheel.mouse_x,&zoom.wheel.mouse_y);
+        SDL_PushEvent(&zoom);
+        client.handleEvents();
+        client.update(0.016f);
+        check(std::abs(origin().x-fitted.x)>1,"Zoom was ignored or camera reset");
+        const auto zoomed = origin();
+        SDL_Event drag{};
+        drag.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        drag.button.button = SDL_BUTTON_MIDDLE;
+        drag.button.x = zoom.wheel.mouse_x;
+        drag.button.y = zoom.wheel.mouse_y;
+        SDL_PushEvent(&drag);
+        SDL_Event motion{};
+        motion.type = SDL_EVENT_MOUSE_MOTION;
+        motion.motion.state = SDL_BUTTON_MMASK;
+        motion.motion.xrel = 40;
+        SDL_PushEvent(&motion);
+        drag.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        SDL_PushEvent(&drag);
+        client.handleEvents();
+        check(origin().x > zoomed.x+10,"Read-only pan ignored");
+        click(client,115,655);
+        check(std::abs(origin().x-fitted.x)<0.01,"Fit Board");
+        if (games.size() == 2) frame(client,"board");
+        click(client,345,662);
+        check(!client.results->viewingBoard() && client.results->selected_ == 1 && !client.lobby.placementPending()
+            && wire(*host().colonyDraft()) == original,"Inspection changed gameplay or lost selection");
+        const auto old = host().matchId();
+        if (games.size() > 2)
+        {
+            auto& quitter = *games[1];
+            click(quitter,940,660);
+            check(!quitter.running,"Quit button did not stop the Game loop");
+            // shutdown() is deferred until fixture teardown so the other
+            // windows can also exercise leave and restart on this SDL runtime.
+        }
+        click(client,620,656);
+        check(client.lobby.state() == LanLobby::State::Idle && !client.results,"Leave finished lobby");
+        pump([&] { return !game.results && host().roster().size()+1 == games.size(); });
+        client.lobby.begin();
+        start();
+        check(host().matchId() != old && !host().turn(),"Fresh match identity");
+    }
+
+    void run()
+    {
+        setup();
+        auto& client = games.back()->lobby;
+        const auto initial = host().colonyDraft()->revision();
+        check(client.requestTurnAction(Action::FinishFlight) && client.placementPending(),"Queue rejected request");
+        pump([&] { return !client.placementPending(); });
+        check(!client.placementError().empty() && host().colonyDraft()->revision() == initial,"Rejected request did not recover");
+        trace.rejected = client.placementError();
+        std::set<Action> actions;
+        while (!host().turn()->winner(*host().colonyDraft()))
+        {
+            const auto& state = *host().colonyDraft();
+            const auto revision = state.revision();
+            const int id = actor(*host().turn(),state);
+            const int beforeVP = state.setupVictoryPoints(id);
+            auto& game = owner(id);
+            auto& peer = game.lobby;
+            const auto request = decide(*peer.turn(),*peer.colonyDraft(),game.matchBoard.data()->topology,*peer.matchSetup());
+            trace.begin(request,id);
+            actions.insert(request.action);
+            if (request.action == Action::BuildSpaceport)
+            {
+                // This includes the winning request in the six-player game.
+                click(game,445,433);
+                const auto node = request.spaceportBuild->colonyNode;
+                const auto point = game.boardRenderer.toScreen(BoardRenderer::world(node),Game::boardViewport);
+                click(game,static_cast<float>(point.x),static_cast<float>(point.y));
+                check(game.turnPanel.portPicker_.selected() == node && game.turnPanel.buildPort_.isVisible()
+                    && peer.colonyDraft()->revision() == revision,"Select Spaceport before committing");
+                click(game,200,614);
+            }
+            else if (!peer.requestTurnAction(request))
+                throw std::runtime_error("Rejected legal request " + peer.placementError());
+            if (&peer != &host()) check(peer.placementPending() && peer.colonyDraft()->revision() == revision
+                && !game.results && !peer.requestTurnAction(request),"Premature acknowledgment or duplicate submission");
+            converge(revision+1);
+            trace.commit(revision+1);
+            if (const int winner = host().turn()->winner(*host().colonyDraft()))
+            {
+                check(id == winner && host().colonyDraft()->setupVictoryPoints(winner) >= config.target,
+                    "Winning request did not earn the configured score");
+                check(beforeVP < config.target,"Already winning before authoritative commit");
+                check(request.action == (games.size()==6 ? Action::BuildSpaceport : Action::FoundColony),
+                    "Unexpected LAN victory path");
+            }
+        }
+        const auto& s = *host().colonyDraft();
+        std::cout << "LAN players=" << games.size() << " completed=" << host().turn()->turnNumber()-1
+            << " actions=" << trace.accepted << " revision=" << s.revision() << " winner=" << host().turn()->winner(s)
+            << " stations=" << s.boardState().tradeStationCount() << " actions:";
+        for (auto a : actions) std::cout << " " << int(a);
+        std::cout << std::endl;
+        check(host().turn()->turnNumber() >= 3 && host().turn()->playerTradeCount() && s.builtShipCount()
+            && actions.contains(Action::ChooseEncounter) && actions.contains(Action::MoveShip)
+            && host().matchSetup()->sectors.size() < host().selectedBoard()->sectors.size(),"Incomplete LAN lifecycle or missing fog");
+        if (games.size() == 2) check(actions.contains(Action::ClaimFriendshipCard),"Missing LAN station and claim");
+        if (games.size() == 6) check(host().turn()->turnNumber() >= 7 && actions.contains(Action::CounterPlayerTrade)
+            && actions.contains(Action::BuildSpaceport),"Expected full extension rotation, counter and Spaceport");
+        inspect();
+    }
+};
+
+int main(int argc, char** argv)
+try
+{
+    check(argc == 3,"Expected player count and output directory");
+    GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2]);
+    try { test.run(); }
+    catch (...)
+    {
+        if (test.host().colonyDraft()) test.trace.report(*test.host().colonyDraft(),test.host().turn() ? &*test.host().turn() : nullptr);
+        throw;
+    }
+    return 0;
+}
+catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

@@ -903,6 +903,18 @@ bool MatchTurnController::extends(const MatchTurnController& previous, const Sta
     if (previous.winner(previousState) && state.revision() != previousState.revision()) return false;
     if (!extendsPublic(previous, previousState.revision()) || !state.extends(previousState)
         || !extendsEncounter(previous,state,previousState)) return false;
+    // A newly observed route cannot borrow losses that were already recorded
+    // before it began. Unchanged arrivals are protected by state.extends().
+    for (const auto& ship : state.boardState().shipHistory())
+    {
+        if (!ship.lastFlight || ship.lastFlight->revision <= previousState.revision()) continue;
+        const auto& arrival = *ship.lastFlight;
+        const int id = ship.ownerPlayerId;
+        const auto& owner = state.players().at(id);
+        const int losses = owner.encounterEquipmentLost[0] - previousState.players().at(id).encounterEquipmentLost[0];
+        if (arrival.speed > 5 + owner.equipment[0] + losses
+            + FriendshipCardRules::speedBonus(state.boardState(),id,arrival.revision-1)) return false;
+    }
     // End-of-opportunity and victory can dismiss an offer without another
     // trade action. Otherwise a disappearing offer needs an explicit close.
     if (!pendingTrade_ && number_ == previous.number_ && phase_ == TurnPhase::TradeAndBuild && !pilotStage_ && !winner(state))

@@ -15,6 +15,35 @@ to the first recipients in order. It can therefore check the refill and the
 next purchases even when a client missed the Production completion packet.
 HAND carries the recipient's private hand, reserve draw and action acknowledgment. The host keeps the deck and random streams private.
 
+Clients require the matching public VIEW before validating TURN, even when
+discovery has not changed. A late VIEW could previously bypass validation
+against the staged TURN. A second TURN cannot replace a staged one. The host
+already sends these messages in order, so the CSF21 format is unchanged.
+Use updated builds on every peer for the corrected snapshot checks.
+
+## Game Over
+
+`MatchTurnController::winner` decides when play ends, including an encounter
+award or a victory before the other pilot can act. A winning purchase cancels
+an open negotiation. Clients wait for the matching private HAND before
+showing the results. A local request or an unrelated update cannot declare
+a winner. The observer announces victory once for the committed revision.
+
+The standings put the authoritative winner first, then sort by descending VP
+with the original shuffled seat order breaking display ties. Select a name to
+inspect colonies (1 each), Spaceports (2 each), friendship markers (2 each),
+liberations (1 each) and fame (one point per pair of medal pieces). Stations
+and cards have no direct VP line. Scores are derived from the frozen position.
+
+**View Board** opens a read-only view. Middle drag, wheel, **Fit Board** and
+special-planet hover remain available. **Final Scores** restores the selected
+breakdown. **Leave Lobby** uses the ordinary disconnect path, which ends this
+match for the remaining peers too. Choose **Auto Host / Join** to connect again.
+The next match ID starts with fresh panels, history and camera. **Quit** exits.
+See the [test guide](full-match-testing.md) for integration coverage.
+
+## Match ownership and pilots
+
 `MatchTurnController` is SDL-independent. `StartingColonyDraft` retains the single
 committed board, public player records, and private hands after setup. The host
 initializes the turn controller once when setup finishes; inventories are not
@@ -176,12 +205,12 @@ discarding. There are no client-supplied dice fields. Socket identity determines
 the sender. Duplicate action IDs, stale revisions, old matches, wrong actors,
 invalid choices and malformed packets are rejected.
 
-Every ready-state snapshot is sent as `DRAFT`, `TURN`, then recipient-specific
+Every CSF21 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
 `HAND`, all for one match/revision. `TURN` contains bounded public phase, pilot
 stage, dice, supply, discard progress and report fields in frozen roster order;
 pilot IDs and VP are derived from the immutable roster and public pieces/fame.
-The client stages the pair of public snapshots until its matching hand arrives,
-then exposes all three together. Full snapshots recover skipped intermediate
+The client stages the public snapshots until its matching hand arrives,
+then exposes all four together. Full snapshots recover skipped intermediate
 actions/turns. Equal revisions cannot rewrite accepted state or hands. Public
 claims are cross-checked against board geometry. No snapshot includes the deck,
 private RNG, opponent hands, or reserve/theft card identities.
@@ -207,7 +236,7 @@ empty-supply and capped actions are disabled. Focus loss, resize, tab changes an
 authoritative updates cancel held presses. Requests disable controls until acknowledged.
 
 Finish Trade & Build ends the current pilot's opportunity. Flight offers Shake
-Mothership, an explicit encounter skip when black appears, local route planning,
+Mothership, mandatory encounter decisions when black appears, local route planning,
 Confirm Movement and Finish Flight. The board still supports inspection, pan
 and zoom. Fit Board, Leave Lobby and Quit move to
 the bottom left during turns. Reapplying unchanged button bounds preserves a
@@ -215,7 +244,7 @@ mouse press across frames; actual layout changes cancel it.
 
 Disconnects and leaving clear the turn, reserve, private hands and pending
 snapshots. Reconnecting/restarting creates fresh match state. Ship construction
-is supported alongside Flight; host migration, victory handling and editor changes remain out of scope.
+is supported alongside Flight. Host migration remains out of scope.
 
 ## Supply trading and paid upgrades
 

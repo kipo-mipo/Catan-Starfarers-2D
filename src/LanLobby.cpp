@@ -263,6 +263,13 @@ struct LanLobby::Impl
     std::uint64_t hostLastAction = 0;
     std::string matchPayload, viewPayload, pendingViewPayload, setupError;
     std::optional<board::BoardDefinition> selectedBoard, pendingBoard;
+    // Geometry is frozen for the match. Reuse it for every movement and replay.
+    std::optional<board::BoardTopology> matchTopology;
+    const board::BoardTopology& topology()
+    {
+        if (!matchTopology) matchTopology.emplace(*selectedBoard);
+        return *matchTopology;
+    }
     std::uint64_t boardRevision = 0, pendingBoardRevision = 0;
     // Preview queries occur every frame; rebuild topology only when inputs change.
     std::optional<StartingPlacementResult> cachedPlacement;
@@ -412,6 +419,8 @@ struct LanLobby::Impl
     }
     void clearDraft()
     {
+        matchTopology.reset();
+        pendingView.reset();
         turn.reset(); pendingTurn.reset();
         draft.reset(); pendingReady.reset(); resourceReserve.reset(); pendingDraft.clear(); initialDraftPayload.clear(); pendingAction = 0;
         pendingActionRevision = 0; placementError.clear();
@@ -467,7 +476,7 @@ struct LanLobby::Impl
         else if (revision != draft->revision()) error = "State changed; review and try again.";
         else if (!draft->players().contains(sender)) error = "Unknown player.";
         else if (turn->applyDiscovery(request, sender, *draft, *resourceReserve,
-            board::BoardTopology(*selectedBoard), *authoritativeSetup, setup->discovery, error))
+            topology(), *authoritativeSetup, setup->discovery, error))
         {
             const auto known = setup->discovery.records().size() + static_cast<std::size_t>(std::count_if(
                 selectedBoard->sectors.begin(), selectedBoard->sectors.end(), [](const auto& slot) { return slot.type == board::SectorType::StartingPlanet; }));
@@ -726,20 +735,20 @@ struct LanLobby::Impl
             {
                 std::uint64_t match = 0, revision = 0;
                 if (!readRevision(packet, match) || !readRevision(packet, revision)
-                    || !started || match != matchRevision || !pendingReady || pendingReady->revision() != revision)
+                    || !started || match != matchRevision || !pendingReady || pendingReady->revision() != revision
+                    || !pendingView || pendingViewRevision != revision || pendingTurn)
                 { fail("Turn snapshot has no matching public state."); return; }
                 try
                 {
                     auto received = MatchTurnController::read(packet, *pendingReady);
-                    const auto& view = pendingView ? *pendingView : *setup;
-                    if (pendingView && pendingViewRevision != revision) throw std::runtime_error("Wrong discovery revision.");
-                    if (!received.validDiscoverySnapshot(view, *pendingReady, board::BoardTopology(*selectedBoard), &*setup, draft->revision()))
+                    const auto& view = *pendingView;
+                    if (!received.validDiscoverySnapshot(view, *pendingReady, topology(), &*setup, draft->revision()))
                         throw std::runtime_error("Invalid discovery provenance.");
-                    if (!received.validFlightSnapshot(*pendingReady, board::BoardTopology(*selectedBoard), view))
+                    if (!received.validFlightSnapshot(*pendingReady, topology(), view))
                         throw std::runtime_error("Flight snapshot disagrees with board geometry or movement history.");
                     if (received.total())
                     {
-                        const auto claims = calculateProduction(board::BoardTopology(*selectedBoard), view, pendingReady->boardState(), received.total(), received.turnNumber());
+                        const auto claims = calculateProduction(topology(), view, pendingReady->boardState(), received.total(), received.turnNumber());
                         if ((claims.claims != received.report().claims || claims.friendshipBonuses != received.report().friendshipBonuses)) throw std::runtime_error("Production claims disagree with board geometry.");
                     }
                     if (turn && !received.extends(*turn, *pendingReady, *draft))
@@ -935,9 +944,8 @@ struct LanLobby::Impl
                 || (started && playing && receivedSettings != settings))
             { fail("Invalid settings from the LAN host. Try again."); return; }
             const auto& startBoard = pendingBoard ? pendingBoard : selectedBoard;
-            if (playing && (!startBoard || !calculateStartingPlacementPlan(
-                *startBoard, receivedSettings, std::popcount(mask)).valid))
-            { fail("Invalid starting placement plan from the LAN host."); return; }
+            // The checks above freeze board revision, roster and settings during play.
+            if (playing && !startBoard) { fail("Missing starting board."); return; }
             if (playing && !started)
             {
                 try
@@ -946,8 +954,9 @@ struct LanLobby::Impl
                     std::vector<int> roster;
                     for (const auto& player : receivedIdentities) if (player.id) roster.push_back(player.id);
                     std::istringstream data(pendingDraft);
-                    draft = StartingColonyDraft::read(data, *startBoard,
-                        calculateStartingPlacementPlan(*startBoard, receivedSettings, std::popcount(mask)), roster, receivedSettings);
+                    const auto plan = calculateStartingPlacementPlan(*startBoard, receivedSettings, std::popcount(mask));
+                    if (!plan.valid) throw std::runtime_error("Invalid starting placement plan from the LAN host.");
+                    draft = StartingColonyDraft::read(data, *startBoard, plan, roster, receivedSettings);
                     if (draft->revision() != 0) throw std::runtime_error("Initial draft must be empty.");
                     pendingDraft.clear();
                 }

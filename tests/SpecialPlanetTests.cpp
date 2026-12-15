@@ -1,5 +1,6 @@
 #include "EncounterTestSupport.hpp"
 #include "MatchTurnController.hpp"
+#include "GameRules.hpp"
 #include "LocalActionContext.hpp"
 #include "MatchStateObserver.hpp"
 #include "board/BoardSerializer.hpp"
@@ -192,6 +193,9 @@ void movement(const board::BoardDefinition& board, const SectorCatalog& catalog,
     const int expected=(pods>=3?1:0)+(cannons>=4?1:0);
     check(state.boardState().liberations().size()==static_cast<std::size_t>(expected),"Exact / excess / insufficient strength");
     check(state.setupVictoryPoints(owner)==points+expected,"Exactly one permanent VP each");
+    const auto result = GameRules::breakdown(state,owner);
+    check(result.liberation == expected && result.total() == state.setupVictoryPoints(owner),
+        "Breakdown must count each ice planet and pirate base once");
     check(state.players()==before.players() && reserve.supply()==oldReserve.supply(),"No equipment or resources consumed or granted");
     check(reserve.productionTokensRemaining()==5-expected,"One reserve token per liberation");
     check(state.boardState().findShip(ship.id) && state.boardState().settlements()==before.boardState().settlements(),"No automatic ship conversion");
@@ -233,7 +237,7 @@ int main(int argc,char** argv)
     try {
         check(argc==3,"Board/catalog arguments"); const auto board=board::BoardSerializer::load(argv[1]);
         const auto catalog=SectorCatalogLoader::load(argv[2]); distribution(board,catalog);
-        for(auto type:{ShipType::Colony,ShipType::Trade}) for(auto equipment:{std::pair{3,4},std::pair{5,6},std::pair{0,0},std::pair{3,0}})
+        for(auto type:{ShipType::Colony,ShipType::Trade}) for(auto equipment:{std::pair{3,4},std::pair{5,6},std::pair{0,0},std::pair{3,0},std::pair{0,4}})
             movement(board,catalog,type,equipment.first,equipment.second);
         movement(board,catalog,ShipType::Colony,3,4,true);
         movement(board,catalog,ShipType::Colony,3,4,false,true);

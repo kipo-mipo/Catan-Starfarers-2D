@@ -1,4 +1,4 @@
-#include "EncounterTestSupport.hpp"
+#include "FullMatchTestSupport.hpp"
 #include "LanLobby.hpp"
 #include "board/BoardSerializer.hpp"
 
@@ -118,10 +118,9 @@ void settle(LanLobby& client, TestHost& host)
     const auto end = std::chrono::steady_clock::now() + 50ms;
     pump(client, host, [&] { return std::chrono::steady_clock::now() >= end; });
 }
-std::string state(bool playing, int matchRevision, int mode = 0, int rounds = 3)
+std::string state(bool playing, int matchRevision, int mode = 0, int rounds = 3, const GameSettings& settings = {})
 {
     std::string message = "CSF21 STATE 2 " + std::to_string(playing ? 1 : 0) + " 3 1 " + std::to_string(matchRevision);
-    const GameSettings settings;
     for (const auto& spec : gameSettingSpecs) message += " " + std::to_string(settings.*spec.value);
     message += " " + std::to_string(mode) + " " + std::to_string(rounds);
     return message + " \"Host\" 255 255 255 \"Client\" 90 80 70\n";
@@ -147,6 +146,74 @@ std::string changeFields(const std::string& wire, std::initializer_list<std::pai
     std::string result;
     for (const auto& value : fields) result += value + " ";
     return result;
+}
+
+// Use the real controller, but deliberately send only the last snapshot of
+// each turn. The client must never publish even a winning TURN before HAND.
+void skippedTurns(const board::BoardDefinition& board, const SectorCatalog& catalog)
+{
+    const fullmatch::Config config{"Skipped snapshots",2,42,734,42,9};
+    const auto settings = config.settings();
+    const auto full = generateMatchSetup(board,catalog,config.discoverySeed);
+    auto view = publicMatchSetup(full,DiscoveryState(board));
+    const board::BoardTopology topology(board);
+    HostResourceReserve reserve(2,config.privateSeed,catalog.discs.at(DiscPool::Reserve));
+    StartingColonyDraft draft(board,calculateStartingPlacementPlan(board,settings,2),
+        shuffledDraftOrder({1,2},config.seed),settings);
+    constexpr std::uint16_t port = 45942;
+    LanLobby client(port);
+    TestHost host(port);
+    client.begin();
+    host.output = boardMessage(board) + state(false,0,0,3,settings)
+        + "CSF21 MATCH 1 1 " + PublicMatchSetupSerializer::toJson(view,board) + "\n"
+        + "CSF21 DRAFT 1 " + snapshot(draft) + "\n" + state(true,1,0,3,settings);
+    pump(client,host,[&] { return client.matchStarted(); });
+    while (draft.phase() != MatchSetupPhase::ReadyForFirstTurn) fullmatch::setupStep(draft,reserve);
+    MatchTurnController turn(draft,config.seed,reserve.supply(),config.encounterSeed());
+    const auto publish = [&] {
+        auto old = snapshot(*client.colonyDraft());
+        const auto previous = client.matchSetup();
+        const auto rev = std::to_string(draft.revision());
+        host.output += "CSF21 DRAFT 1 " + snapshot(draft) + "\nCSF21 VIEW 1 " + rev + " "
+            + PublicMatchSetupSerializer::toJson(view,board) + "\nCSF21 TURN 1 " + rev + " " + fullmatch::wire(turn) + "\n";
+        settle(client,host);
+        check(client.colonyDraft() && snapshot(*client.colonyDraft()) == old && client.matchSetup() == previous
+            && (!client.turn() || !client.turn()->winner(*client.colonyDraft())), "Unpaired public state became playable");
+        std::ostringstream hand;
+        hand << "CSF21 HAND 1 " << rev << " 2 " << draft.players().at(2).resourceCount;
+        for (int n : *draft.privateHand(2)) hand << ' ' << n;
+        for (int n : draft.privateReserveDraw(2)) hand << ' ' << n;
+        host.output += hand.str() + " 0\n";
+        pump(client,host,[&] { return client.colonyDraft() && client.colonyDraft()->revision() == draft.revision(); });
+        const auto& replica = *client.colonyDraft();
+        check(client.matchSetup() == view && snapshot(replica) == snapshot(draft)
+            && fullmatch::wire(*client.turn()) == fullmatch::wire(turn)
+            && client.turn()->winner(replica) == turn.winner(draft)
+            && !replica.privateHand(1) && *replica.privateHand(2) == *draft.privateHand(2),
+            "Skipped turns did not recover public state and recipient hand");
+    };
+    fullmatch::Trace trace{config};
+    try
+    {
+        publish();
+        bool encounter = false;
+        while (!turn.winner(draft))
+        {
+            const int id = fullmatch::actor(turn,draft);
+            const auto request = fullmatch::decide(turn,draft,topology,view);
+            trace.begin(request,id);
+            std::string error;
+            if (!turn.applyDiscovery(request,id,draft,reserve,topology,full,view.discovery,error)) throw std::runtime_error(error);
+            trace.commit(draft.revision());
+            view = publicMatchSetup(full,view.discovery);
+            encounter |= request.action == TurnAction::ChooseEncounter;
+            if (request.action == TurnAction::FinishFlight || turn.winner(draft)) publish();
+        }
+        check(encounter && turn.playerTradeCount() && draft.boardState().paidSpaceportCount()
+            && draft.boardState().foundedCount() && FriendshipCardRules::claimCount(draft.boardState()),
+            "Skipped fixture must include encounters, finalization, port, colony, station and card");
+    }
+    catch (...) { trace.report(draft,&turn); throw; }
 }
 
 // A raw peer bypasses all client convenience checks to test host authority.
@@ -714,17 +781,23 @@ int main(int argc, char** argv)
         MatchTurnController initialTurn(ready, 42, reserve.supply());
         std::ostringstream turnWire; initialTurn.write(turnWire);
         const auto turnMessage = "CSF21 TURN 1 13 " + turnWire.str() + "\n";
-        const auto publicReady = starting + message(snapshot(ready)) + turnMessage;
-        invalid(starting + message(snapshot(ready)) + "CSF21 TURN 1 13 " + changeFields(turnWire.str(),{{4,"7"}}) + "\n");
-        invalid(starting + message(snapshot(ready)) + "CSF21 TURN 1 13 " + changeFields(turnWire.str(),{{0,"2"}}) + "\n");
-        invalid(starting + message(snapshot(ready)) + "CSF21 TURN 1 13 " + changeFields(turnWire.str(),{{8,"29"}}) + "\n");
-        invalid(starting + message(snapshot(ready)) + "CSF21 TURN 1 13 "
+        const auto viewMessage = "CSF21 VIEW 1 13 " + payload + "\n";
+        const auto readyView = starting + message(snapshot(ready)) + viewMessage;
+        const auto publicReady = readyView + turnMessage;
+        invalid(starting + message(snapshot(ready)) + turnMessage + handMessage(*ready.privateHand(2))); // Missing VIEW.
+        invalid(starting + message(snapshot(ready)) + turnMessage + viewMessage); // Late, unvalidated VIEW.
+        invalid(starting + message(snapshot(ready)) + "CSF21 VIEW 1 12 " + payload + "\n");
+        invalid(publicReady + turnMessage); // Never overwrite staged TURN.
+        invalid(readyView + "CSF21 TURN 1 13 " + changeFields(turnWire.str(),{{4,"7"}}) + "\n");
+        invalid(readyView + "CSF21 TURN 1 13 " + changeFields(turnWire.str(),{{0,"2"}}) + "\n");
+        invalid(readyView + "CSF21 TURN 1 13 " + changeFields(turnWire.str(),{{8,"29"}}) + "\n");
+        invalid(readyView + "CSF21 TURN 1 13 "
             + changeFields(turnWire.str(),{{8,"20"},{9,"20"},{10,"20"},{11,"20"},{12,"20"}}) + "\n"); // Public supply plus hands exceeds inventory.
         auto impossibleSupply = turnWire.str();
         const auto& ownHand=*ready.privateHand(2);
         const int heldType=static_cast<int>(std::find_if(ownHand.begin(),ownHand.end(),[](int n) { return n>0; })-ownHand.begin());
         impossibleSupply=changeFields(impossibleSupply,{{8+heldType,"20"}});
-        invalid(starting + message(snapshot(ready)) + "CSF21 TURN 1 13 " + impossibleSupply + "\n" + handMessage(ownHand));
+        invalid(readyView + "CSF21 TURN 1 13 " + impossibleSupply + "\n" + handMessage(ownHand));
         invalid(publicReady + handMessage(*ready.privateHand(2), 1));
         invalid(publicReady + handMessage(*ready.privateHand(2), 2, 12));
         invalid(publicReady + handMessage(*ready.privateHand(2), 2, 13, 2));
@@ -887,7 +960,7 @@ int main(int argc, char** argv)
             check(client.colonyDraft()->boardState() == ready.boardState() && client.colonyDraft()->players() == ready.players()
                 && *client.colonyDraft()->privateHand(2) == *ready.privateHand(2) && !client.colonyDraft()->privateHand(1),
                 "Later complete snapshot recovers all phases and only own hand");
-            host.output += message(snapshot(ready)) + turnMessage + handMessage(*ready.privateHand(2)); settle(client, host);
+            host.output += message(snapshot(ready)) + viewMessage + turnMessage + handMessage(*ready.privateHand(2)); settle(client, host);
             check(client.colonyDraft()->revision() == 13 && client.colonyDraft()->players().at(2).resourceCount == 3,
                 "Duplicate public/private delivery is idempotent");
             // A valid-size hand cannot rewrite an already accepted private draw.
@@ -968,6 +1041,7 @@ int main(int argc, char** argv)
             client.leave();
         }
         hostValidation(board, argv[2]);
+        skippedTurns(board,SectorCatalogLoader::load(argv[2]));
         std::cout << "Atomic match transfer, malformed input, bounds, host validation and replay checks passed.\n";
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

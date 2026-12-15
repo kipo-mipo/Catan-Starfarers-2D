@@ -52,10 +52,18 @@ StartingColonyDraft::StartingColonyDraft(const board::BoardDefinition& definitio
     for (auto site : plan_.sites)
         if (!nodes_.contains(site) || centers_.contains(site) || !sites_.insert(site).second)
             throw std::invalid_argument("Invalid starting site.");
-    for (auto node : nodes_)
+    // A launch site can only belong to a port one edge from a sector center.
+    // Avoid scanning every sector for every empty board intersection on replay.
+    for (auto center : centers_)
     {
-        auto launch = spaceportLaunchSites(definition, topology, node);
-        if (!launch.empty()) launchSites_.emplace(node, std::move(launch));
+        const auto* sector = topology.findNode(center);
+        if (!sector) continue;
+        for (auto neighbor : sector->neighbors)
+        {
+            const auto node = topology.nodes()[neighbor].coord;
+            auto launch = spaceportLaunchSites(definition, topology, node);
+            if (!launch.empty()) launchSites_.emplace(node, std::move(launch));
+        }
     }
     if (sites_.size() < static_cast<std::size_t>(plan_.totalPlacements))
         throw std::invalid_argument("Insufficient starting sites.");

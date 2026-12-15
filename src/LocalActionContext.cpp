@@ -4,12 +4,12 @@ LocalActionContext LocalActionContext::query(const StartingColonyDraft& state, c
     int local, bool pending, const board::BoardTopology* topology, std::optional<SectorContentsView> setup)
 {
     LocalActionContext result;
-    result.pending = pending;
     if (turn && turn->winner(state))
     {
         result.activity = "Game over: Player " + std::to_string(turn->winner(state)) + " wins!";
         return result;
     }
+    result.pending = pending;
     result.decisionPlayer = turn ? turn->decisionPlayer() : state.activePlayer();
     const bool own = local > 0 && local == result.decisionPlayer && !pending;
     if (!turn)

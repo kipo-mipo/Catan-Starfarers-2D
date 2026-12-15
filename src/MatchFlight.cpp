@@ -395,10 +395,16 @@ bool MatchTurnController::validFlightSnapshot(const StartingColonyDraft& state, 
             continue;
         }
         const auto& arrival = *ship.lastFlight;
+        const auto& owner = state.players().at(ship.ownerPlayerId);
+        // An earlier arrival (including a retired ship's) keeps its original
+        // allowance. At most one Booster can be lost per later encounter.
+        // The retained Flight below must still match its exact recorded moves.
+        const int losses = std::min(owner.encounterEquipmentLost[0], flight_.turn - arrival.turn);
+        const int boosters = std::min(equipmentCaps[0], owner.equipment[0] + losses);
         if (arrival.path.empty() || arrival.path.back() != ship.position || arrival.turn < 1 || arrival.turn > flight_.turn
             || arrival.turn < ship.builtTurn || arrival.revision <= ship.builtRevision
             || arrival.revision > state.revision() || arrival.speed < 3 || arrival.speed > maximumFlightSpeed
-            || arrival.speed > 5 + state.players().at(ship.ownerPlayerId).equipment[static_cast<int>(ShipUpgrade::Booster)]
+            || arrival.speed > 5 + boosters
                 + FriendshipCardRules::speedBonus(state.boardState(),ship.ownerPlayerId,arrival.revision-1)
             || arrival.path.size() > static_cast<std::size_t>(arrival.speed)) return false;
         const int first = order_[(arrival.turn - 1) % order_.size()];
