@@ -173,7 +173,7 @@ private:
     // Paid transactions are checked against supply independently of direct exchanges.
     std::uint64_t transactions_ = 0, turnTransactions_ = 0;
     std::optional<PendingPlayerTrade> pendingTrade_;
-    std::optional<TurnAction> tradeClosure_; // Last explicit cancel, decline or withdrawal until the next proposal.
+    std::optional<TurnAction> tradeClosure_; // Last explicit cancellation until the next proposal.
     std::vector<CompletedPlayerTrade> recentTrades_;
     std::uint64_t tradeActions_ = 0, turnTradeActions_ = 0, completedTrades_ = 0;
     // Each partner's totals are the mirror of Pilot 1's transfers this turn.

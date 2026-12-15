@@ -69,7 +69,9 @@ void heading(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby, const
     else if (a.shake) message = "Shake the mothership to determine speed.";
     else if (a.movement) message = "Select a ship, then plot its route on the map.";
     else if (a.tradeAndBuild) message = a.finalizeTrade ? "Review the agreement in Players to finalize."
-        : "Trade or build, then finish when ready.";
+        : a.manageTrade ? "Waiting for replies. You can still trade with the supply or build."
+        : a.offerTrade ? "Click a resource in your hand to offer a trade."
+        : "Trade with the supply or build, then finish when ready.";
     else if (t && !a.pending && !a.respondTrade && !a.withdrawTrade && !a.relief && !a.discard &&
         !t->encounter().active() && !t->pendingFriendship(state) && a.decisionPlayer && !yours &&
         (t->phase()==TurnPhase::TradeAndBuild || t->phase()==TurnPhase::Flight))
@@ -87,6 +89,19 @@ void GameHUD::update(float seconds, const LanLobby& lobby, const MatchStateObser
     const int local = lobby.localPlayerId();
     choosing = lobby.turn() && (lobby.turn()->pendingDiscards().contains(local)
         || (lobby.turn()->step() == ProductionStep::Steal && lobby.turn()->decisionPlayer()==local));
+    incoming = std::max(0.f, incoming - seconds);
+    completed = std::max(0.f, completed - seconds);
+    if (const auto& turn = lobby.turn())
+    {
+        if (turn->pendingTrade() && turn->pendingTrade()->version > revision && turn->pendingTrade()->active != local)
+            incoming = 1.3f;
+        if (!turn->recentTrades().empty() && turn->recentTrades().back().revision > revision)
+        {
+            const auto& deal = turn->recentTrades().back().agreement;
+            tradeNotice = "Trade completed    /    " + name(lobby,deal.active) + "  +  " + name(lobby,deal.partner);
+            completed = 2.5f;
+        }
+    }
     highlight = std::max(0.f,highlight-seconds);
     for (float& timer : pulse) timer = std::max(0.f,timer-seconds);
     const auto* validated = state.privateHand(local);
@@ -99,6 +114,7 @@ void GameHUD::update(float seconds, const LanLobby& lobby, const MatchStateObser
     }
     if (state.revision()>revision)
     {
+        pressedCard.reset();
         revision = state.revision();
         highlight = .8f;
         activityIndex = 0;
@@ -109,16 +125,34 @@ void GameHUD::update(float seconds, const LanLobby& lobby, const MatchStateObser
         resourceIndex = 0;
     }
 }
-void GameHUD::handleEvent(const SDL_Event& e, const MatchLayout& l, const MatchStateObserver& observer)
+std::optional<int> GameHUD::handleEvent(const SDL_Event& e, const MatchLayout& l, const MatchStateObserver& observer)
 {
     if (e.type == SDL_EVENT_MOUSE_MOTION) pointer = SDL_FPoint{e.motion.x,e.motion.y};
-    if (e.type != SDL_EVENT_MOUSE_WHEEL || choosing) return;
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)
+    {
+        std::optional<int> hit;
+        const SDL_FPoint point{e.button.x, e.button.y};
+        for (int i = 0; i < 5; ++i)
+        {
+            const auto b = l.card(i);
+            if (SDL_PointInRectFloat(&point, &b)) hit = i;
+        }
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) pressedCard = hit;
+        else
+        {
+            const bool clicked = hit == pressedCard;
+            pressedCard.reset();
+            if (clicked) return hit;
+        }
+    }
+    if (e.type != SDL_EVENT_MOUSE_WHEEL || choosing) return {};
     const SDL_FPoint p{e.wheel.mouse_x,e.wheel.mouse_y};
     const int amount = static_cast<int>(e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y);
     if (SDL_PointInRectFloat(&p,&l.receipts))
         resourceIndex = std::clamp(resourceIndex-amount,0,std::max(0,static_cast<int>(observer.resources().size())-1));
     if (SDL_PointInRectFloat(&p,&l.activity))
         activityIndex = std::clamp(activityIndex-amount,0,std::max(0,static_cast<int>(observer.activity().size())-3));
+    return {};
 }
 
 void GameHUD::history(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby, const MatchStateObserver& observer) const
@@ -155,8 +189,39 @@ void GameHUD::history(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lob
     }
 }
 
+void GameHUD::resourceCard(SDL_Renderer* r, SDL_FRect b, int i, int count, bool hover,
+    bool selected, float pulse, int giving)
+{
+    const SDL_Color accent=art::resources[i];
+    box(r,b,hover || selected ? SDL_Color{29,48,71,255} : panel,hover ? ink : selected ? accent : line);
+    SDL_Color glow=accent;
+    glow.a=static_cast<Uint8>(24+130*pulse/.55f);
+    fill(r,b,glow);
+    fill(r,{b.x,b.y+b.h-4,b.w,4},accent);
+    if (b.h < 60)
+    {
+        art::resource(r,i,{b.x+2,b.y+1,28,28});
+        text(r,{b.x+28,b.y+1,b.w-30,26},count ? to_string(count) : "-",18,selected ? ink : muted,Align::Center);
+        text(r,{b.x,b.y+26,b.w,16},resourceName(static_cast<ResourceCard>(i)),14,ink,Align::Center);
+        return;
+    }
+    const float icon=std::min(b.w*.43f,b.h*.88f);
+    art::resource(r,i,{b.x+5,b.y+(b.h-icon)/2-2,icon,icon});
+    const float x=b.x+icon+10;
+    const auto label=resourceName(static_cast<ResourceCard>(i));
+    text(r,{x,b.y+8,b.w-icon-15,20},label,18);
+    text(r,{x,b.y+28,b.w-icon-(giving ? 51 : 15),b.h-39},count >= 0 ? to_string(count) : "Pending",count >= 0 ? (b.h < 80 ? 28 : 36) : 14);
+    if (giving > 0)
+    {
+        const SDL_FRect badge{b.x+b.w-39,b.y+b.h-32,35,24};
+        box(r,badge,navy,accent);
+        text(r,badge,"x"+to_string(giving),16,ink,Align::Center);
+        fill(r,{b.x,b.y,b.w,3},accent);
+    }
+}
+
 void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby,
-    const MatchStateObserver& observer, const LocalActionContext& actions, const ResourceHand& emphasized) const
+    const MatchStateObserver& observer, const LocalActionContext& actions, const ResourceHand& emphasized, bool drafting, bool responses) const
 {
     const auto& state = *lobby.colonyDraft();
     const auto roster = lobby.roster();
@@ -164,7 +229,15 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
     fill(r,l.rail,{12,22,38,250});
     fill(r,{l.rail.x,0,1,l.rail.h},line);
     heading(r,l,lobby,actions);
-    if (lobby.turn() && !choosing) history(r,l,lobby,observer);
+    if (lobby.turn() && !choosing && !responses) history(r,l,lobby,observer);
+    if (incoming > 0 && lobby.turn() && lobby.turn()->pendingTrade())
+        border(r,{l.rail.x+12,104,352,52},gold);
+    if (completed > 0)
+    {
+        const SDL_FRect notice{(l.board.w-400)/2,l.board.y+8,400,32};
+        box(r,notice,panel,cyan);
+        text(r,{notice.x+12,notice.y,notice.w-24,notice.h},tradeNotice,18,cyan,Align::Center);
+    }
     fill(r,l.hand,navy);
     for (int i=0;i<5;++i)
     {
@@ -172,22 +245,12 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
         const SDL_Color accent=art::resources[i];
         const bool hover=pointer && SDL_PointInRectFloat(&*pointer,&b);
         const bool selected=emphasized[i]!=0;
-        box(r,b,hover || selected ? SDL_Color{29,48,71,255} : panel,hover ? ink : selected ? accent : line);
-        SDL_Color glow=accent;
-        glow.a=static_cast<Uint8>(24+130*pulse[i]/.55f);
-        fill(r,b,glow);
-        fill(r,{b.x,b.y+b.h-4,b.w,4},accent);
-        const float icon=std::min(b.w*.43f,b.h*.88f);
-        art::resource(r,i,{b.x+5,b.y+(b.h-icon)/2-2,icon,icon});
-        const float x=b.x+icon+10;
-        const auto label=resourceName(static_cast<ResourceCard>(i));
-        text(r,{x,b.y+8,b.w-icon-15,20},label,18);
-        text(r,{x,b.y+28,b.w-icon-15,b.h-39},hand ? to_string((*hand)[i]) : "Pending",hand ? (l.compact ? 28 : 36) : 14);
+        resourceCard(r,b,i,hand ? (*hand)[i] : -1,hover,selected,pulse[i],drafting ? emphasized[i] : 0);
         if (hover)
         {
             const SDL_FRect tip{b.x,b.y-41,b.w,33};
             box(r,tip,panel,accent);
-            text(r,tip,lobby.turn() ? std::string(label)+"  /  Supply  "+to_string(lobby.turn()->supply()[i])
+            text(r,tip,lobby.turn() ? std::string(resourceName(static_cast<ResourceCard>(i)))+"  /  Supply  "+to_string(lobby.turn()->supply()[i])
                 : "Starting hand pending",16,ink,Align::Center);
         }
     }

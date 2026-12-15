@@ -62,17 +62,18 @@ void TurnPanel::reset()
         tabs_.emplace_back(SDL_FRect{i * 71.f, 420, 68, 26}, labels[i]);
         if (i < 3) upgrades_.emplace_back(SDL_FRect{224, 470.0f + i * 55, 128, 30}, std::string("Buy ") + upgradeName(static_cast<ShipUpgrade>(i)));
     }
+    responses_.clear();
     for (int i = 0; i < 5; ++i)
     {
-        offers_.emplace_back(SDL_FRect{i * 71.f, 473, 68, 28}, resources[i]);
-        requests_.emplace_back(SDL_FRect{i * 71.f, 522, 68, 28}, resources[i]);
+        requests_.emplace_back(SDL_FRect{73.f + i*56, 478, 54, 46}, resources[i]);
+        offers_.emplace_back(SDL_FRect{73.f + i*56, 529, 54, 46}, resources[i]);
+        responses_.emplace_back(SDL_FRect{228, 191.f + i*29, 119, 26}, "Confirm Trade");
     }
     tabs_.emplace_back(SDL_FRect{180, 390, 172, 24}, "Players");
-    partner_ = 0; displayedVersion_ = 0; editingTrade_ = false; draftTerms_ = {};
-    amounts_.clear();
-    for (int row = 0; row < 5; ++row)
-        for (float x : {70.f, 140.f, 238.f, 308.f})
-            amounts_.emplace_back(SDL_FRect{x, 488.f + row * 23, 44, 21}, amounts_.size() % 2 ? "+" : "-");
+    displayedVersion_ = localResponse_ = reviewVersion_ = 0;
+    reviewing_ = 0;
+    editingTrade_ = supplySelected_ = false;
+    draftTerms_ = {};
     cancelPresses();
     minus_.clear(); plus_.clear(); targets_.clear(); enabled_ = false;
     SDL_Event event{}; event.type = SDL_EVENT_WINDOW_FOCUS_LOST; action_.handleEvent(event);
@@ -140,12 +141,13 @@ void TurnPanel::update(const LanLobby& lobby)
             && lobby.colonyDraft()->players().at(id).resourceCount > 0;
         targets_[i].setVisible(allowed);
     }
-    trade_.setVisible(tradeView_ == 0 && canTrade(lobby));
+    trade_.setVisible(tradeView_ == 0 && supplySelected_ && canTrade(lobby));
     for (int i = 0; i < 3; ++i) upgrades_[i].setVisible(tradeView_ == 1 && canBuy(lobby, static_cast<ShipUpgrade>(i)));
     for (int i = 0; i <= playersTab; ++i)
     {
-        tabs_[i].setSelected(i == tradeView_);
-        tabs_[i].setVisible(t.phase() == TurnPhase::TradeAndBuild);
+        tabs_[i].setSelected(i == tradeView_ && (i != 0 || supplySelected_));
+        tabs_[i].setVisible(t.phase() == TurnPhase::TradeAndBuild
+            && (i != playersTab || t.tradingPermission() == TradingPermission::SupplyAndPlayers));
     }
     for (int i = 0; i < 2; ++i)
     {
@@ -155,13 +157,6 @@ void TurnPanel::update(const LanLobby& lobby)
     buildPort_.setVisible(selectingSpaceports(lobby) && portRejection(lobby).empty());
     build_.setVisible(tradeView_ == 2 && buildRejection(lobby).empty());
     build_.setText(lobby.placementPending() ? "Waiting for host..." : "Confirm Build Ship");
-    for (int i = 0; i < 5; ++i)
-    {
-        offers_[i].setSelected(i == static_cast<int>(offered_));
-        requests_[i].setSelected(i == static_cast<int>(requested_));
-        offers_[i].setVisible(actions.tradeAndBuild && tradeView_ == 0);
-        requests_[i].setVisible(actions.tradeAndBuild && tradeView_ == 0);
-    }
     if (feedbackRequest_ && !lobby.placementPending())
     {
         if (!lobby.placementError().empty()) feedback_ = "Rejected: " + lobby.placementError();
@@ -222,7 +217,7 @@ void TurnPanel::update(const LanLobby& lobby)
     updateEncounter(lobby);
     // A concrete confirmation takes visual precedence over ending the phase.
     action_.setPrimary(!trade_.isVisible() && !build_.isVisible() && !buildPort_.isVisible()
-        && !confirmMove_.isVisible() && !found_.isVisible() && !sendOffer_.isVisible());
+        && !confirmMove_.isVisible() && !found_.isVisible() && !sendOffer_.isVisible() && !showingResponses(lobby));
 }
 void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
 {
@@ -264,18 +259,31 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
     }
     if (t.phase() == TurnPhase::TradeAndBuild)
     {
-        if (tradeView_ == playersTab && handlePlayerTrade(event, lobby)) return;
+        if ((tradeView_ == playersTab || tradeView_ == 0) && handlePlayerTrade(event, lobby)) return;
         for (int i = 0; i <= playersTab; ++i)
-            if (tabs_[i].handleEvent(event)) { tradeView_ = i; cancelPresses(); update(lobby); return; }
-        if (tradeView_ == 0)
-        {
-            for (int i = 0; i < 5; ++i)
+            if (tabs_[i].handleEvent(event))
             {
-                if (offers_[i].handleEvent(event)) offered_ = static_cast<ResourceCard>(i);
-                if (requests_[i].handleEvent(event)) requested_ = static_cast<ResourceCard>(i);
+                tradeView_ = i;
+                supplySelected_ = i == 0;
+                reviewing_ = 0;
+                if (supplySelected_ && editingTrade_ && context(lobby).tradeAndBuild)
+                {
+                    for (int j = 0; j < 5; ++j)
+                    {
+                        if (draftTerms_.offeredByActive[j]) offered_ = static_cast<ResourceCard>(j);
+                        if (draftTerms_.requestedFromPartner[j]) requested_ = static_cast<ResourceCard>(j);
+                    }
+                }
+                cancelPresses();
+                update(lobby);
+                return;
             }
-            if (trade_.handleEvent(event) && canTrade(lobby))
-            { TurnRequest request{TurnAction::TradeWithSupply}; request.trade = SupplyTrade{offered_, requested_}; submit(request,lobby); return; }
+        if (tradeView_ == 0 && trade_.handleEvent(event) && canTrade(lobby))
+        {
+            TurnRequest request{TurnAction::TradeWithSupply};
+            request.trade = SupplyTrade{offered_, requested_};
+            submit(request,lobby);
+            return;
         }
         if (tradeView_ == 1)
             for (int i = 0; i < 3; ++i)
@@ -382,15 +390,11 @@ ResourceHand TurnPanel::emphasizedResources(const LanLobby& lobby) const
     if (friendshipPanel(lobby)) return result;
     if (actions.tradeAndBuild && tradeView_ == 2) return shipConstructionCost(shipType_);
     if (actions.tradeAndBuild && tradeView_ == 4) return spaceportCost;
-    if (actions.tradeAndBuild && tradeView_ == 0)
-    {
+    if (actions.tradeAndBuild && tradeView_ == 0 && supplySelected_)
         result[static_cast<int>(offered_)] = 1;
-        result[static_cast<int>(requested_)] = 1;
-    }
-    if (tradeView_ == playersTab &&
-        (actions.offerTrade || actions.manageTrade || actions.respondTrade))
-        for (int i=0;i<5;++i)
-            result[i] = draftTerms_.offeredByActive[i] + draftTerms_.requestedFromPartner[i];
+    if (drafting())
+        return lobby.turn()->pendingTrade() && lobby.turn()->pendingTrade()->active != lobby.localPlayerId()
+            ? draftTerms_.requestedFromPartner : draftTerms_.offeredByActive;
     return result;
 }
 
@@ -454,8 +458,8 @@ void TurnPanel::cancelPresses()
     SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     for (auto* buttons : {&encounterOptions_, &encounterMinus_, &encounterPlus_}) for (auto& b : *buttons) b.handleEvent(lost);
     confirmEncounter_.handleEvent(lost);
-    for (auto* button : {&nextPartner_, &sendOffer_, &editOffer_, &closeOffer_}) button->handleEvent(lost);
-    for (auto& button : amounts_) button.handleEvent(lost);
+    for (auto* button : {&clearTrade_, &dismiss_, &sendOffer_, &editOffer_, &closeOffer_}) button->handleEvent(lost);
+    for (auto& button : responses_) button.handleEvent(lost);
     action_.handleEvent(lost); trade_.handleEvent(lost);
     build_.handleEvent(lost); buildPort_.handleEvent(lost);
     undo_.handleEvent(lost); clear_.handleEvent(lost); deselect_.handleEvent(lost); confirmMove_.handleEvent(lost);
@@ -494,35 +498,7 @@ void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) cons
     for (const auto& tab : tabs_) tab.render(r);
     SDL_SetRenderDrawColor(r,240,240,250,255);
     const auto& state = *lobby.colonyDraft(); const int local = lobby.localPlayerId();
-    if (tradeView_ == playersTab) renderPlayerTrade(r, lobby);
-    else if (tradeView_ == 0)
-    {
-        if (!canTransact(lobby))
-        {
-            text(r,464,"SUPPLY");
-            for (int i=0;i<5;++i)
-                text(r,492.f+i*23,std::string(resources[i])+"    "+std::to_string(lobby.turn()->supply()[i]));
-            return;
-        }
-        text(r,456,"TRADE WITH SUPPLY    /    You give");
-        for (const auto& button : offers_) button.render(r);
-        SDL_SetRenderDrawColor(r,240,240,250,255); text(r,507,"You receive:");
-        for (const auto& button : requests_) button.render(r);
-        SDL_SetRenderDrawColor(r,240,240,250,255);
-        text(r,558,std::to_string(lobby.turn()->tradeRate(state,local,offered_)) + " " + resourceName(offered_) + " for 1 " + resourceName(requested_));
-        if (const auto* hand = state.privateHand(local))
-            text(r,576,"Your " + std::string(resourceName(offered_)) + ": " + std::to_string(hand->at(static_cast<int>(offered_)))
-                + " | Supply " + resourceName(requested_) + ": " + std::to_string(lobby.turn()->supply()[static_cast<int>(requested_)]));
-        if (trade_.isVisible()) trade_.render(r);
-        else if (const auto* hand = state.privateHand(local))
-        {
-            const auto rate = lobby.turn()->tradeRate(state,local,offered_);
-            const auto reason = supplyTradeRejection({offered_,requested_},*hand,lobby.turn()->supply(),rate);
-            ui::text(r,{0,595,352,26},reason,16,ui::gold);
-        }
-        if(offered_ == ResourceCard::Goods && FriendshipCardRules::count(state.boardState(),local,FriendshipAbility::GoodsExchange))
-            text(r,626,lobby.turn()->used(local,FriendshipUse::Goods) ? "Merchant special used; ordinary Goods rate 2:1." : "Merchant special exchange remaining: 1");
-    }
+    if (tradeView_ == playersTab || tradeView_ == 0) renderPlayerTrade(r, lobby);
     else if (tradeView_ == 1)
     {
         text(r,453,"MOTHERSHIP UPGRADES");

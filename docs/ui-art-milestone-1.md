@@ -23,8 +23,37 @@ synchronized roster. The text uses a neutral backing so dark colors stay usable.
   changes use the same order and color as the five cards along the bottom.
   Discards and steal targets temporarily use this space when you must choose.
 - Hover over a resource for the supply count. Highlighted cards show resources
-  involved in the current selection. Cards have no drag or purchase action.
+  involved in the current selection. Click to trade during Trade & Build.
   **Pending** means no validated private hand is available yet.
+
+## Resource cards and trading
+
+During your Trade & Build opportunity, click an owned card to start an offer.
+Click again to add another copy. The outlined card shows a selected quantity
+beside the unchanged hand total. The dock places **You Receive** above
+**You Give**. Click either row to add, including requests for cards you lack.
+Right-click a selected type to subtract one. **Clear Selection** resets both
+bundles. **Offer Trade** appears only for legal, affordable terms.
+
+The supply overview lists the remaining cards and your current rates.
+Choose **Supply** for a single exchange. Select the
+payment from your hand or the Give row, then choose the resource to receive.
+Check availability and the Merchant-adjusted cost before **Confirm Trade**.
+Pilot 2 goes straight to Supply during their own opportunity.
+
+**Players** shows the live offer. Its response list temporarily occupies the
+history area so all five rows fit without covering the board. Each row has a
+roster color, name, symbol and status. **Close** or Escape dismisses the
+view locally. Reopen with the highlighted **Players** tab. Only the sender
+can **Revise** or **Cancel Offer**. Other tabs remain available.
+
+Recipients see the terms from their own perspective. Choose **Accept**,
+**Decline** or **Counteroffer**. An unaffordable payment hides Accept locally.
+Edit the counter, then **Send Counter**. Use **Withdraw** to retract consent
+or **Replace** to change a counter. Only the initiator can **Review** a
+counter and **Confirm Trade** beside one responder. This ends the offer for
+everyone. A new exchange requires a fresh proposal. The completed notice
+lasts 2.5 seconds and only actual hand changes pulse the resource cards.
 
 ## Layout and input
 
@@ -66,8 +95,10 @@ resource composition, including on the host. Opponent hand sizes come from
 public player records. Public planet activity describes a revealed disc.
 It does not describe anyone's inventory. The existing observer holds up to
 eight local changes and twelve public events. Only the public match setup
-supplies revealed sector details. No rule, CSF21 packet or snapshot format
-changed. See [turn flow](turn-flow.md) for the authority model.
+supplies revealed sector details. The card hit test uses the same `MatchLayout::card`
+rectangles as rendering. Game routes clicks to TurnPanel, which owns local
+drafts and submits typed requests. See [turn flow](turn-flow.md#player-trading)
+for CSF22 authority and snapshot validation.
 
 `Game::update` passes elapsed seconds to the HUD. A new committed revision
 can refresh player and discovery highlights for 0.8 seconds. A changed
@@ -135,6 +166,11 @@ CTest writes reproducible previews under `build/` using the fixture seeds.
 | Waiting for production | `seeded-match.png-waiting.png` |
 | Trade & Build | `seeded-match.png-production.png` |
 | Negotiation | `seeded-match.png-offer.png` |
+| Composer and incoming offer | `trade-4-composer.png`, `trade-4-incoming.png` |
+| Agreed and completed | `trade-4-accepted.png`, `trade-4-completed.png` |
+| Two confirmations and a decline | `trade-4-responses.png` |
+| Compact negotiation and counter review | `trade-6-responses.png`, `trade-6-counter.png` |
+| Pilot 2 supply mode | `trade-6-supply.png` |
 | Selected route | `seeded-match.png-flight-route.png` |
 | Discovery | `seeded-match.png-discovery.png` |
 | Special planet | `special-planets-ice-host.png` |

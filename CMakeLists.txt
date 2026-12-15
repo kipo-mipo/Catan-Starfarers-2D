@@ -270,6 +270,13 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
             ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
     endforeach()
+    foreach(players IN ITEMS 4 6)
+        add_test(NAME BroadcastLAN${players} COMMAND FullMatchIntegrationTests ${players} "${CMAKE_CURRENT_BINARY_DIR}" broadcast)
+        set_tests_properties(BroadcastLAN${players} PROPERTIES TIMEOUT 180 LABELS "lan;sdl;trade"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
+    endforeach()
+    set_tests_properties(BroadcastLAN6 FullMatchLAN6 PROPERTIES RESOURCE_LOCK sixPlayerPort)
     set_tests_properties(LanMatchProtocolTests LanLobbyTests PROPERTIES LABELS lan)
     set_tests_properties(GameBoardIntegrationTests TradeStationIntegrationTests SpecialPlanetIntegrationTests PROPERTIES LABELS "sdl;lan")
 endif()

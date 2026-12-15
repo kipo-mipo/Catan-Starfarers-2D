@@ -221,19 +221,21 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             if (resources_.size() > 8) resources_.pop_back();
         }
         const auto& open = turn->pendingTrade();
-        if (open && open->version > revision_)
+        if (open)
         {
-            if (open->agreed())
-                add(open->partner, open->status == PlayerTradeStatus::Accepted ? "agreed to trade with" : "countered an offer from", open->active);
-            else add(open->active, open->version == open->tradeId ? "sent an offer to" : "revised an offer for", open->partner);
+            if (open->version > revision_)
+                add(open->active, open->version == open->tradeId ? "offered a trade to everyone" : "revised the trade offer");
+            for (const auto& [id, row] : open->responses)
+            {
+                if (row.version <= revision_ || row.status == PlayerTradeStatus::Waiting) continue;
+                add(id, row.status == PlayerTradeStatus::Accepted ? "accepted an offer from"
+                    : row.status == PlayerTradeStatus::Countered ? "countered an offer from"
+                    : row.status == PlayerTradeStatus::Declined ? "declined an offer from"
+                    : "withdrew agreement with", open->active);
+            }
         }
         if (turn_ && turn_->pendingTrade() && !open && turn_->playerTradeCount() == turn->playerTradeCount())
-        {
-            const auto& old = *turn_->pendingTrade();
-            if (turn->tradeClosure() == TurnAction::RejectPlayerTrade) add(old.partner, "declined an offer from", old.active);
-            else if (turn->tradeClosure() == TurnAction::WithdrawPlayerTrade) add(old.partner, "withdrew agreement with", old.active);
-            else add(old.active, "canceled an offer to", old.partner);
-        }
+            add(turn_->pendingTrade()->active, turn->tradeClosure() ? "canceled the trade offer" : "ended trading");
     }
     if (turn && turn->winner(state))
         add(turn->winner(state), "won the game!");

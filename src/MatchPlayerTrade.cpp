@@ -22,10 +22,12 @@ void add(ResourceHand& total, const ResourceHand& cards, int sign = 1)
 bool MatchTurnController::mayRespond(int sender, TurnAction action) const
 {
     if (phase_ != TurnPhase::TradeAndBuild || tradingPermission() != TradingPermission::SupplyAndPlayers
-        || !pendingTrade_ || pendingTrade_->active != decisionPlayer() || sender != pendingTrade_->partner) return false;
-    if (pendingTrade_->agreed()) return action == TurnAction::WithdrawPlayerTrade;
-    return action == TurnAction::AcceptPlayerTrade || action == TurnAction::RejectPlayerTrade
-        || action == TurnAction::CounterPlayerTrade;
+        || !pendingTrade_ || pendingTrade_->active != decisionPlayer() || !pendingTrade_->responses.contains(sender)) return false;
+    const auto& row = pendingTrade_->responses.at(sender);
+    if (action == TurnAction::WithdrawPlayerTrade) return row.agreed();
+    if (action == TurnAction::CounterPlayerTrade) return row.status != PlayerTradeStatus::Accepted;
+    return !row.agreed() && (action == TurnAction::AcceptPlayerTrade
+        || (action == TurnAction::RejectPlayerTrade && row.status != PlayerTradeStatus::Declined));
 }
 
 void MatchTurnController::applyPlayerTrade(const TurnRequest& request, int sender, StartingColonyDraft& state)
@@ -37,69 +39,87 @@ void MatchTurnController::applyPlayerTrade(const TurnRequest& request, int sende
     const auto revision = state.revision() + 1;
     const int active = decisionPlayer();
     const bool opening = action == TurnAction::ProposePlayerTrade;
+    const bool revising = action == TurnAction::RevisePlayerTrade;
+    const bool counter = action == TurnAction::CounterPlayerTrade;
+    const bool finalize = action == TurnAction::FinalizePlayerTrade;
     if (opening)
-    {
-        require(!pendingTrade_ && active == sender, "A trade is already open.");
-        require(PlayerTradeRules::participants(order_, active, intent.partner), "Choose another match player.");
-    }
+        require(!pendingTrade_ && sender == active, "A trade is already open.");
     else
     {
         require(pendingTrade_ && pendingTrade_->tradeId == intent.tradeId && pendingTrade_->version == intent.version,
             "Trade changed. Review the latest offer.");
-        const bool activeAction = action == TurnAction::CancelPlayerTrade || action == TurnAction::RevisePlayerTrade
-            || action == TurnAction::FinalizePlayerTrade;
-        require(activeAction ? sender == active : mayRespond(sender, action), "Not your trade decision.");
+        if (finalize || revising || action == TurnAction::CancelPlayerTrade)
+            require(sender == active, "Only the initiating player can do that.");
+        else
+            require(sender == intent.responder && mayRespond(sender, action), "Not your trade decision.");
+        if (intent.responder)
+            require(pendingTrade_->responses.contains(intent.responder)
+                && pendingTrade_->responses.at(intent.responder).version == intent.responseVersion,
+                "Response changed. Review the latest offer.");
     }
 
-    if (opening || action == TurnAction::RevisePlayerTrade || action == TurnAction::CounterPlayerTrade)
+    if (opening || revising || counter)
     {
         require(PlayerTradeRules::valid(intent.terms, order_.size()), "Invalid trade quantities.");
         require(opening || intent.terms != pendingTrade_->terms, "Change the terms first.");
-        const bool counter = action == TurnAction::CounterPlayerTrade;
         const auto& cost = counter ? intent.terms.requestedFromPartner : intent.terms.offeredByActive;
         require(PlayerTradeRules::covers(state.privateHands_.at(sender), cost), "You lack the offered resources.");
-        if (opening)
-        {
-            tradeClosure_.reset();
-            pendingTrade_ = PendingPlayerTrade{revision, revision, active, intent.partner};
-        }
-        pendingTrade_->terms = intent.terms;
-        pendingTrade_->version = revision;
-        pendingTrade_->status = counter ? PlayerTradeStatus::Countered : PlayerTradeStatus::AwaitingPartner;
     }
-    else if (action == TurnAction::AcceptPlayerTrade)
+    if (opening || revising)
     {
-        require(PlayerTradeRules::covers(state.privateHands_.at(sender), pendingTrade_->terms.requestedFromPartner),
-            "You lack the requested resources.");
-        pendingTrade_->status = PlayerTradeStatus::Accepted;
-        pendingTrade_->version = revision;
+        const auto id = opening ? revision : pendingTrade_->tradeId;
+        tradeClosure_.reset();
+        pendingTrade_ = PendingPlayerTrade{id, revision, active, intent.terms};
+        for (int player : order_)
+            if (player != active) pendingTrade_->responses.emplace(player, PlayerTradeResponse{revision});
+    }
+    else if (action == TurnAction::CancelPlayerTrade)
+    {
+        tradeClosure_ = action;
+        pendingTrade_.reset();
+    }
+    else if (finalize)
+    {
+        const auto& offer = *pendingTrade_;
+        const auto& row = offer.responses.at(intent.responder);
+        require(row.agreed(), "Partner agreement required.");
+        const auto& terms = row.counter ? *row.counter : offer.terms;
+        auto& mine = state.privateHands_.at(active);
+        auto& theirs = state.privateHands_.at(intent.responder);
+        const auto& give = terms.offeredByActive;
+        const auto& take = terms.requestedFromPartner;
+        require(PlayerTradeRules::covers(mine, give), "Trade unavailable: offered resources are no longer in your hand.");
+        require(PlayerTradeRules::covers(theirs, take), "Trade terms are no longer available.");
+
+        // All writes are to the same tentative match copy as a purchase.
+        PlayerTradeAgreement deal{offer.tradeId, row.version, offer.version, active, intent.responder, terms, row.status};
+        recentTrades_.push_back({deal, number_, revision, handSize(mine), handSize(theirs)});
+        if (recentTrades_.size() > historyLimit) recentTrades_.erase(recentTrades_.begin());
+        mine = PlayerTradeRules::after(mine, give, take);
+        theirs = PlayerTradeRules::after(theirs, take, give);
+        auto& totals = transfers_[deal.partner];
+        ++totals.count;
+        add(totals.given, take);
+        add(totals.received, give);
+        ++completedTrades_;
+        pendingTrade_.reset();
     }
     else
     {
-        if (action == TurnAction::FinalizePlayerTrade)
+        auto& row = pendingTrade_->responses.at(sender);
+        if (counter)
         {
-            const auto& deal = *pendingTrade_;
-            require(deal.agreed() && PlayerTradeRules::valid(deal.terms, order_.size()), "Partner agreement required.");
-            auto& mine = state.privateHands_.at(active);
-            auto& theirs = state.privateHands_.at(deal.partner);
-            const auto& give = deal.terms.offeredByActive;
-            const auto& take = deal.terms.requestedFromPartner;
-            require(PlayerTradeRules::covers(mine, give), "Trade unavailable: offered resources are no longer in your hand.");
-            require(PlayerTradeRules::covers(theirs, take), "Trade terms are no longer available.");
-
-            // All writes are to the same tentative match copy as a purchase.
-            recentTrades_.push_back({deal, number_, revision, handSize(mine), handSize(theirs)});
-            if (recentTrades_.size() > historyLimit) recentTrades_.erase(recentTrades_.begin());
-            mine = PlayerTradeRules::after(mine, give, take);
-            theirs = PlayerTradeRules::after(theirs, take, give);
-            auto& totals = transfers_[deal.partner];
-            ++totals.count;
-            add(totals.given, take);
-            add(totals.received, give);
-            ++completedTrades_;
+            require(row.counter != intent.terms, "Change your counteroffer first.");
+            row = {revision, PlayerTradeStatus::Countered, intent.terms};
         }
-        else tradeClosure_ = action;
-        pendingTrade_.reset();
+        else if (action == TurnAction::AcceptPlayerTrade)
+        {
+            require(PlayerTradeRules::covers(state.privateHands_.at(sender), pendingTrade_->terms.requestedFromPartner),
+                "You lack the requested resources.");
+            row = {revision, PlayerTradeStatus::Accepted};
+        }
+        else row = {revision, action == TurnAction::WithdrawPlayerTrade
+            ? PlayerTradeStatus::Withdrawn : PlayerTradeStatus::Declined};
     }
     ++tradeActions_;
     ++turnTradeActions_;
@@ -165,11 +185,9 @@ bool MatchTurnController::validTradeHand(const MatchTurnController& previous, in
 void MatchTurnController::writeTrades(std::ostream& out) const
 {
     const auto bundle = [&](const ResourceHand& cards) { for (int n : cards) out << ' ' << n; };
-    const auto offer = [&](const PendingPlayerTrade& deal) {
-        out << ' ' << deal.tradeId << ' ' << deal.version << ' ' << deal.active << ' ' << deal.partner
-            << ' ' << static_cast<int>(deal.status);
-        bundle(deal.terms.offeredByActive);
-        bundle(deal.terms.requestedFromPartner);
+    const auto terms = [&](const PlayerTradeTerms& value) {
+        bundle(value.offeredByActive);
+        bundle(value.requestedFromPartner);
     };
     out << " TRADES " << tradeActions_ << ' ' << turnTradeActions_ << ' ' << completedTrades_
         << ' ' << transfers_.size();
@@ -183,10 +201,25 @@ void MatchTurnController::writeTrades(std::ostream& out) const
     for (const auto& entry : recentTrades_)
     {
         out << ' ' << entry.turn << ' ' << entry.revision << ' ' << entry.activeBefore << ' ' << entry.partnerBefore;
-        offer(entry.agreement);
+        const auto& deal = entry.agreement;
+        out << ' ' << deal.tradeId << ' ' << deal.version << ' ' << deal.active << ' ' << deal.partner
+            << ' ' << static_cast<int>(deal.status);
+        terms(deal.terms);
+        out << ' ' << deal.termsVersion;
     }
     out << ' ' << bool(pendingTrade_);
-    if (pendingTrade_) offer(*pendingTrade_);
+    if (pendingTrade_)
+    {
+        const auto& offer = *pendingTrade_;
+        out << ' ' << offer.tradeId << ' ' << offer.version << ' ' << offer.active;
+        terms(offer.terms);
+        out << ' ' << offer.responses.size();
+        for (const auto& [id, row] : offer.responses)
+        {
+            out << ' ' << id << ' ' << row.version << ' ' << static_cast<int>(row.status);
+            if (row.counter) terms(*row.counter);
+        }
+    }
     out << ' ' << (tradeClosure_ ? static_cast<int>(*tradeClosure_) : -1);
 }
 
@@ -251,23 +284,18 @@ void MatchTurnController::readTrades(std::istream& in, const StartingColonyDraft
     for (const auto& [id, usage] : friendshipUsage_)
         for (int i = 0; i < 3; ++i) if (usage.count[i]) purchase(id, usage.turn[i], usage.revision[i]);
 
-    const auto offer = [&](int turn) {
-        PendingPlayerTrade deal;
-        deal.tradeId = read(1, revision);
-        deal.version = read(static_cast<int>(deal.tradeId), revision);
-        deal.active = read(1, 6);
-        deal.partner = read(1, 6);
-        deal.status = static_cast<PlayerTradeStatus>(read(0, 2));
-        bundle(deal.terms.offeredByActive, limit);
-        bundle(deal.terms.requestedFromPartner, limit);
-        require(deal.active == order_[(turn - 1) % order_.size()]
-            && PlayerTradeRules::participants(order_, deal.active, deal.partner)
-            && PlayerTradeRules::valid(deal.terms, order_.size())
-            && (!deal.agreed() || deal.version > deal.tradeId)
-            && !occupied.contains(deal.tradeId) && !occupied.contains(deal.version)
-            && (turn != number_ || (deal.tradeId > report_.completedRevision && deal.version < end)),
-            "Invalid trade agreement.");
-        return deal;
+    const auto terms = [&] {
+        PlayerTradeTerms result;
+        bundle(result.offeredByActive, limit);
+        bundle(result.requestedFromPartner, limit);
+        require(PlayerTradeRules::valid(result, order_.size()), "Invalid trade terms.");
+        return result;
+    };
+    const auto validateOffer = [&](int turn, int active, std::uint64_t id, std::uint64_t version) {
+        require(active == order_[(turn - 1) % order_.size()]
+            && !occupied.contains(id) && !occupied.contains(version)
+            && (turn != number_ || (id > report_.completedRevision && version < end)),
+            "Invalid trade offer.");
     };
 
     const auto size = static_cast<std::size_t>(read(0, static_cast<int>(historyLimit)));
@@ -279,11 +307,19 @@ void MatchTurnController::readTrades(std::istream& in, const StartingColonyDraft
         entry.revision = read(1, revision);
         entry.activeBefore = read(1, limit * 5);
         entry.partnerBefore = read(1, limit * 5 - entry.activeBefore);
-        entry.agreement = offer(entry.turn);
-        const auto& deal = entry.agreement;
+        auto& deal = entry.agreement;
+        deal.tradeId = read(1, revision);
+        deal.version = read(static_cast<int>(deal.tradeId) + 1, revision);
+        deal.active = read(1, 6);
+        deal.partner = read(1, 6);
+        deal.status = static_cast<PlayerTradeStatus>(read(1, 2));
+        deal.terms = terms();
+        deal.termsVersion = read(static_cast<int>(deal.tradeId), static_cast<int>(deal.version) - 1);
+        validateOffer(entry.turn, deal.active, deal.tradeId, deal.termsVersion);
         const auto initial = state.plan().totalPlacements + 3 * state.plan().playerCount + 1;
         const auto earliest = initial + (entry.turn - 1) * (pilot2() ? 5 : 3) + 2;
-        require(deal.agreed() && deal.tradeId >= earliest && deal.version < entry.revision
+        require(PlayerTradeRules::participants(order_, deal.active, deal.partner)
+            && !occupied.contains(deal.version) && deal.tradeId >= earliest && deal.version < entry.revision
             && (!i || deal.tradeId > recentTrades_.back().revision)
             && !occupied.contains(entry.revision)
             && (flight_.turn != entry.turn || !flight_.shakeRevision
@@ -296,7 +332,35 @@ void MatchTurnController::readTrades(std::istream& in, const StartingColonyDraft
     }
     if (read(0, 1))
     {
-        pendingTrade_ = offer(number_);
+        auto& offer = pendingTrade_.emplace();
+        offer.tradeId = read(1, revision);
+        offer.version = read(static_cast<int>(offer.tradeId), revision);
+        offer.active = read(1, 6);
+        validateOffer(number_, offer.active, offer.tradeId, offer.version);
+        offer.terms = terms();
+        const int count = read(1, 5);
+        require(count + 1 == order_.size(), "Incomplete broadcast roster.");
+        for (int i = 0; i < count; ++i)
+        {
+            const int id = read(1, 6);
+            require(PlayerTradeRules::participants(order_, offer.active, id) && !offer.responses.contains(id),
+                "Invalid trade responder.");
+            PlayerTradeResponse row;
+            row.version = read(static_cast<int>(offer.version), revision);
+            row.status = static_cast<PlayerTradeStatus>(read(0, 4));
+            if (row.status == PlayerTradeStatus::Waiting)
+                require(row.version == offer.version, "Invalid waiting version.");
+            else
+                require(row.version > offer.version && row.version < end && occupied.insert(row.version).second
+                    && (row.status != PlayerTradeStatus::Withdrawn || row.version > offer.version + 1),
+                    "Invalid response revision.");
+            if (row.status == PlayerTradeStatus::Countered)
+            {
+                row.counter = terms();
+                require(row.counter != offer.terms, "Counteroffer repeats original terms.");
+            }
+            offer.responses.emplace(id, row);
+        }
         require(phase_ == TurnPhase::TradeAndBuild && !pilotStage_ && !winner(state)
             && (recentTrades_.empty() || pendingTrade_->tradeId > recentTrades_.back().revision),
             "Invalid pending trade.");
@@ -305,8 +369,7 @@ void MatchTurnController::readTrades(std::istream& in, const StartingColonyDraft
     if (value >= 0)
     {
         const auto closure = static_cast<TurnAction>(value);
-        require(!pendingTrade_ && tradeActions_ >= 2 && (closure == TurnAction::CancelPlayerTrade
-            || closure == TurnAction::RejectPlayerTrade || closure == TurnAction::WithdrawPlayerTrade),
+        require(!pendingTrade_ && tradeActions_ >= 2 && closure == TurnAction::CancelPlayerTrade,
             "Invalid trade closure.");
         tradeClosure_ = closure;
     }
@@ -320,7 +383,15 @@ bool MatchTurnController::validTransfers(const MatchTurnController* previous) co
     auto residual = transfers_;
     int total = 0;
     for (const auto& [id, totals] : transfers_) total += totals.count;
-    const int pendingSteps = !pendingTrade_ ? 0 : pendingTrade_->version == pendingTrade_->tradeId ? 1 : 2;
+    int pendingSteps = 0;
+    if (pendingTrade_)
+    {
+        pendingSteps = pendingTrade_->version == pendingTrade_->tradeId ? 1 : 2;
+        for (const auto& [id, row] : pendingTrade_->responses)
+            if (row.status != PlayerTradeStatus::Waiting) pendingSteps += row.status == PlayerTradeStatus::Withdrawn ? 2 : 1;
+    }
+    for (const auto& record : recentTrades_)
+        if (record.turn == number_ && record.agreement.termsVersion != record.agreement.tradeId) ++pendingSteps;
     if (total > completedTrades_ || 3 * total + pendingSteps > turnTradeActions_
         || 3 * (completedTrades_ - total) > tradeActions_ - turnTradeActions_) return false;
 
@@ -368,11 +439,6 @@ bool MatchTurnController::extendsTrades(const MatchTurnController& previous, std
     const auto& old = previous.pendingTrade_;
     const bool wasOpen = previous.phase_ == TurnPhase::TradeAndBuild && !previous.pilotStage_;
     if (!actions && tradeClosure_ != previous.tradeClosure_) return false;
-    if (old && actions == 1 && tradeClosure_)
-    {
-        if (*tradeClosure_ == TurnAction::RejectPlayerTrade && old->agreed()) return false;
-        if (*tradeClosure_ == TurnAction::WithdrawPlayerTrade && !old->agreed()) return false;
-    }
     if (sameTurn)
     {
         if (turnTradeActions_ != previous.turnTradeActions_ + actions || !validTransfers(&previous)) return false;
@@ -386,45 +452,93 @@ bool MatchTurnController::extendsTrades(const MatchTurnController& previous, std
     for (auto i = first; i < previous.completedTrades_; ++i)
         if (recentTrades_[i - first] != previous.recentTrades_[i - oldFirst]) return false;
 
-    // An agreement from an earlier snapshot can save one or two actions.
-    // A later version needs a fresh decision, even if the quantities match.
-    const auto follows = [&](const PendingPlayerTrade& next) {
-        if (!old || old->tradeId != next.tradeId) return next.tradeId > previousRevision;
-        if (next.partner != old->partner || next.active != old->active) return false;
-        if (next.version == old->version) return next == *old;
-        if (next.version <= previousRevision || next.version <= old->version) return false;
-        if (actions == 1 + deals && next.agreed())
+    // Count the minimum number of decisions needed to reach each observed
+    // response. Unchanged rows survive unrelated replies and purchases.
+    std::uint64_t needed = 0;
+    const auto follows = [&](const PlayerTradeResponse& before, const PlayerTradeResponse& now) {
+        if (before == now) return true;
+        if (now.version <= std::max(before.version, previousRevision) || now.status == PlayerTradeStatus::Waiting)
+            return false;
+        int steps = 1;
+        if (now.status == PlayerTradeStatus::Withdrawn)
+            steps = before.agreed() ? 1 : 2;
+        else if (before.agreed())
         {
-            if (old->agreed()) return false;
-            return (next.terms == old->terms) == (next.status == PlayerTradeStatus::Accepted);
+            if (before.counter && now.counter) steps = before.counter == now.counter ? 2 : 1;
+            else steps = 2; // Withdraw before accepting or declining again.
         }
-        return true;
+        else if (before.status == now.status) steps = 3; // Decline, agree, withdraw, decline.
+        needed += steps;
+        return now.version - std::max(before.version, previousRevision) >= steps;
     };
-    std::uint64_t needed = 3 * deals;
+    const bool continuing = old && pendingTrade_ && pendingTrade_->tradeId == old->tradeId;
+    bool closedOld = false;
+    const auto skipped = deals > historyLimit ? deals - historyLimit : 0;
+    needed += 3 * skipped;
+    if (skipped && old)
+    {
+        needed -= old->agreed() ? 2 : 1;
+        closedOld = true;
+    }
     for (auto i = std::max(first, previous.completedTrades_); i < completedTrades_; ++i)
     {
         const auto& record = recentTrades_[i - first];
-        if (record.revision <= previousRevision || record.turn < previous.number_ || !follows(record.agreement)
+        const auto& deal = record.agreement;
+        if (record.revision <= previousRevision || record.turn < previous.number_
             || (record.turn == previous.number_ && previous.phase_ >= TurnPhase::TradeAndBuild && !wasOpen)) return false;
-        if (old && record.agreement.tradeId == old->tradeId)
+        ++needed; // Finalization.
+        PlayerTradeResponse before{deal.termsVersion};
+        if (old && deal.tradeId == old->tradeId)
         {
-            if (record.turn != previous.number_ || i != previous.completedTrades_) return false;
-            needed -= record.agreement == *old ? 2 : 1;
+            if (record.turn != previous.number_ || i != previous.completedTrades_ || deal.active != old->active) return false;
+            closedOld = true;
+            if (deal.termsVersion == old->version)
+            {
+                if ((deal.terms == old->terms) != (deal.status == PlayerTradeStatus::Accepted)) return false;
+                before = old->responses.at(deal.partner);
+            }
+            else
+            {
+                if (deal.termsVersion <= std::max(previousRevision, old->version)) return false;
+                ++needed;
+            }
         }
+        else
+        {
+            if (deal.tradeId <= previousRevision) return false;
+            needed += deal.termsVersion == deal.tradeId ? 1 : 2;
+        }
+        PlayerTradeResponse selected{deal.version, deal.status};
+        if (deal.status == PlayerTradeStatus::Countered) selected.counter = deal.terms;
+        if (!follows(before, selected)) return false;
     }
-    if (deals > historyLimit && old) needed -= old->agreed() ? 2 : 1;
+
     if (pendingTrade_)
     {
-        if (!follows(*pendingTrade_)) return false;
-        if (old && old->tradeId == pendingTrade_->tradeId)
+        const auto& next = *pendingTrade_;
+        const bool sameTerms = continuing && next.version == old->version;
+        if (continuing)
         {
-            if (!sameTurn || deals) return false;
-            if (*pendingTrade_ == *old) return !actions;
-            ++needed;
+            if (!sameTurn || deals || next.active != old->active) return false;
+            if (sameTerms)
+            {
+                if (next.terms != old->terms || (actions && next == *old)) return false;
+            }
+            else
+            {
+                if (next.version <= std::max(previousRevision, old->version)) return false;
+                needed += next.terms == old->terms ? 2 : 1;
+            }
         }
-        else needed += pendingTrade_->version == pendingTrade_->tradeId ? 1 : 2;
+        else
+        {
+            if (next.tradeId <= previousRevision) return false;
+            needed += next.tradeId == next.version ? 1 : 2;
+        }
+        for (const auto& [id, row] : next.responses)
+            if (!follows(sameTerms ? old->responses.at(id) : PlayerTradeResponse{next.version}, row)) return false;
     }
-    if (old && sameTurn && (!pendingTrade_ || pendingTrade_->tradeId != old->tradeId)
-        && !deals && (pendingTrade_ || tradeClosure_)) ++needed;
+    if (old && sameTurn && !continuing && !closedOld && (pendingTrade_ || deals || tradeClosure_)) ++needed;
+    if (tradeClosure_ && (deals || (!old && !previous.tradeClosure_))) needed += 2;
     return actions >= needed;
 }

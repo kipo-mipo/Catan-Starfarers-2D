@@ -32,3 +32,13 @@ ResourceHand PlayerTradeRules::after(const ResourceHand& hand, const ResourceHan
     for (int i = 0; i < 5; ++i) result[i] = hand[i] - give[i] + receive[i];
     return result;
 }
+
+bool PendingPlayerTrade::agreed() const
+{
+    return std::any_of(responses.begin(), responses.end(), [](const auto& row) { return row.second.agreed(); });
+}
+
+PlayerTradeRequest PendingPlayerTrade::intent(int responder, PlayerTradeTerms edit) const
+{
+    return {responder, tradeId, version, edit, responder ? responses.at(responder).version : 0};
+}

@@ -17,10 +17,18 @@ games, loopback verification, SDL screenshots and the manual acceptance list.
 
 ## Multiplayer gameplay
 
-All players need **CSF21**. Use **Players** during Trade & Build for
-[negotiated resource exchanges](docs/turn-flow.md#player-trading). Accept or
-counter on the receiving screen, then choose **Finalize Trade** on the active
-screen. Trades stay open while the active player builds or uses the supply.
+All players need **CSF22**. During Trade & Build, click a card in your hand
+for each copy you want to give. Choose cards under **You Receive** and
+right-click to subtract. **Offer Trade** sends one offer to everyone.
+Open **Players** to see replies. You can review a counteroffer or choose
+**Confirm Trade** beside one player. Only that pair exchanges cards.
+**Close** or Escape dismisses the view. **Cancel Offer** ends the negotiation.
+
+For a supply exchange choose **Supply**, check the displayed rate and use
+**Confirm Trade**. You can still build or use the supply during a negotiation.
+Pilot 2 can respond to Pilot 1 and has a supply-only opportunity afterward.
+See [trading and synchronization](docs/turn-flow.md#player-trading) and
+[the HUD guide](docs/ui-art-milestone-1.md#resource-cards-and-trading).
 
 Earlier milestones include [paid Spaceports](docs/ship-construction.md)
 and [partial reserve refills](docs/turn-flow.md),
@@ -386,7 +394,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The current wire format uses **CSF21** for discovery and TCP messages, so
+The current wire format uses **CSF22** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <public JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Subsequent ready-state
@@ -691,7 +699,7 @@ are changed by this milestone.
 ## Multiplayer turns and production
 
 See [turn-flow documentation](docs/turn-flow.md) for the controller, finite resource
-accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF21 messages, controls,
+accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF22 messages, controls,
 tests, and the finite reserve shortage house rule.
 
 
@@ -699,19 +707,20 @@ tests, and the finite reserve shortage house rule.
 
 During your Trade & Build opportunity, use the **Supply** tab to choose a resource
 to give and receive, then **Confirm Trade**. Ore/Fuel/Carbon/Food exchange at 3:1;
-Goods exchange at 2:1. The received resource must be different and available in
+Goods exchange at 2:1. Merchant abilities can reduce the displayed rate.
+The received resource must be different and available in
 the ordinary supply. The **Upgrades** tab sells Boosters for 2 Fuel (cap 6),
 Cannons for 2 Carbon (cap 6), and Freight Pods for 2 Ore (cap 5). These purchases
 add to existing equipment and do not consume the free starting-bonus pool.
 
 Trade and buy repeatedly in any order, then choose **Finish Trade & Build**.
 Both pilots can do this in their respective opportunities in 5-6 player matches.
-The **Report** tab preserves the roll report. Exact local cards, public
-opponent counts/equipment and ordinary supply stay visible above the tabs.
+The **Report** tab preserves the roll report. Hover over a resource to check
+the supply or over a player to inspect equipment.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF21**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF22**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Upgrading a colony
@@ -750,7 +759,7 @@ adjacent nodes, edit with **Undo Step** / **Clear Route**, and **Confirm Movemen
 Each ship has its own full allowance and one accepted route. **Finish Flight**
 advances to the next pilot or normal Production.
 
-Movement is host-authoritative and synchronized using **CSF21**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF22**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
 rules. Ships already on an opposing launch site when its Spaceport is built
 must leave during their next eligible Flight if a legal stop is reachable.

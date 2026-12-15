@@ -94,7 +94,7 @@ struct Trace
             for (const auto& [id,count] : t->pendingDiscards()) std::cerr << " discard P" << id << "=" << count;
             for (const auto& [id,status] : t->report().relief) if (!status) std::cerr << " relief P" << id;
             if (auto f = t->pendingFriendship(state)) std::cerr << " card P" << f->ownerPlayerId << " " << f->civilization;
-            if (auto p = t->pendingTrade()) std::cerr << " trade v" << p->version << " P" << (p->agreed()?p->active:p->partner);
+            if (auto p = t->pendingTrade()) std::cerr << " trade v" << p->version << " responders=" << p->responses.size();
             if (t->encounter().active())
                 for (const auto& [value,option] : t->encounterChoices(state)) std::cerr << " option " << value << "=" << option;
         }
@@ -152,7 +152,11 @@ inline int actor(const MatchTurnController& t, const StartingColonyDraft& s)
     if (t.step() == ProductionStep::GalacticRelief)
         for (auto [id,status] : t.report().relief) if (!status) return id;
     if (auto card = t.pendingFriendship(s)) return card->ownerPlayerId;
-    if (auto& trade = t.pendingTrade(); trade && !trade->agreed()) return trade->partner;
+    if (auto& trade = t.pendingTrade(); trade && !trade->agreed())
+    {
+        const int other = t.pilot2() ? t.pilot2() : s.order()[t.turnNumber() % s.order().size()];
+        if (trade->responses.at(other).status == PlayerTradeStatus::Waiting) return other;
+    }
     return t.decisionPlayer();
 }
 
@@ -177,9 +181,16 @@ inline TurnRequest build(const MatchTurnController& t, const StartingColonyDraft
     if (const auto& offer = t.pendingTrade())
     {
         TurnRequest request{Action::FinalizePlayerTrade};
-        request.playerTrade = PlayerTradeRequest{0,offer->tradeId,offer->version};
-        if (offer->partner == id)
+        if (id == offer->active)
         {
+            for (const auto& [other, row] : offer->responses)
+                if (row.agreed()) { request.playerTrade = offer->intent(other); return request; }
+            request.action = Action::CancelPlayerTrade;
+            request.playerTrade = offer->intent();
+        }
+        else
+        {
+            request.playerTrade = offer->intent(id);
             request.action = Action::AcceptPlayerTrade;
             if (!PlayerTradeRules::covers(hand,offer->terms.requestedFromPartner) || t.turnNumber() == 2)
             {
@@ -200,9 +211,8 @@ inline TurnRequest build(const MatchTurnController& t, const StartingColonyDraft
         && t.playerTradeCount() < static_cast<unsigned>(t.turnNumber()) && !t.tradeClosure() && handSize(hand))
     {
         TurnRequest request{Action::ProposePlayerTrade};
-        const int other = t.pilot2() ? t.pilot2() : s.order()[t.turnNumber() % s.order().size()];
         const int give = static_cast<int>(std::max_element(hand.begin(),hand.end()) - hand.begin());
-        request.playerTrade = PlayerTradeRequest{other};
+        request.playerTrade = PlayerTradeRequest{};
         request.playerTrade->terms.offeredByActive[give] = 1;
         request.playerTrade->terms.requestedFromPartner[(give+1)%5] = 1;
         return request;

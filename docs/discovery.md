@@ -1,6 +1,6 @@
 # Explorer Variant discovery (CSF16)
 
-In CSF21, **View Board** after victory uses the same public sector view as
+In CSF22, **View Board** after victory uses the same public sector view as
 play. It cannot reveal new sectors. The client stages this view before
 validating movement and commits it with the matching private hand.
 See [Game Over](turn-flow.md#game-over).

@@ -141,6 +141,12 @@ void Game::handleMatchEvent(const SDL_Event& e)
         cancelMatchInput();
         return;
     }
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && lobby.turn())
+    {
+        cancelMatchInput();
+        turnPanel.dismissTrade(lobby);
+        return;
+    }
     SDL_FPoint p{};
     if (e.type==SDL_EVENT_MOUSE_MOTION) p={e.motion.x,e.motion.y};
     else if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN || e.type==SDL_EVENT_MOUSE_BUTTON_UP) p={e.button.x,e.button.y};
@@ -166,7 +172,12 @@ void Game::handleMatchEvent(const SDL_Event& e)
     }
     if (!onBoard)
     {
-        hud.handleEvent(e,layout,observer);
+        const auto card = hud.handleEvent(e,layout,observer);
+        if (card && lobby.turn() && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT))
+        {
+            turnPanel.selectResource(lobby,*card,e.button.button == SDL_BUTTON_RIGHT);
+            return;
+        }
         if (quitButton.handleEvent(e)) { running=false; return; }
         if (leaveButton.handleEvent(e)) { lobby.leave(); return; }
         if (!matchBoard.data()) return;
@@ -457,7 +468,8 @@ void Game::renderMatch()
         colonyPanel.render(renderer,lobby,boardRenderer,board,!turnPanel.selectingShips(lobby)
             && !turnPanel.selectingSpaceports(lobby) && !turnPanel.selectingFlight(lobby));
         turnPanel.renderConstructionSites(renderer,lobby,boardRenderer,board);
-        hud.render(renderer,layout,lobby,observer,turnPanel.context(lobby),turnPanel.emphasizedResources(lobby));
+        hud.render(renderer,layout,lobby,observer,turnPanel.context(lobby),turnPanel.emphasizedResources(lobby),
+            turnPanel.drafting(),turnPanel.showingResponses(lobby));
         SDL_SetRenderViewport(renderer,&layout.dock);
         if (lobby.turn()) turnPanel.render(renderer,lobby);
         else colonyPanel.renderControls(renderer,lobby);

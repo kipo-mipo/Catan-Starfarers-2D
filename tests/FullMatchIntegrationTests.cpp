@@ -100,7 +100,7 @@ struct GameBoardIntegrationTest
         converge(0);
         for (const auto& game : games)
             check(!game->results && !game->hud.resourceIndex && game->observer.activity().empty()
-                && !game->turnPanel.selectedShip_ && game->turnPanel.route_.empty() && !game->turnPanel.partner_
+                && !game->turnPanel.selectedShip_ && game->turnPanel.route_.empty() && !game->turnPanel.reviewing_ && !game->turnPanel.editingTrade_
                 && !game->turnPanel.selectedCard_ && !game->turnPanel.encounterSelection_,"Stale UI after match start");
     }
 
@@ -266,6 +266,168 @@ struct GameBoardIntegrationTest
         check(host().matchId() != old && !host().turn(),"Fresh match identity");
     }
 
+    void broadcast()
+    {
+        if (games.size() == 4)
+            while (shuffledDraftOrder({1,2,3,4},config.seed).front() != 1) ++config.seed;
+        setup();
+        const int active = host().turn()->pilot1();
+        auto& pilot = owner(active);
+        const auto card = [&](Game& game, int i) {
+            const auto b = game.layout.card(i);
+            click(game,b.x+b.w/2,b.y+b.h/2);
+        };
+        const auto dock = [&](Game& game, const Button& button) {
+            check(button.isVisible(),"Missing trade control");
+            const auto p = game.layout.toScreen(button.center());
+            click(game,p.x,p.y);
+        };
+        const auto commit = [&](Game& game, const Button& button) {
+            const auto revision = host().colonyDraft()->revision();
+            dock(game,button);
+            converge(revision+1);
+        };
+        const auto save = [&](Game& game, const std::string& name) {
+            game.render();
+            Frame image(SDL_RenderReadPixels(game.renderer,nullptr),SDL_DestroySurface);
+            const auto file = output/("trade-"+std::to_string(games.size())+"-"+name+".png");
+            check(image && SDL_SavePNG(image.get(),file.string().c_str()),"Save trade preview");
+        };
+        card(pilot,0);
+        check(!pilot.turnPanel.drafting(),"No premature trade");
+        while (host().turn()->phase() != TurnPhase::TradeAndBuild)
+        {
+            const auto revision = host().colonyDraft()->revision();
+            auto& peer = owner(actor(*host().turn(),*host().colonyDraft())).lobby;
+            const auto request = decide(*peer.turn(),*peer.colonyDraft(),pilot.matchBoard.data()->topology,*peer.matchSetup());
+            check(peer.requestTurnAction(request),"Resolve production");
+            converge(revision+1);
+        }
+        std::vector<int> ids;
+        std::map<int,ResourceHand> before;
+        for (const auto& p : host().roster())
+        {
+            before[p.id] = *host().colonyDraft()->privateHand(p.id);
+            if (p.id != active) ids.push_back(p.id);
+        }
+        std::sort(ids.begin(),ids.end()); // Response controls follow the stable ID map.
+        const bool six = games.size() == 6;
+        if (six)
+        {
+            check(SDL_SetWindowSize(pilot.window,1024,768),"Compact trade view");
+            SDL_SyncWindow(pilot.window);
+            pilot.handleEvents();
+            pilot.update(0);
+            check(pilot.layout.compact,"Resized before clicking");
+        }
+        auto& panel = pilot.turnPanel;
+        const auto start = host().colonyDraft()->revision();
+        card(pilot,0);
+        card(pilot,0);
+        dock(pilot,panel.requests_[2]);
+        check(panel.draftTerms_ == PlayerTradeTerms{{2},{0,0,1}} && !pilot.lobby.placementPending()
+            && host().colonyDraft()->revision() == start,"Two Ore for one Carbon is local");
+        save(pilot,"composer");
+        commit(pilot,panel.sendOffer_);
+        const auto original = *host().turn()->pendingTrade();
+        check(original.responses.size() == ids.size() && original.tradeId == start+1,"One shared broadcast");
+        for (int id : ids)
+        {
+            auto& recipient = owner(id);
+            check(recipient.turnPanel.sendOffer_.isVisible() && recipient.turnPanel.editOffer_.isVisible()
+                && recipient.turnPanel.closeOffer_.isVisible() && !recipient.turnPanel.action_.isVisible(),
+                "Each recipient sees response controls only");
+        }
+        auto& first = owner(ids[0]);
+        save(first,"incoming");
+        SDL_Event escape{};
+        escape.type = SDL_EVENT_KEY_DOWN;
+        escape.key.key = SDLK_ESCAPE;
+        check(SDL_PushEvent(&escape),"Queue Escape");
+        first.handleEvents();
+        check(!first.turnPanel.showingResponses(first.lobby) && first.lobby.turn()->pendingTrade() == original,
+            "Dismissal is local");
+        dock(first,first.turnPanel.tabs_[TurnPanel::playersTab]);
+        commit(first,first.turnPanel.sendOffer_);
+        save(first,"accepted");
+        commit(owner(ids[1]),owner(ids[1]).turnPanel.closeOffer_);
+        commit(owner(ids[2]),owner(ids[2]).turnPanel.sendOffer_);
+        if (six)
+        {
+            auto& counter = owner(ids[3]);
+            dock(counter,counter.turnPanel.editOffer_);
+            dock(counter,counter.turnPanel.clearTrade_);
+            dock(counter,counter.turnPanel.requests_[0]);
+            card(counter,2);
+            commit(counter,counter.turnPanel.sendOffer_);
+            dock(pilot,panel.responses_[3]);
+            check(panel.reviewing_ == ids[3] && !pilot.lobby.placementPending(),"Counter review is local");
+            save(pilot,"counter");
+            dock(pilot,panel.editOffer_);
+        }
+        check(panel.responses_[0].isVisible() && panel.responses_[2].isVisible()
+            && !panel.responses_[1].isVisible(), "Two separate confirmations and a decline");
+        for (const auto& [id,hand] : before) check(*host().colonyDraft()->privateHand(id) == hand,"No prepayment");
+        save(pilot,"responses");
+        commit(pilot,panel.responses_[2]);
+        for (const auto& [id,hand] : before)
+        {
+            auto& game = owner(id);
+            const auto& turn = *game.lobby.turn();
+            const auto expected = id == active ? PlayerTradeRules::after(hand,{2},{0,0,1})
+                : id == ids[2] ? PlayerTradeRules::after(hand,{0,0,1},{2}) : hand;
+            check(*game.lobby.colonyDraft()->privateHand(id) == expected && !turn.pendingTrade()
+                && turn.playerTradeCount() == 1 && turn.recentTrades().back().agreement.partner == ids[2]
+                && game.hud.completed > 0 && !game.turnPanel.showingResponses(game.lobby),
+                "Selected pair alone paid, every screen completed");
+        }
+        save(pilot,"completed");
+        if (six)
+        {
+            // Two remote clients submit against the same global revision before
+            // the host pumps sockets. The stale one must be able to retry.
+            card(pilot,2);
+            dock(pilot,panel.requests_[0]);
+            commit(pilot,panel.sendOffer_);
+            const auto rev = host().colonyDraft()->revision();
+            auto& a = owner(ids[1]);
+            auto& b = owner(ids[2]);
+            check(&a.lobby != &host() && &b.lobby != &host(),"Remote racing clients");
+            dock(a,a.turnPanel.closeOffer_);
+            dock(b,b.turnPanel.closeOffer_);
+            converge(rev+1);
+            auto& retry = a.lobby.placementError().empty() ? b : a;
+            check(!retry.lobby.placementError().empty() && retry.turnPanel.closeOffer_.isVisible(),
+                "Stale decline releases pending controls");
+            commit(retry,retry.turnPanel.closeOffer_);
+            // Revise to a request the first player cannot cover. Only that
+            // player's UI knows why Accept is missing.
+            dock(pilot,panel.editOffer_);
+            const int ore = first.lobby.colonyDraft()->privateHand(ids[0])->at(0);
+            for (int i = 0; i < ore; ++i) dock(pilot,panel.requests_[0]);
+            commit(pilot,panel.sendOffer_);
+            check(!first.turnPanel.sendOffer_.isVisible() && first.turnPanel.editOffer_.isVisible()
+                && first.turnPanel.closeOffer_.isVisible(),"Unaffordable offers still allow counter or decline");
+            for (const auto& [id,row] : host().turn()->pendingTrade()->responses)
+                check(row.status == PlayerTradeStatus::Waiting,"Revision resets all rows without automatic declines");
+            dock(first,first.turnPanel.editOffer_);
+            dock(first,first.turnPanel.clearTrade_);
+            dock(first,first.turnPanel.requests_[2]);
+            card(first,0);
+            commit(first,first.turnPanel.sendOffer_);
+            commit(first,first.turnPanel.closeOffer_);
+            check(host().turn()->pendingTrade()->responses.at(ids[0]).status == PlayerTradeStatus::Withdrawn,
+                "Withdraw leaves other players' decisions open");
+            commit(pilot,panel.closeOffer_);
+            commit(pilot,panel.action_);
+            auto& second = owner(host().turn()->pilot2());
+            card(second,2);
+            check(second.turnPanel.supplySelected_ && !second.turnPanel.sendOffer_.isVisible()
+                && !second.turnPanel.tabs_[TurnPanel::playersTab].isVisible(),"Pilot 2 card opens only Supply");
+            save(second,"supply");
+        }
+    }
+
     void run()
     {
         setup();
@@ -361,9 +523,9 @@ struct GameBoardIntegrationTest
 int main(int argc, char** argv)
 try
 {
-    check(argc == 3,"Expected player count and output directory");
+    check(argc == 3 || argc == 4,"Expected player count and output directory");
     GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2]);
-    try { test.run(); }
+    try { if (argc == 4) test.broadcast(); else test.run(); }
     catch (...)
     {
         if (test.host().colonyDraft()) test.trace.report(*test.host().colonyDraft(),test.host().turn() ? &*test.host().turn() : nullptr);

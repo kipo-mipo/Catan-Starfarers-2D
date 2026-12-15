@@ -390,8 +390,8 @@ int main(int argc, char** argv)
                 const auto revision = host.colonyDraft()->revision();
                 TurnRequest request{action};
                 const auto& pending = actor->turn()->pendingTrade();
-                if (pending) request.playerTrade = PlayerTradeRequest{0, pending->tradeId, pending->version, terms};
-                else request.playerTrade = PlayerTradeRequest{second, 0, 0, terms};
+                if (pending) request.playerTrade = pending->intent(action == TurnAction::FinalizePlayerTrade ? second : sender, terms);
+                else request.playerTrade = PlayerTradeRequest{0, 0, 0, terms};
                 check(actor->requestTurnAction(request), "Six-player trade request");
                 synchronizeTurn(revision + 1);
             };
@@ -407,7 +407,13 @@ int main(int argc, char** argv)
             for (int pass = 0; pass < 2; ++pass)
             {
                 direct(first, TurnAction::ProposePlayerTrade, exchange);
+                for (auto* peer : active)
+                    check(peer->turn()->pendingTrade()->responses.size() == 5, "All five responses broadcast together");
                 direct(second, TurnAction::AcceptPlayerTrade);
+                const auto seats = host.colonyDraft()->order();
+                for (int id : seats)
+                    if (id != first && id != second) direct(id, TurnAction::RejectPlayerTrade);
+                check(host.turn()->pendingTrade()->responses.at(second).agreed(), "Declines preserve Pilot 2's acceptance");
                 direct(first, TurnAction::FinalizePlayerTrade);
                 std::swap(exchange.offeredByActive, exchange.requestedFromPartner);
             }

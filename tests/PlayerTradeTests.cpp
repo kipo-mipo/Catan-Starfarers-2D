@@ -58,10 +58,10 @@ std::uint32_t seedFor(int total)
     }
 }
 
-TurnRequest propose(int partner, PlayerTradeTerms terms)
+TurnRequest propose(PlayerTradeTerms terms, int forged = 0)
 {
     TurnRequest request{TurnAction::ProposePlayerTrade};
-    request.playerTrade = PlayerTradeRequest{partner, 0, 0, terms};
+    request.playerTrade = PlayerTradeRequest{forged, 0, 0, terms};
     return request;
 }
 
@@ -76,11 +76,12 @@ void exercise(const board::BoardDefinition& board, const ResolvedMatchSetup& set
     MatchTurnController turn(state, seedFor(6), reserve.supply());
     const int active = turn.pilot1(), partner = turn.pilot2() ? turn.pilot2() : 1;
     const PlayerTradeTerms original{{2}, {0,1}}, alternative{{1,0,1,0,1}, {0,1,0,1}};
-    const auto offer = propose(partner, original);
-    const auto reply = [&](TurnAction action, PlayerTradeTerms terms = {}) {
+    const auto offer = propose(original);
+    const auto reply = [&](TurnAction action, PlayerTradeTerms terms = {}, int id = 0) {
         const auto& open = turn.pendingTrade().value();
         TurnRequest request{action};
-        request.playerTrade = PlayerTradeRequest{0, open.tradeId, open.version, terms};
+        request.playerTrade = open.intent(action == TurnAction::RevisePlayerTrade || action == TurnAction::CancelPlayerTrade
+            ? 0 : id ? id : partner, terms);
         return request;
     };
     const auto act = [&](int sender, const TurnRequest& request, bool ok = true) {
@@ -133,20 +134,47 @@ void exercise(const board::BoardDefinition& board, const ResolvedMatchSetup& set
     act(active, {TurnAction::Roll});
     const auto start = turn;
     const auto initial = state;
-    act(active, propose(active, original), false);
-    act(active, propose(7, original), false);
-    if (count < 6) act(active, propose(6, original), false);
+    act(active, propose(original, active), false);
+    act(active, propose(original, 7), false);
+    if (count < 6) act(active, propose(original, 6), false);
     act(partner, offer, false);
     for (int n : {0, -1, 21, 29, INT_MAX})
-        act(active, propose(partner, {{n}, {0,1}}), false);
-    act(active, propose(partner, {{1}, {}}), false);
-    act(active, propose(partner, {{1}, {1}}), false);
-    act(active, propose(partner, {{1}, {0,20}}));
+        act(active, propose({{n}, {0,1}}), false);
+    act(active, propose({{1}, {}}), false);
+    act(active, propose({{1}, {1}}), false);
+    act(active, propose({{1}, {0,20}}));
     act(partner, reply(TurnAction::AcceptPlayerTrade), false);
     act(partner, reply(TurnAction::CounterPlayerTrade, {{2}, {0,20}}), false);
+    act(partner, reply(TurnAction::CounterPlayerTrade, alternative));
+    act(partner, reply(TurnAction::WithdrawPlayerTrade));
     act(partner, reply(TurnAction::RejectPlayerTrade));
+    check(turn.pendingTrade()->responses.at(partner).status == PlayerTradeStatus::Declined, "Decline only affects this row");
+    act(active, reply(TurnAction::CancelPlayerTrade));
     act(active, offer);
     act(active, offer, false);
+    check(turn.pendingTrade()->responses.size() == count - 1, "One row per opponent");
+    if (count == 4)
+    {
+        // The waiting rows on the wire are (roster ID, terms revision, Waiting).
+        const auto v = std::to_string(turn.pendingTrade()->version);
+        const auto rows = " 3 1 " + v + " 0 3 " + v + " 0 4 " + v + " 0";
+        const auto malformed = [&](const std::string& replacement) {
+            auto data = wire(turn);
+            const auto at = data.find(rows,data.find(" TRADES "));
+            check(at != std::string::npos,"Locate waiting rows");
+            data.replace(at,rows.size(),replacement);
+            std::istringstream packet(data);
+            try { MatchTurnController::read(packet,state); }
+            catch (const std::exception&) { return true; }
+            return false;
+        };
+        for (int id : {0,2,3,5,7})
+            check(malformed(" 3 " + std::to_string(id) + rows.substr(4)), "Reject missing, self, duplicate or absent responder");
+        check(malformed(" 9999999" + rows.substr(2)), "Bound response count");
+        check(malformed(rows.substr(0,rows.size()-1) + "9"), "Unknown response status");
+        check(malformed(rows.substr(0,rows.size()-1) + "1"), "Acceptance cannot precede a response revision");
+        check(malformed(rows.substr(0,rows.size()-1) + "2"), "Missing counteroffer payload");
+    }
     const auto stale = reply(TurnAction::AcceptPlayerTrade);
     act(active, stale, false);
     act(active, reply(TurnAction::FinalizePlayerTrade), false);
@@ -155,7 +183,17 @@ void exercise(const board::BoardDefinition& board, const ResolvedMatchSetup& set
         act(3, stale, false);
         act(3, reply(TurnAction::CounterPlayerTrade, alternative), false);
         act(3, reply(TurnAction::FinalizePlayerTrade), false);
-        check(!LocalActionContext::query(state, &turn, 3, false).respondTrade, "Third party read-only");
+        check(LocalActionContext::query(state, &turn, 3, false).respondTrade, "Third player has independent controls");
+        act(3, reply(TurnAction::CounterPlayerTrade, alternative, 3));
+        const auto staleCounter = reply(TurnAction::FinalizePlayerTrade, {}, 3);
+        act(3, reply(TurnAction::CounterPlayerTrade, {{1},{0,0,1}}, 3));
+        act(active, staleCounter, false);
+        if (count >= 4)
+        {
+            const int other = partner == 4 ? 1 : 4;
+            act(other, reply(TurnAction::CounterPlayerTrade, {{1},{0,0,0,1}}, other));
+            check(turn.pendingTrade()->responses.at(3).counter->requestedFromPartner[2] == 1, "Independent counters");
+        }
     }
     check(LocalActionContext::query(state, &turn, partner, false).respondTrade, "Off-turn control");
     check(!LocalActionContext::query(state, &turn, partner, true).respondTrade, "No duplicate submission");
@@ -163,11 +201,16 @@ void exercise(const board::BoardDefinition& board, const ResolvedMatchSetup& set
     const auto oldFinalize = reply(TurnAction::FinalizePlayerTrade);
     act(partner, oldFinalize, false);
     act(active, reply(TurnAction::RevisePlayerTrade, alternative));
+    for (const auto& [id, row] : turn.pendingTrade()->responses)
+        check(!row.counter && row.status == PlayerTradeStatus::Waiting, "Revision resets every response");
     act(active, oldFinalize, false);
     act(partner, stale, false);
     act(active, reply(TurnAction::FinalizePlayerTrade), false);
     act(partner, reply(TurnAction::AcceptPlayerTrade));
+    const auto revoked = reply(TurnAction::FinalizePlayerTrade);
     act(partner, reply(TurnAction::WithdrawPlayerTrade));
+    act(active, revoked, false);
+    act(active, reply(TurnAction::CancelPlayerTrade));
     act(active, offer);
     act(partner, stale, false);
     act(partner, reply(TurnAction::CounterPlayerTrade, alternative));
@@ -179,7 +222,7 @@ void exercise(const board::BoardDefinition& board, const ResolvedMatchSetup& set
     const auto committedState = state;
     act(active, finalize, false);
     act(partner, withdraw, false);
-    act(active, propose(partner, {alternative.requestedFromPartner, alternative.offeredByActive}));
+    act(active, propose({alternative.requestedFromPartner, alternative.offeredByActive}));
     if (count == 2)
     {
         // Mutate a retained entry without changing the net transfers or hand sizes.
@@ -209,17 +252,32 @@ void exercise(const board::BoardDefinition& board, const ResolvedMatchSetup& set
     act(active, reply(TurnAction::FinalizePlayerTrade));
     act(active, offer);
     const auto canceled = reply(TurnAction::FinalizePlayerTrade);
+    const auto lateReply = reply(TurnAction::AcceptPlayerTrade);
     act(active, reply(TurnAction::CancelPlayerTrade));
     act(active, canceled, false);
+    act(partner, lateReply, false);
     // Repeated even swaps exceed both the recent history and old inventory bound.
     const int repeats = count == 2 ? 104 : 2;
     for (int i = 0; i < repeats; ++i)
     {
         PlayerTradeTerms terms{{1}, {0,0,0,0,1}};
         if (i % 2) std::swap(terms.offeredByActive, terms.requestedFromPartner);
-        act(active, propose(partner, terms));
-        act(partner, reply(TurnAction::AcceptPlayerTrade));
-        act(active, reply(TurnAction::FinalizePlayerTrade));
+        act(active, propose(terms));
+        const auto beforeResponses = turn;
+        const auto beforePayment = state;
+        const auto accept = reply(TurnAction::AcceptPlayerTrade);
+        const auto seats = state.order();
+        for (int id : seats)
+            if (id != active && id != partner)
+                act(id, reply(id == 3 ? TurnAction::AcceptPlayerTrade : TurnAction::RejectPlayerTrade, {}, id));
+        act(partner, accept); // Created before unrelated decisions.
+        check(turn.extends(beforeResponses, state, beforePayment), "Recover multiple skipped responses");
+        const auto confirm = reply(TurnAction::FinalizePlayerTrade);
+        act(active, confirm);
+        act(active, confirm, false);
+        check(turn.recentTrades().back().agreement.partner == partner, "Selected acceptance wins");
+        for (int id : state.order())
+            if (id != active && id != partner) check(*state.privateHand(id) == *beforePayment.privateHand(id), "Unselected player unchanged");
     }
     check(turn.extends(start, state, initial) && turn.playerTradeCount() == repeats + 2
         && turn.recentTrades().size() <= 12, "Recover bounded history after skipped trades");
@@ -229,23 +287,23 @@ void exercise(const board::BoardDefinition& board, const ResolvedMatchSetup& set
         "Reject rewritten same-size private hand");
 
     const int ore = state.privateHand(active)->at(0);
-    act(active, propose(partner, {{ore}, {0,1}}));
+    act(active, propose({{ore}, {0,1}}));
     act(partner, reply(TurnAction::AcceptPlayerTrade));
     TurnRequest purchase{TurnAction::BuyMothershipUpgrade};
     purchase.upgrade = ShipUpgrade::Freightpod;
     act(active, purchase);
     act(active, reply(TurnAction::FinalizePlayerTrade), false);
     act(active, reply(TurnAction::CancelPlayerTrade));
-    act(active, propose(partner, {{0,1}, {1}}));
+    act(active, propose({{0,1}, {1}}));
     act(partner, reply(TurnAction::AcceptPlayerTrade));
     act(active, reply(TurnAction::FinalizePlayerTrade));
-    act(active, propose(partner, {{0,1}, {1}}));
+    act(active, propose({{0,1}, {1}}));
     act(active, {TurnAction::FinishTradeAndBuild});
     check(!turn.pendingTrade(), "Finish cancels ignored offer");
     if (count >= 5)
     {
         check(turn.decisionPlayer() == partner && !LocalActionContext::query(state, &turn, partner, false).offerTrade, "Pilot 2 supply only");
-        act(partner, propose(active, original), false);
+        act(partner, offer, false);
         act(partner, finalize, false);
         TurnRequest supply{TurnAction::TradeWithSupply};
         supply.trade = SupplyTrade{ResourceCard::Goods, ResourceCard::Ore};
@@ -270,7 +328,7 @@ void victory(const board::BoardDefinition& board, const ResolvedMatchSetup& setu
         std::string error;
         return turn.apply(request, turn.pilot1(), state, reserve, topology, setup, error);
     };
-    const auto offer = propose(1, {{1}, {0,1}});
+    const auto offer = propose({{1}, {0,1}});
     check(act({TurnAction::Roll}), "Production before winning purchase");
     const auto rolled = turn;
     const auto afterRoll = state;

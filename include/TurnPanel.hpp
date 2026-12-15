@@ -12,6 +12,10 @@ public:
     LocalActionContext context(const LanLobby&) const;
     ResourceHand emphasizedResources(const LanLobby&) const;
     void update(const LanLobby&);
+    void selectResource(const LanLobby&, int index, bool remove);
+    bool drafting() const { return !cardsView_ && tradeView_ == playersTab && editingTrade_; }
+    bool showingResponses(const LanLobby&) const;
+    void dismissTrade(const LanLobby&);
     void handleEvent(const SDL_Event&, LanLobby&);
     void render(SDL_Renderer*, const LanLobby&) const;
     bool selectingSpaceports(const LanLobby&) const;
@@ -83,15 +87,18 @@ private:
     bool enabled_ = false;
     int tradeView_ = 0; // Supply, upgrades, ships, production report, Spaceports, Players.
     static constexpr int playersTab = 5;
-    int partner_ = 0;
-    std::uint64_t displayedVersion_ = 0;
-    bool editingTrade_ = false;
+    std::uint64_t displayedVersion_ = 0, localResponse_ = 0, reviewVersion_ = 0;
+    int reviewing_ = 0;
+    bool editingTrade_ = false, supplySelected_ = false;
     PlayerTradeTerms draftTerms_{};
-    Button nextPartner_{{238, 450, 114, 24}, "Change"};
-    Button sendOffer_{{0, 605, 134, 27}, "Send Offer"};
-    Button editOffer_{{139, 605, 114, 27}, "Revise"};
-    Button closeOffer_{{259, 605, 93, 27}, "Cancel"};
-    std::vector<Button> amounts_;
+    Button sendOffer_{{0, 605, 112, 29}, "Offer Trade"};
+    Button editOffer_{{118, 605, 116, 29}, "Revise"};
+    Button closeOffer_{{240, 605, 112, 29}, "Cancel Offer"};
+    Button dismiss_{{280, 450, 72, 24}, "Close"};
+    Button clearTrade_{{118, 605, 116, 29}, "Clear Selection"};
+    std::vector<Button> responses_;
+    void editTerms(const LanLobby&);
+    void adjustQuantity(const LanLobby&, int index, bool give, bool remove);
     void updatePlayerTrade(const LanLobby&, const LocalActionContext&);
     bool handlePlayerTrade(const SDL_Event&, LanLobby&);
     void renderPlayerTrade(SDL_Renderer*, const LanLobby&) const;
@@ -104,7 +111,7 @@ private:
     std::string buildRejection(const LanLobby&) const;
     ResourceCard offered_ = ResourceCard::Ore, requested_ = ResourceCard::Food;
     std::vector<Button> tabs_, offers_, requests_, upgrades_;
-    Button trade_{{0, 595, 352, 30}, "Confirm Trade"};
+    Button trade_{{0, 605, 352, 29}, "Confirm Trade"};
     std::optional<TurnRequest> feedbackRequest_;
     std::uint64_t feedbackRevision_ = 0;
     std::string feedback_;

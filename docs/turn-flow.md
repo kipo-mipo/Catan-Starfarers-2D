@@ -1,8 +1,8 @@
 # Multiplayer turn flow
 
-## CSF21
+## CSF22
 
-All peers need CSF21 for discovery and TCP. The earlier wire descriptions
+All peers need CSF22 for discovery and TCP. The earlier wire descriptions
 below are historical. See [construction](ship-construction.md), [Flight](flight.md),
 [encounters](encounters.md), [special planets](special-planets.md),
 [Friendship Cards](friendship-cards.md) and [discovery](discovery.md).
@@ -17,9 +17,9 @@ HAND carries the recipient's private hand, reserve draw and action acknowledgmen
 
 Clients require the matching public VIEW before validating TURN, even when
 discovery has not changed. A late VIEW could previously bypass validation
-against the staged TURN. A second TURN cannot replace a staged one. The host
-already sends these messages in order, so the CSF21 format is unchanged.
-Use updated builds on every peer for the corrected snapshot checks.
+against the staged TURN. A second TURN cannot replace a staged one. CSF22 preserves
+that ordering and changes the trade request and TURN payloads. Earlier builds
+cannot discover or join a CSF22 match.
 
 ## Game Over
 
@@ -60,53 +60,72 @@ their own opportunity.
 
 ## Player trading
 
-In Trade & Build, open **Players** beside the supply totals. Use **Change**
-to cycle through partners when there are more than two players. Set each
-quantity using the two columns and choose **Send Offer**. Each side must
-contribute a nonempty bundle, and the two bundles must differ. There is no
-exchange rate or Merchant discount. Counts use Ore, Fuel, Carbon, Food, Goods
-in that order. Each resource has 20 physical cards for 2–4 players or 28 for 5–6.
+Pilot 1 clicks cards in their hand to compose one public offer during
+Trade & Build. Each side contributes a different nonempty bundle. Every
+opponent, including Pilot 2, gets a separate response. The offer stays open
+even if everyone declines. No other pair may initiate a negotiation. Pilot 2
+can only use the supply during their own Trade & Build opportunity.
 
-The partner sees the columns from their own perspective. **Accept** agrees to
-the current terms. **Counteroffer** edits the terms and **Send Counter** agrees
-to the new ones. **Decline**, **Withdraw** and **Cancel** close the offer.
-**Revise** keeps the partner and requires fresh agreement. Only the active
-trader can press **Finalize Trade**. All players can inspect the public terms.
-In a 5–6 player match Pilot 2 can answer Pilot 1's offer, then has a supply-only
-opportunity of their own. See the 2019 rulebook p. 5 and the extension p. 6.
+The host checks the initiating hand on proposal and revision. Accepting
+checks the responding hand against the original request. A counter checks
+only what its author promises to give, even if they cannot afford the original.
+The host never sends private affordability or automatic declines. Declines
+and withdrawals change one response. The author can replace a counter or
+withdraw an agreement. Revising the original resets everyone to Waiting.
 
-The host checks each proposer’s own payment, checks the partner on acceptance
-and checks both private hands on finalization. Only a successful finalization
-changes cards. Purchases, supply exchanges and eligible card abilities remain
-available while negotiating. Revise or cancel if an intervening purchase makes
-the agreed payment unaffordable. Finishing the opportunity or winning cancels
-any outstanding offer. A disconnect still resets the match for everyone.
+Acceptance and counters transfer nothing. Only the initiator can choose one
+accepted response or reviewed counter. The host rechecks both hands, commits
+both transfers and public sizes together, records one receipt and closes
+the entire negotiation. Other hands, supply, reserve and RNG stay unchanged.
+Purchases, supply trades and eligible card abilities can still occur during
+negotiation. If the payment is no longer available, revise, cancel or regain
+the cards. Finishing the opportunity, victory or ending the match clears
+the offer. [HUD controls](ui-art-milestone-1.md#resource-cards-and-trading)
+include local dismissal and reopening.
 
-### CSF21 messages and validation
+### CSF22 messages and validation
 
-All UDP discovery and TCP messages use CSF21. Each TURN_ACTION keeps the
-match ID, expected revision and increasing per-connection action ID. The host
-derives the sender from the socket. The eight new action values append these
-fields after the existing request data.
+UDP discovery and TCP use CSF22. TURN_ACTION retains the match ID, expected
+global revision and increasing per-connection action ID. The host derives
+the sender from the socket. A response must name that sender. Finalization
+must come from the initiator and name a different, eligible responder.
 
-| Action | Payload |
-| --- | --- |
-| ProposePlayerTrade (18) | Partner roster ID and both five-count bundles |
-| AcceptPlayerTrade (19), RejectPlayerTrade (20) | Trade ID and version |
-| CounterPlayerTrade (21), RevisePlayerTrade (22) | Trade ID, version and both bundles |
-| WithdrawPlayerTrade (23), CancelPlayerTrade (24), FinalizePlayerTrade (25) | Trade ID and version |
+| Action | Additional payload, in order |
+|---|---|
+| ProposePlayerTrade (18) | Both bundles |
+| AcceptPlayerTrade (19), RejectPlayerTrade (20) | Offer ID, terms version, responder ID, response version |
+| CounterPlayerTrade (21) | Offer ID, terms version, responder ID, response version, both bundles |
+| RevisePlayerTrade (22) | Offer ID, terms version, both bundles |
+| WithdrawPlayerTrade (23), FinalizePlayerTrade (25) | Offer ID, terms version, responder ID, response version |
+| CancelPlayerTrade (24) | Offer ID, terms version |
 
-The proposal revision is the stable trade ID. Its latest decision revision is
-the version. The active trader's outgoing bundle always goes first on the wire.
-After finalization, the same ID cannot target a new negotiation. The host
-commits both hands and both public counts at one revision, without touching
-the supply, reserve deck or random streams.
+Each bundle lists Ore, Fuel, Carbon, Food and Goods. The initiator's payment
+comes first, even on a counter. The sum for each type across both sides
+cannot exceed 20 cards for 2–4 players or 28 for 5–6.
+
+The proposal revision is the stable offer ID. The terms version is the
+proposal or last revision of the original. A pending offer contains those
+two revisions, initiating roster ID, both bundles, a count and exactly one
+row per other roster ID (1–5 rows). Each row carries a roster ID, response
+revision and status. Waiting (0) uses the terms version. Accepted (1),
+Countered (2), Declined (3) and Withdrawn (4) use distinct later revisions.
+Only Countered appends two bundles. Responses never alter the terms version
+or a different row. Finalization matches all four identifiers, so an old
+confirmation cannot execute a replacement counter.
+
+The reader rejects extra or missing rows, duplicate IDs, invalid status,
+quantities, participants, phase, pilot and revision conflicts. It checks
+the minimum actions required for observed changes and rejects rewritten
+rows at the same revision. Global stale-request checks still apply when
+two peers respond together. After the matching rejection, review the
+latest snapshot and retry. There is no automatic resubmission.
 
 TURN appends a TRADES section with cumulative and current-turn action counts,
 a lifetime completion count, this turn's per-partner sent/received totals,
 up to twelve completed agreements, one optional open negotiation and the
-last explicit closure reason. Each receipt contains the turn, participating
-IDs, public sizes before the deal, declared terms, decision and revisions.
+last explicit cancellation marker. Each receipt contains the turn, participating
+IDs, public sizes before the deal, agreed terms, decision, offer ID,
+terms version, selected response version and finalization revision.
 The totals mirror Pilot 1's transfers, so a card given by one side is always
 received by the other. The reader checks the retained history against the
 roster, pilot order, revision boundaries and totals. Overlapping receipts
@@ -118,7 +137,9 @@ DRAFT, VIEW, TURN and the recipient's HAND commit together. HAND ends with
 the last action ID processed for this connection. An unrelated revision
 cannot release a pending button. A matching rejection also ends the wait.
 The client verifies exact local payments when replaying retained deals and
-uses net transfers across larger gaps. Private draws remain recipient-only.
+uses net transfers across larger gaps. When a new promise arrives at its own
+revision, the recipient also verifies their own payment against HAND.
+Private draws remain recipient-only.
 
 ## Production and inventory
 
@@ -205,7 +226,7 @@ discarding. There are no client-supplied dice fields. Socket identity determines
 the sender. Duplicate action IDs, stale revisions, old matches, wrong actors,
 invalid choices and malformed packets are rejected.
 
-Every CSF21 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
+Every CSF22 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
 `HAND`, all for one match/revision. `TURN` contains bounded public phase, pilot
 stage, dice, supply, discard progress and report fields in frozen roster order;
 pilot IDs and VP are derived from the immutable roster and public pieces/fame.
@@ -220,15 +241,11 @@ some hidden resource information; this is inherent in publishing exact counts.
 
 ## Interface and scope
 
-The setup area becomes a turn panel with numeric dice, RGB player labels, public
-hand sizes/VP, the local hand, discard selectors and steal-target buttons. The
-production report remains accessible through Trade & Build and Flight; long reports
-scroll in the left panel. During Trade & Build, the lower area has Supply,
-Upgrades, Ships, Report and Spaceports tabs. The upper area retains the local hand, all public
-hand counts, equipment (B: boosters, C: cannons, F: freight pods), pilot/actor,
-dice, Finish Trade & Build, and ordinary supply. The supply tab has five choices
-for each direction, an automatic rate, affordability/availability counts and a
-separate Confirm Trade button. The upgrade tab shows costs, owned counts/caps,
+The dock contains dice, turn instructions and phase controls. The top strip
+shows the roster and public hand sizes. The local hand stays at the bottom.
+During Trade & Build, Players, Supply, Upgrades, Ships, Report and Spaceports
+share the dock. Supply shows both directions, the actual exchange rate,
+availability and a separate Confirm Trade button. The upgrade tab shows costs, owned counts/caps,
 and individual purchase buttons. A single bounded feedback message reports the
 last local accepted transaction. Rejections use the existing error line.
 Selections never spend cards. Inactive, pending, unaffordable, identical-resource,
@@ -239,7 +256,7 @@ Finish Trade & Build ends the current pilot's opportunity. Flight offers Shake
 Mothership, mandatory encounter decisions when black appears, local route planning,
 Confirm Movement and Finish Flight. The board still supports inspection, pan
 and zoom. Fit Board, Leave Lobby and Quit move to
-the bottom left during turns. Reapplying unchanged button bounds preserves a
+the bottom of the dock during turns. Reapplying unchanged button bounds preserves a
 mouse press across frames; actual layout changes cancel it.
 
 Disconnects and leaving clear the turn, reserve, private hands and pending
@@ -322,15 +339,21 @@ ctest --test-dir build -C Debug --output-on-failure
 `PlayerTradeTests` covers two through six players, consent, revision changes,
 rejections, winning and ordinary purchases during negotiation, direct card
 conservation and recovery across more trades than the receipt window holds.
-`LanLobbyTests` synchronizes Pilot 1 and Pilot 2 trades with four spectators.
+`LanLobbyTests` synchronizes Pilot 1 and Pilot 2 trades alongside four declines.
 `LanMatchProtocolTests` checks raw sender identity, stale responses, replay,
 pending acknowledgments and skipped deals. `GameBoardIntegrationTests` uses
 two headless Game instances to exchange two Ore for one Fuel, buy a booster,
 counter, cancel and continue into construction and Flight.
 
-For a manual check, launch matching CSF21 builds with F5 and F7. Complete setup,
-then send an affordable offer from **Players**. Confirm the partner sees the
-columns reversed. Accept and verify both hands stay unchanged until the active
+`BroadcastLAN4` exercises two acceptances and a decline for two Ore against
+one Carbon. `BroadcastLAN6` adds a counter, a waiting player, compact rendering,
+two requests racing at one revision, rejection recovery, revised terms,
+a counter to an unaffordable offer, withdrawal and Pilot 2 supply mode.
+Both use real loopback sockets and SDL mouse events.
+
+For a manual check, launch matching CSF22 builds with F5 and F7. Complete setup,
+then click a resource and send an affordable offer. Check the reversed
+perspective on the receiving screen. Accept and verify both hands stay unchanged until the active
 player finalizes. Repeat with a counteroffer, then with an ignored offer and
 **Finish Trade & Build**. In a five- or six-player game, ask Pilot 2 to accept
 during Pilot 1's opportunity, then verify only the supply is available for

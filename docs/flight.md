@@ -3,7 +3,7 @@
 ## Replaying Flight after an equipment loss
 
 An encounter can remove a Booster after a ship has moved or retired. Its
-earlier arrival keeps the speed it had at the time. CSF21 checks the latest
+earlier arrival keeps the speed it had at the time. CSF22 checks the latest
 Flight against the recorded movements and bonuses. Older arrivals use the
 physical cap, recorded losses, elapsed turns and Scientist cards held at
 arrival. Newly observed moves cannot use losses that predate the prior

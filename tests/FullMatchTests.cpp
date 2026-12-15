@@ -70,7 +70,7 @@ struct Coverage
     {
         actions.insert(a);
         if (a == Action::AcceptPlayerTrade && t.pilot2() && t.pendingTrade())
-            secondPilotAccepted |= t.pendingTrade()->active == t.pilot1() && t.pendingTrade()->partner == t.pilot2();
+            secondPilotAccepted |= t.pendingTrade()->active == t.pilot1() && t.pendingTrade()->responses.at(t.pilot2()).status == PlayerTradeStatus::Accepted;
         const auto& e = t.encounter();
         if (e.complete && t.pilot2())
         {
@@ -164,7 +164,7 @@ struct Match
             if (id == t.pilot2() && t.turnNumber() == 1)
             {
                 TurnRequest offer{Action::ProposePlayerTrade};
-                offer.playerTrade = PlayerTradeRequest{t.pilot1(),0,0,{{1},{0,1}}};
+                offer.playerTrade = PlayerTradeRequest{0,0,0,{{1},{0,1}}};
                 reject(id,offer,"unavailable");
             }
             if (!coverage.rejected.contains(Action::BuyMothershipUpgrade))
@@ -182,8 +182,9 @@ struct Match
         if (next.action == Action::FinalizePlayerTrade)
         {
             TurnRequest stale{Action::AcceptPlayerTrade};
-            stale.playerTrade = PlayerTradeRequest{0,t.pendingTrade()->tradeId,t.pendingTrade()->tradeId};
-            reject(t.pendingTrade()->partner,stale);
+            stale.playerTrade = next.playerTrade;
+            stale.playerTrade->responseVersion = t.pendingTrade()->tradeId;
+            reject(stale.playerTrade->responder,stale);
         }
         if (next.action == Action::ClaimFriendshipCard)
         {

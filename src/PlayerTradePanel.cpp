@@ -1,22 +1,108 @@
 #include "TurnPanel.hpp"
+#include "GameHUD.hpp"
 #include "MatchUI.hpp"
+#include "SpaceArt.hpp"
 #include <algorithm>
 
 namespace
 {
+using namespace ui;
+using std::to_string;
+
 std::string playerName(const LanLobby& lobby, int id)
 {
-    for (const auto& player : lobby.roster())
-        if (player.id == id) return player.name.substr(0, 16);
-    return "Player " + std::to_string(id);
+    for (const auto& p : lobby.roster()) if (p.id == id) return p.name;
+    return "Player " + to_string(id);
 }
 
-// Editors and summaries share the same two columns. Only the partner sees
-// the reversed perspective. A spectator sees the two players' names.
-ResourceHand& column(PlayerTradeTerms& terms, bool partner, int side)
+SDL_Color playerColor(const LanLobby& lobby, int id)
 {
-    return (side == 0) != partner ? terms.offeredByActive : terms.requestedFromPartner;
+    for (const auto& p : lobby.roster()) if (p.id == id) return {p.color.r,p.color.g,p.color.b,255};
+    return muted;
 }
+
+// The wire and the draft always use Pilot 1's perspective.
+ResourceHand& bundle(PlayerTradeTerms& terms, bool recipient, bool give)
+{
+    return give != recipient ? terms.offeredByActive : terms.requestedFromPartner;
+}
+
+void direction(SDL_Renderer* r, float y, bool give)
+{
+    const auto color = give ? gold : cyan;
+    const float tip = y + (give ? 14 : 32);
+    const float step = give ? 1.f : -1.f;
+    fill(r,{7,y+14,2,19},color);
+    for (int i = 1; i <= 5; ++i)
+    {
+        fill(r,{7.f-i,tip+i*step,2,2},color);
+        fill(r,{7.f+i,tip+i*step,2,2},color);
+    }
+    text(r,{19,y+4,50,18},"YOU",14,muted);
+    text(r,{19,y+21,51,19},give ? "GIVE" : "RECEIVE",16,color);
+}
+}
+
+bool TurnPanel::showingResponses(const LanLobby& lobby) const
+{
+    return lobby.turn() && lobby.turn()->pendingTrade() && tradeView_ == playersTab && !friendshipPanel(lobby);
+}
+
+void TurnPanel::dismissTrade(const LanLobby& lobby)
+{
+    if (friendshipPanel(lobby) || lobby.turn()->phase() != TurnPhase::TradeAndBuild
+        || (tradeView_ != playersTab && tradeView_ != 0)) return;
+    tradeView_ = 3; // Return to the production report without canceling a live offer.
+    supplySelected_ = editingTrade_ = false;
+    reviewing_ = 0;
+    draftTerms_ = {};
+    cancelPresses();
+    update(lobby);
+}
+
+void TurnPanel::editTerms(const LanLobby& lobby)
+{
+    const auto& trade = lobby.turn()->pendingTrade();
+    const int local = lobby.localPlayerId();
+    editingTrade_ = true;
+    reviewing_ = 0;
+    draftTerms_ = trade ? trade->terms : PlayerTradeTerms{};
+    if (trade && trade->active != local && trade->responses.at(local).counter)
+        draftTerms_ = *trade->responses.at(local).counter;
+}
+
+void TurnPanel::adjustQuantity(const LanLobby& lobby, int index, bool give, bool remove)
+{
+    const auto& state = *lobby.colonyDraft();
+    const auto& trade = lobby.turn()->pendingTrade();
+    const int local = lobby.localPlayerId();
+    auto& count = bundle(draftTerms_, trade && trade->active != local, give)[index];
+    const int limit = give ? state.privateHand(local)->at(index) : PlayerTradeRules::limit(state.order().size());
+    count = std::clamp(count + (remove ? -1 : 1), 0, limit);
+}
+
+void TurnPanel::selectResource(const LanLobby& lobby, int index, bool remove)
+{
+    const auto actions = context(lobby);
+    if (actions.pending || friendshipPanel(lobby) || index < 0 || index >= 5) return;
+    const bool counter = drafting() && lobby.turn()->mayRespond(lobby.localPlayerId(), TurnAction::CounterPlayerTrade);
+    if (!actions.tradeAndBuild && !counter) return;
+    if (!lobby.colonyDraft()->privateHand(lobby.localPlayerId())->at(index)) return;
+    if (remove && !drafting()) return;
+    if (supplySelected_ || lobby.turn()->tradingPermission() == TradingPermission::SupplyOnly)
+    {
+        tradeView_ = 0;
+        supplySelected_ = true;
+        offered_ = static_cast<ResourceCard>(index);
+    }
+    else
+    {
+        tradeView_ = playersTab;
+        if (!editingTrade_) editTerms(lobby);
+        adjustQuantity(lobby,index,true,remove);
+    }
+    cancelPresses();
+    update(lobby);
 }
 
 void TurnPanel::updatePlayerTrade(const LanLobby& lobby, const LocalActionContext& actions)
@@ -25,109 +111,153 @@ void TurnPanel::updatePlayerTrade(const LanLobby& lobby, const LocalActionContex
     const auto& trade = turn.pendingTrade();
     const int local = lobby.localPlayerId();
     const auto& state = *lobby.colonyDraft();
-    const bool partner = trade && trade->partner == local;
-    const auto version = trade ? trade->version : 0;
-    tabs_[playersTab].setText(trade && tradeView_ != playersTab
-        ? (trade->agreed() ? "Agreed" : "Offer") : "Players");
-    if (version != displayedVersion_ || turn.phase() != TurnPhase::TradeAndBuild)
-    {
-        displayedVersion_ = version;
-        editingTrade_ = false;
-        draftTerms_ = trade ? trade->terms : PlayerTradeTerms{};
-        if (partner && !trade->agreed())
-        {
-            cardsView_ = false;
-            tradeView_ = playersTab;
-        }
-        if (turn.phase() != TurnPhase::TradeAndBuild) partner_ = 0;
-    }
-    if (!partner_)
-        for (int id : state.order()) if (id != local) { partner_ = id; break; }
-
-    const bool visible = tradeView_ == playersTab && !friendshipPanel(lobby) && !actions.pending;
-    const bool editing = visible && (actions.offerTrade || (editingTrade_ && (actions.manageTrade || actions.respondTrade)));
     const auto* hand = state.privateHand(local);
-    nextPartner_.setVisible(visible && actions.offerTrade && state.order().size() > 2);
-    for (int i = 0; i < 20; ++i)
+    const bool recipient = trade && trade->active != local;
+    const auto* mine = recipient ? &trade->responses.at(local) : nullptr;
+    const bool phase = turn.phase() == TurnPhase::TradeAndBuild;
+    const bool players = phase && turn.tradingPermission() == TradingPermission::SupplyAndPlayers;
+    const auto version = trade ? trade->version : 0;
+    if (!phase || !players || displayedVersion_ != version || localResponse_ != (mine ? mine->version : 0))
     {
-        const int row = i / 4, side = i % 4 / 2;
-        const int amount = column(draftTerms_, partner, side)[row];
-        const int maximum = side || !hand ? PlayerTradeRules::limit(state.order().size()) : (*hand)[row];
-        amounts_[i].setVisible(editing && (i % 2 ? amount < maximum : amount > 0));
+        if (recipient && displayedVersion_ != version && !cardsView_ && tradeView_ == 0)
+            tradeView_ = playersTab;
+        displayedVersion_ = version;
+        localResponse_ = mine ? mine->version : 0;
+        editingTrade_ = false;
+        reviewing_ = 0;
+        draftTerms_ = trade ? trade->terms : PlayerTradeTerms{};
+        if (!phase)
+        {
+            supplySelected_ = false;
+            offered_ = ResourceCard::Ore;
+            requested_ = ResourceCard::Food;
+        }
+        if (!players && tradeView_ == playersTab) tradeView_ = 0;
     }
-    const bool valid = editing && PlayerTradeRules::valid(draftTerms_, state.order().size())
-        && (!trade || draftTerms_ != trade->terms) && PlayerTradeRules::covers(*hand, column(draftTerms_, partner, 0));
-    const bool affordable = trade && hand && PlayerTradeRules::covers(*hand,
-        partner ? trade->terms.requestedFromPartner : trade->terms.offeredByActive);
-    sendOffer_.setVisible(valid || (visible && !editing && affordable && (actions.respondTrade || actions.finalizeTrade)));
-    sendOffer_.setText(editing ? (partner ? "Send Counter" : trade ? "Send Revision" : "Send Offer")
-        : partner ? "Accept" : "Finalize Trade");
-    editOffer_.setVisible(visible && (actions.manageTrade || actions.respondTrade));
-    editOffer_.setText(editing ? "Back" : partner ? "Counteroffer" : "Revise");
-    closeOffer_.setVisible(visible && (actions.manageTrade || actions.respondTrade || actions.withdrawTrade));
-    closeOffer_.setText(actions.withdrawTrade ? "Withdraw" : partner ? "Decline" : "Cancel");
+    if (reviewing_ && (!trade || trade->responses.at(reviewing_).version != reviewVersion_))
+        reviewing_ = 0;
+    if (actions.offerTrade && tradeView_ == playersTab && !editingTrade_) editTerms(lobby);
+    if (editingTrade_ && hand)
+    {
+        auto& give = bundle(draftTerms_,recipient,true);
+        for (int i = 0; i < 5; ++i) give[i] = std::min(give[i],(*hand)[i]);
+    }
+    const bool visible = phase && !friendshipPanel(lobby);
+    const bool panelOpen = visible && tradeView_ == playersTab;
+    const bool enabled = panelOpen && !actions.pending;
+    const bool supply = visible && tradeView_ == 0 && supplySelected_ && actions.tradeAndBuild;
+    const bool editing = enabled && editingTrade_;
+    const bool counter = turn.mayRespond(local,TurnAction::CounterPlayerTrade);
+    const bool valid = editing && hand && (actions.offerTrade || actions.manageTrade || counter)
+        && PlayerTradeRules::valid(draftTerms_, state.order().size())
+        && (!trade || draftTerms_ != trade->terms) && (!mine || mine->counter != draftTerms_)
+        && PlayerTradeRules::covers(*hand,bundle(draftTerms_,recipient,true));
+
+    tabs_[playersTab].setText(trade && !panelOpen ? (trade->agreed() ? "Players  /  Replies" : "Players  /  Offer") : "Players");
+    tabs_[playersTab].setPrimary(trade && !panelOpen);
+    dismiss_.setVisible(panelOpen || supply);
+    clearTrade_.setVisible(editing);
+    sendOffer_.setVisible(valid || (enabled && !editing && actions.respondTrade
+        && PlayerTradeRules::covers(*hand,trade->terms.requestedFromPartner)));
+    sendOffer_.setText(!editingTrade_ ? "Accept" : recipient ? "Send Counter" : trade ? "Send Revision" : "Offer Trade");
+    editOffer_.setVisible(enabled && !editing && (actions.manageTrade || counter));
+    editOffer_.setText(reviewing_ ? "Original Offer" : recipient ? (mine->counter ? "Replace" : "Counteroffer") : "Revise");
+    closeOffer_.setVisible(enabled && trade && (editing || actions.manageTrade || actions.withdrawTrade
+        || turn.mayRespond(local,TurnAction::RejectPlayerTrade)));
+    closeOffer_.setText(editing ? "Back" : !recipient ? "Cancel Offer" : actions.withdrawTrade ? "Withdraw" : "Decline");
+    std::size_t index = 0;
+    if (trade)
+        for (const auto& [id,row] : trade->responses)
+        {
+            auto& button = responses_[index++];
+            const bool review = row.counter && reviewing_ != id;
+            const bool covered = hand && PlayerTradeRules::covers(*hand,(row.counter ? *row.counter : trade->terms).offeredByActive);
+            button.setText(review ? "Review" : "Confirm Trade");
+            button.setPrimary(!review);
+            button.setVisible(enabled && actions.manageTrade && !editing && row.agreed()
+                && (!reviewing_ || reviewing_ == id) && (review || covered));
+        }
+    while (index < responses_.size()) responses_[index++].setVisible(false);
+    for (int i = 0; i < 5; ++i)
+    {
+        offers_[i].setVisible(editing || supply);
+        requests_[i].setVisible(editing || supply);
+    }
 }
 
 bool TurnPanel::handlePlayerTrade(const SDL_Event& event, LanLobby& lobby)
 {
-    if (friendshipPanel(lobby) || lobby.placementPending()) return false;
+    if (dismiss_.handleEvent(event)) { dismissTrade(lobby); return true; }
+    if (lobby.placementPending()) return false;
     const auto& trade = lobby.turn()->pendingTrade();
-    const bool partner = trade && trade->partner == lobby.localPlayerId();
-    if (nextPartner_.handleEvent(event))
-    {
-        const auto& order = lobby.colonyDraft()->order();
-        auto it = std::find(order.begin(), order.end(), partner_);
-        do {
-            if (it == order.end() || ++it == order.end()) it = order.begin();
-        } while (*it == lobby.localPlayerId());
-        partner_ = *it;
-    }
+    const int local = lobby.localPlayerId();
+    const bool recipient = trade && trade->active != local;
+    const auto send = [&](TurnAction action, int id = 0, PlayerTradeTerms terms = {}) {
+        TurnRequest request{action};
+        request.playerTrade = trade ? trade->intent(id,terms) : PlayerTradeRequest{0,0,0,terms};
+        submit(request,lobby);
+    };
+    if (clearTrade_.handleEvent(event)) draftTerms_ = {};
     else if (editOffer_.handleEvent(event))
     {
-        editingTrade_ = !editingTrade_;
-        draftTerms_ = trade->terms;
+        if (reviewing_) reviewing_ = 0;
+        else editTerms(lobby);
     }
     else if (sendOffer_.handleEvent(event))
     {
-        TurnRequest request;
-        auto& intent = request.playerTrade.emplace();
-        if (!trade)
-        {
-            request.action = TurnAction::ProposePlayerTrade;
-            intent.partner = partner_;
-            intent.terms = draftTerms_;
-        }
-        else
-        {
-            intent.tradeId = trade->tradeId;
-            intent.version = displayedVersion_;
-            if (editingTrade_)
-            {
-                request.action = partner ? TurnAction::CounterPlayerTrade : TurnAction::RevisePlayerTrade;
-                intent.terms = draftTerms_;
-            }
-            else request.action = partner ? TurnAction::AcceptPlayerTrade : TurnAction::FinalizePlayerTrade;
-        }
-        submit(request, lobby);
+        if (!trade) send(TurnAction::ProposePlayerTrade,0,draftTerms_);
+        else if (editingTrade_) send(recipient ? TurnAction::CounterPlayerTrade : TurnAction::RevisePlayerTrade,
+            recipient ? local : 0,draftTerms_);
+        else send(TurnAction::AcceptPlayerTrade,local);
         return true;
     }
     else if (closeOffer_.handleEvent(event))
     {
-        TurnRequest request{!partner ? TurnAction::CancelPlayerTrade
-            : trade->agreed() ? TurnAction::WithdrawPlayerTrade : TurnAction::RejectPlayerTrade};
-        request.playerTrade = PlayerTradeRequest{0, trade->tradeId, displayedVersion_};
-        submit(request, lobby);
-        return true;
+        if (editingTrade_) editingTrade_ = false;
+        else
+        {
+            if (!recipient) send(TurnAction::CancelPlayerTrade);
+            else send(trade->responses.at(local).agreed() ? TurnAction::WithdrawPlayerTrade : TurnAction::RejectPlayerTrade,local);
+            return true;
+        }
     }
     else
     {
-        for (int i = 0; i < 20; ++i)
-            if (amounts_[i].handleEvent(event))
+        if (trade)
+        {
+            int index = 0;
+            for (const auto& [id,row] : trade->responses)
+                if (responses_[index++].handleEvent(event))
+                {
+                    if (row.counter && reviewing_ != id)
+                    {
+                        reviewing_ = id;
+                        reviewVersion_ = row.version;
+                        cancelPresses();
+                        update(lobby);
+                    }
+                    else send(TurnAction::FinalizePlayerTrade,id);
+                    return true;
+                }
+        }
+        // Reuse Button's press / release and resize cancellation for both directions.
+        auto click = event;
+        const bool right = (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+            && event.button.button == SDL_BUTTON_RIGHT;
+        if (right && drafting()) click.button.button = SDL_BUTTON_LEFT;
+        for (int i = 0; i < 5; ++i)
+        {
+            const bool give = offers_[i].handleEvent(click);
+            if (!give && !requests_[i].handleEvent(click)) continue;
+            if (tradeView_ == 0)
             {
-                column(draftTerms_, partner, i % 4 / 2)[i / 4] += i % 2 ? 1 : -1;
-                update(lobby);
-                return true;
+                supplySelected_ = true;
+                (give ? offered_ : requested_) = static_cast<ResourceCard>(i);
             }
+            else adjustQuantity(lobby,i,give,right);
+            update(lobby);
+            return true;
+        }
         return false;
     }
     cancelPresses();
@@ -135,64 +265,142 @@ bool TurnPanel::handlePlayerTrade(const SDL_Event& event, LanLobby& lobby)
     return true;
 }
 
-void TurnPanel::renderPlayerTrade(SDL_Renderer* renderer, const LanLobby& lobby) const
+void TurnPanel::renderPlayerTrade(SDL_Renderer* r, const LanLobby& lobby) const
 {
     const auto& turn = *lobby.turn();
     const auto& trade = turn.pendingTrade();
+    const auto& state = *lobby.colonyDraft();
     const int local = lobby.localPlayerId();
-    const bool partner = trade && trade->partner == local;
-    const bool spectator = trade && !partner && trade->active != local;
-    const auto line = [&](float x, float y, const std::string& label) {
-        ui::detail(renderer,y,label,x,352-x);
-    };
-    if (!trade && !context(lobby).offerTrade)
+    const auto* hand = state.privateHand(local);
+    const bool supply = tradeView_ == 0;
+    const bool recipient = !supply && trade && trade->active != local;
+    const auto* mine = recipient ? &trade->responses.at(local) : nullptr;
+    const bool editing = drafting();
+    if (!trade && !supply && turn.decisionPlayer() != local)
     {
-        line(0, 458, lobby.placementPending() ? "Waiting for host confirmation..."
-            : turn.tradingPermission() == TradingPermission::SupplyOnly ? "Pilot 2 may trade with the supply only."
-            : "No open player trade.");
+        detail(r,458,"No open player trade.");
         int row = 0;
         for (auto it = turn.recentTrades().rbegin(); it != turn.recentTrades().rend() && row < 7; ++it)
-            line(0, 484.f + 19 * row++, "Trade " + std::to_string(it->revision) + "  "
-                + playerName(lobby, it->agreement.active) + " / " + playerName(lobby, it->agreement.partner));
+            detail(r,484.f + 19*row++,"Completed   /   " + playerName(lobby,it->agreement.active) + " + "
+                + playerName(lobby,it->agreement.partner));
+        dismiss_.render(r);
         return;
     }
-    std::string title;
-    if (!trade) title = "Partner   " + playerName(lobby, partner_) + "  #" + std::to_string(partner_);
-    else if (editingTrade_) title = partner ? "Edit counteroffer" : "Revise offer";
-    else if (spectator) title = trade->agreed() ? "Agreed. Awaiting finalization." : "Waiting for partner response.";
-    else if (partner)
+    if (supply && (!supplySelected_ || turn.decisionPlayer() != local))
     {
-        const auto active = playerName(lobby, trade->active);
-        title = !trade->agreed() ? "Trade offer from " + active
-            : (trade->status == PlayerTradeStatus::Countered ? "Counter sent. Waiting for " : "Agreed. Waiting for ") + active;
+        text(r,{0,455,352,24},"SUPPLY",16,cyan);
+        for (int i = 0; i < 5; ++i)
+        {
+            const auto type = static_cast<ResourceCard>(i);
+            const float y = 481.f+i*24;
+            art::resource(r,i,{0,y,23,23});
+            text(r,{30,y,128,23},resourceName(type),16);
+            text(r,{158,y,62,23},to_string(turn.supply()[i]),16,ink,Align::Right);
+            if (turn.decisionPlayer() == local)
+                text(r,{230,y,116,23},to_string(turn.tradeRate(state,local,type))+" for 1",16,muted,Align::Right);
+        }
+        if (turn.decisionPlayer() == local)
+            text(r,{0,610,352,22},"Select Supply to exchange cards at these rates.",16,muted);
+        return;
     }
-    else
+    if (showingResponses(lobby))
     {
-        const auto other = playerName(lobby, trade->partner);
-        title = !trade->agreed() ? "Waiting for " + other : other
-            + (trade->status == PlayerTradeStatus::Countered ? " proposed a counteroffer" : " accepted your offer");
+        box(r,{0,165,352,174});
+        text(r,{9,168,320,20},"TRADE RESPONSES",14,cyan);
+        int index = 0;
+        for (const auto& [id,row] : trade->responses)
+        {
+            const float y = 191.f + index*29;
+            const auto& button = responses_[index++];
+            const bool declined = row.status == PlayerTradeStatus::Declined;
+            const auto color = row.counter ? gold : row.agreed() ? cyan : declined ? SDL_Color{255,143,137,255} : muted;
+            const char* label = row.counter ? "<>  Counteroffer" : row.agreed() ? "+   Accepted"
+                : declined ? "x   Declined" : row.status == PlayerTradeStatus::Withdrawn ? "<   Withdrawn" : "...  Waiting";
+            if (reviewing_ == id || row.version == state.revision()) fill(r,{3,y,220,26},{29,53,75,255});
+            fill(r,{8,y+4,4,18},playerColor(lobby,id));
+            auto name = id == local ? "You" : playerName(lobby,id);
+            if (name.size() > 15) name = name.substr(0,10) + "... #" + to_string(id);
+            text(r,{18,y,103,26},name,16);
+            text(r,{124,y,102,26},label,16,color);
+            button.render(r);
+            if (!recipient && row.agreed() && !editing && !button.isVisible() && !lobby.placementPending()
+                && (!reviewing_ || reviewing_ == id))
+                text(r,{229,y,115,26},"Short of cards",14,gold,Align::Center);
+        }
     }
-    line(0, 456, title);
-    nextPartner_.render(renderer);
-    line(70, 475, spectator ? playerName(lobby, trade->active).substr(0, 12) + " gives" : "YOU GIVE");
-    line(228, 475, spectator ? playerName(lobby, trade->partner).substr(0, 12) + " gives" : "YOU RECEIVE");
-    auto terms = draftTerms_;
-    for (int row = 0; row < 5; ++row)
+
+    PlayerTradeTerms shown = draftTerms_;
+    std::string title, hint;
+    int owner = 0;
+    if (supply)
     {
-        const float y = 494.f + 23 * row;
-        line(0, y, resourceName(static_cast<ResourceCard>(row)));
-        for (int side = 0; side < 2; ++side)
-            line(120.f + 168 * side, y, std::to_string(column(terms, partner, side)[row]));
+        const int rate = turn.tradeRate(state,local,offered_);
+        const int give = static_cast<int>(offered_), get = static_cast<int>(requested_);
+        shown = {};
+        if (hand && (*hand)[give] >= rate) shown.offeredByActive[give] = rate;
+        shown.requestedFromPartner[get] = 1;
+        title = "Supply    /    " + to_string(rate) + " " + resourceName(offered_) + " for 1 " + resourceName(requested_);
+        if (hand)
+        {
+            hint = supplyTradeRejection({offered_,requested_},*hand,turn.supply(),rate);
+            if (hint.empty()) hint = "Your " + std::string(resourceName(offered_)) + "   " + to_string((*hand)[give])
+                + "       Supply " + resourceName(requested_) + "   " + to_string(turn.supply()[get]);
+            if (rate < supplyTradeRate(offered_)) hint += "    /    Merchant rate";
+            else if (offered_ == ResourceCard::Goods && turn.used(local,FriendshipUse::Goods))
+                hint += "    /    Merchant special used";
+        }
+        trade_.render(r);
     }
-    for (const auto& button : amounts_) button.render(renderer);
-    sendOffer_.render(renderer);
-    editOffer_.render(renderer);
-    closeOffer_.render(renderer);
-    if (!sendOffer_.isVisible() && !spectator && !lobby.placementPending())
+    else if (editing)
     {
-        if (!trade) line(0, 614, "Choose two different, nonempty bundles.");
-        else if (editingTrade_) line(0, 614, "Change the terms");
-        else if ((partner && !trade->agreed()) || (!partner && trade->agreed()))
-            line(0, 614, "Insufficient cards");
+        title = recipient ? "Your counteroffer" : trade ? "Revise offer" : "Offer to all players";
+        hint = "Click to add   /   Right-click to remove   /   Esc to close";
+        if (trade && draftTerms_ == trade->terms) hint = "Change the terms. Right-click a card to remove one.";
+        clearTrade_.render(r);
     }
+    else if (trade)
+    {
+        owner = reviewing_ ? reviewing_ : trade->active;
+        title = reviewing_ ? "Counter from " + playerName(lobby,owner)
+            : recipient ? "Offer from " + playerName(lobby,owner) : "Your offer to all players";
+        shown = reviewing_ ? *trade->responses.at(reviewing_).counter : trade->terms;
+        if (mine && mine->counter)
+        {
+            shown = *mine->counter;
+            title = "Counter to " + playerName(lobby,owner);
+        }
+        if (!recipient) hint = reviewing_ ? "Review these terms before confirming."
+            : trade->agreed() ? "Choose one agreement to confirm." : "Revise the offer or wait for an agreement.";
+        else if (mine->agreed()) hint = "waiting for " + playerName(lobby,owner) + " to confirm.";
+        else if (hand && !PlayerTradeRules::covers(*hand,shown.requestedFromPartner))
+            hint = "You lack the requested cards. You can still counter.";
+        else hint = "Accepting reserves no cards. The sender confirms.";
+    }
+    if (owner) fill(r,{0,453,5,19},playerColor(lobby,owner));
+    text(r,{owner ? 12.f : 0.f,449,265,26},title,18,ink);
+    dismiss_.render(r);
+    for (bool give : {false,true})
+    {
+        const auto& cards = give ? offers_ : requests_;
+        direction(r,give ? 529.f : 478.f,give);
+        for (int i = 0; i < 5; ++i)
+        {
+            const auto center = cards[i].center();
+            const int amount = bundle(shown,recipient,give)[i];
+            GameHUD::resourceCard(r,{center.x-27,center.y-23,54,46},i,amount,cards[i].isHovered(),amount > 0);
+        }
+    }
+    if (mine && mine->agreed() && !editing && !lobby.placementPending())
+    {
+        // The font atlas is ASCII. Draw the dash between the two phrases.
+        const float x = mine->counter ? 89.f : 65.f;
+        text(r,{0,578,x,23},mine->counter ? "Counter sent" : "Accepted",16,gold);
+        fill(r,{x,589,13,2},gold);
+        text(r,{x+18,578,334-x,23},hint,16,gold);
+    }
+    else text(r,{0,578,352,23},lobby.placementPending() ? "Waiting for host confirmation..." : hint,16,
+        recipient && !sendOffer_.isVisible() ? gold : muted);
+    sendOffer_.render(r);
+    editOffer_.render(r);
+    closeOffer_.render(r);
 }

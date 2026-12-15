@@ -34,6 +34,8 @@ void layout(int w,int h)
     {
         const auto card=l.card(i);
         check(inside(card) && card.w>=128 && card.h>=76,"Five readable resource cards");
+        const SDL_FPoint point{card.x+card.w/2,card.y+card.h/2};
+        check(!l.onBoard(point) && SDL_PointInRectFloat(&point,&card),"Card input belongs only to HUD");
         if (i) check(l.card(i-1).x+l.card(i-1).w<card.x,"Resource gap");
     }
     for (int n=2;n<=6;++n)

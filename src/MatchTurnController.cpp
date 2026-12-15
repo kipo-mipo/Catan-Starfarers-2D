@@ -26,8 +26,11 @@ std::string turnRequestRejection(const TurnRequest& request)
         const auto& p = *request.playerTrade;
         const bool opening = request.action == TurnAction::ProposePlayerTrade;
         const bool editing = opening || request.action == TurnAction::CounterPlayerTrade || request.action == TurnAction::RevisePlayerTrade;
-        if (opening ? (p.partner < 1 || p.partner > 6 || p.tradeId || p.version)
-                    : (p.partner || !p.tradeId || p.tradeId > p.version || p.version > 20000000))
+        const bool response = !opening && request.action != TurnAction::RevisePlayerTrade
+            && request.action != TurnAction::CancelPlayerTrade;
+        if ((opening ? p.tradeId || p.version : !p.tradeId || p.tradeId > p.version || p.version > 20000000)
+            || (response ? p.responder < 1 || p.responder > 6 || p.responseVersion < p.version || p.responseVersion > 20000000
+                         : p.responder || p.responseVersion))
             return "Invalid player trade identity.";
         if (editing ? !PlayerTradeRules::valid(p.terms, 6) : p.terms != PlayerTradeTerms{})
             return "Invalid player trade terms.";
@@ -107,8 +110,12 @@ void writeTurnRequest(std::ostream& out, const TurnRequest& request)
     if (request.playerTrade)
     {
         const auto& p = *request.playerTrade;
-        if (request.action == TurnAction::ProposePlayerTrade) out << ' ' << p.partner;
-        else out << ' ' << p.tradeId << ' ' << p.version;
+        if (request.action != TurnAction::ProposePlayerTrade)
+        {
+            out << ' ' << p.tradeId << ' ' << p.version;
+            if (request.action != TurnAction::RevisePlayerTrade && request.action != TurnAction::CancelPlayerTrade)
+                out << ' ' << p.responder << ' ' << p.responseVersion;
+        }
         if (request.action == TurnAction::ProposePlayerTrade || request.action == TurnAction::CounterPlayerTrade
             || request.action == TurnAction::RevisePlayerTrade)
         {
@@ -174,14 +181,18 @@ TurnRequest readTurnRequest(std::istream& in)
     if (request.action >= TurnAction::ProposePlayerTrade && request.action <= TurnAction::FinalizePlayerTrade)
     {
         auto& p = request.playerTrade.emplace();
-        if (request.action == TurnAction::ProposePlayerTrade)
-            require(bool(in >> p.partner), "Missing trade partner.");
-        else
+        if (request.action != TurnAction::ProposePlayerTrade)
         {
             int id, version;
             require(bool(in >> id >> version) && id > 0 && version >= id, "Invalid trade revision.");
             p.tradeId = id;
             p.version = version;
+            if (request.action != TurnAction::RevisePlayerTrade && request.action != TurnAction::CancelPlayerTrade)
+            {
+                int response;
+                require(bool(in >> p.responder >> response) && response >= version, "Invalid trade response.");
+                p.responseVersion = response;
+            }
         }
         if (request.action == TurnAction::ProposePlayerTrade || request.action == TurnAction::CounterPlayerTrade
             || request.action == TurnAction::RevisePlayerTrade)

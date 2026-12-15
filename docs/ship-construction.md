@@ -2,7 +2,7 @@
 
 Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
 
-Flight is implemented in [flight.md](flight.md). All peers use **CSF21**.
+Flight is implemented in [flight.md](flight.md). All peers use **CSF22**.
 Ship positions may change through validated Flight records; launch origins,
 IDs, owners, cargo types and construction turn/revision remain immutable.
 Costs and stock rules below still apply. The CSF12 protocol discussion and
