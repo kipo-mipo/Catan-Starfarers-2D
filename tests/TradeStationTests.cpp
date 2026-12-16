@@ -346,6 +346,7 @@ void stations(const board::BoardDefinition& board, ResolvedMatchSetup full, int 
                         } catch (const std::exception&) { invalid = true; }
                         check(invalid, "Forged station snapshot rejected");
                     }
+                    check(!turn.automaticAction(state,topology,publicMatchSetup(full,knowledge)),"Station decision blocks automatic finish");
                     check(turn.pendingFriendship(state).has_value(), "Station creates a mandatory card choice");
                     reject({TurnAction::FinishFlight},owner);
                     const auto pending=*turn.pendingFriendship(state);

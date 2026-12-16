@@ -205,6 +205,7 @@ void sequence(const board::BoardDefinition& board,const ResolvedMatchSetup& setu
     if(black)
     {
         reject(loop,turn.pilot1()); reject({TurnAction::FinishFlight},turn.pilot1());
+        check(!turn.automaticAction(state,topology,setup),"Pending choice blocks automatic finish");
         auto stale=encounterTestRequest(turn,state);
         resolveTestEncounter(turn,state,reserve,topology,setup);
         reject(stale,turn.pilot1());
@@ -212,12 +213,14 @@ void sequence(const board::BoardDefinition& board,const ResolvedMatchSetup& setu
     const auto players=state.players(); const auto deck=reserve.remaining(); const auto supply=reserve.supply();
     const auto transactions=turn.transactionCount(); const auto revision=state.revision();
     reject(move(999,{next}),turn.pilot1()); reject(move(2,{next}),turn.pilot1());
+    check(!turn.automaticAction(state,topology,setup),"Reachable destination keeps Flight open");
     check(apply(loop,turn.pilot1()),error);
     check(state.revision()==revision+1&&turn.transactionCount()==transactions,"Movement one revision, no paid transaction");
     check(turn.flight().moves.back().cost()==2&&turn.flight().moves.back().start==ship.position,"Public ordered history and cost");
     reject(loop,turn.pilot1());
     const auto newShip=*state.boardState().findShip(built);
     check(apply(move(built,{rules.nextSteps(newShip.position).front(),newShip.position}),turn.pilot1()),error);
+    check(turn.automaticAction(state,topology,setup).value().action==TurnAction::FinishFlight,"Both moves exhausted");
     check(turn.flight().moves.size()==2,"Each ship gets independent allowance including new ship");
     check(state.players()==players&&reserve.remaining()==deck&&reserve.supply()==supply,"Movement never alters cards/equipment/fame");
     check(turn.validFlightSnapshot(state,topology,setup)&&turn.extends(preTurn,state,preFlight),"Validate skipped moves and original positions");
@@ -313,6 +316,10 @@ void obligations(const board::BoardDefinition& board,const ResolvedMatchSetup& s
     for(const auto& node:topology.nodes()) if(node.coord!=position)
         FlightTestAccess::settlements(blocked)[node.coord]={2,SettlementType::Colony};
     check(!rules.canVacate(*blocked.boardState().findShip(1),turn.flightSpeed(turn.pilot1()),blocked),"No legal endpoint");
+    auto stranded=blocked;
+    FlightTestAccess::ships(stranded).at(1).type=ShipType::Trade;
+    check(turn.automaticAction(stranded,topology,setup).value().action==TurnAction::FinishFlight,"Blocked and no founding");
+    check(!turn.automaticAction(state,topology,setup),"Required departure prevents automatic finish");
     check(turn.finishFlightRejection(blocked,topology,setup).empty(),"Blocked ship may defer obligation");
     bool vacated=false;
     for(const auto& node:topology.nodes())
@@ -339,8 +346,15 @@ void noShips(const board::BoardDefinition& board,const ResolvedMatchSetup& setup
             check(!turn.apply({TurnAction::FinishFlight},turn.pilot1(),state,reserve,topology,setup,error),"No premature Pilot 2");
         }
         FlightTestAccess::ships(state).clear();
+        int completed=0;
         while(turn.phase()==TurnPhase::Flight)
-            check(turn.apply({TurnAction::FinishFlight},turn.decisionPlayer(),state,reserve,topology,setup,error),error);
+        {
+            const auto request=turn.automaticAction(state,topology,setup);
+            check(request && request->action==TurnAction::FinishFlight,"Empty pilot finishes automatically");
+            check(turn.apply(*request,turn.decisionPlayer(),state,reserve,topology,setup,error),error);
+            ++completed;
+        }
+        check(completed==(count==6?2:1) && turn.automaticAction(state,topology,setup)->action==TurnAction::Roll,"Separate pilot transitions before roll");
         check(turn.turnNumber()==2&&!turn.flight().result,"No ships cannot stall");
     }
 }
@@ -464,6 +478,7 @@ void founding(const board::BoardDefinition& board, ResolvedMatchSetup setup, int
     };
     reject(found, state.order()[1]); auto invalid = found; invalid.foundingShip = 999; reject(invalid, owner);
     const auto pieces = availableColonyPieces(state.boardState(), owner);
+    check(!turn.automaticAction(state,topology,setup),"Completed movement still permits optional founding");
     apply(found, owner);
     check(state.revision() == before.revision() + 1 && !state.boardState().findShip(1)
         && state.boardState().settlements().at(target).ownerPlayerId == owner, "Founding consumes ship once at the same owned node");
@@ -853,6 +868,7 @@ void discovery(const board::BoardDefinition& board, const ResolvedMatchSetup& fu
             { other.position = arrival; other.launchPosition = arrival; break; }
             check(blockedTurn.applyDiscovery(move(id, path), blockedTurn.decisionPlayer(), blockedState, blockedReserve,
                 topology, full, blockedDiscovery, error), "No Blockade permits discovery during occupied traversal");
+            check(!blockedTurn.automaticAction(blockedState,topology,publicMatchSetup(full,blockedDiscovery)),"Occupied discovery cannot finish automatically");
             check(!blockedTurn.finishFlightRejection(blockedState, topology, publicMatchSetup(full, blockedDiscovery)).empty(), "Cannot finish while paused on occupied node");
             TurnRequest stop{TurnAction::StopShip}; stop.foundingShip = id;
             check(!blockedTurn.applyDiscovery(stop, blockedTurn.decisionPlayer(), blockedState, blockedReserve,

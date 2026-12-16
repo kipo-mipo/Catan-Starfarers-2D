@@ -127,6 +127,8 @@ public:
         const board::BoardTopology&, SectorContentsView) const;
     std::string moveRejection(const ShipMoveRequest&, int sender, const StartingColonyDraft&,
         const board::BoardTopology&, SectorContentsView) const;
+    std::optional<TurnRequest> automaticAction(const StartingColonyDraft&, const board::BoardTopology&, SectorContentsView) const;
+    bool hasFlightAction(const StartingColonyDraft&, const board::BoardTopology&, SectorContentsView) const;
     std::string finishFlightRejection(const StartingColonyDraft&, const board::BoardTopology&, SectorContentsView) const;
     std::string foundingRejection(std::uint32_t ship, int sender, const StartingColonyDraft&,
         const board::BoardTopology&, SectorContentsView) const;

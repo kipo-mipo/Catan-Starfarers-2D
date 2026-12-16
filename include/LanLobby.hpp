@@ -31,8 +31,10 @@ public:
     static constexpr std::uint16_t defaultDiscoveryPort = 45873;
     enum class State { Idle, Searching, Connecting, Hosting, Joined, Error };
 
+    using CatalogReader=SectorCatalog (*)(const std::filesystem::path&);
     explicit LanLobby(std::uint16_t discoveryPort = defaultDiscoveryPort,
-                      std::filesystem::path catalogPath = "assets/sectors/starfarers_sector_catalog.json");
+                      std::filesystem::path catalogPath = "assets/sectors/starfarers_sector_catalog.json",
+                      CatalogReader reader=SectorCatalogLoader::load);
     ~LanLobby();
     LanLobby(const LanLobby&) = delete;
     LanLobby& operator=(const LanLobby&) = delete;

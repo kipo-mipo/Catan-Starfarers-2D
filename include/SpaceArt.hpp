@@ -11,6 +11,8 @@ enum class Icon { Booster, Pod, Cannon, Ship, Port, Medal, Alliance };
 void icon(SDL_Renderer*, Icon, SDL_FRect);
 void resource(SDL_Renderer*, int index, SDL_FRect);
 bool initialize(SDL_Renderer*);
+void invalidate(SDL_Renderer*);
+void freighter(SDL_Renderer*, SDL_FPoint);
 void stars(SDL_Renderer*, SDL_FRect);
 void planet(SDL_Renderer*, SDL_FPoint, float radius, SDL_Color, Uint32 seed, double seconds = 0);
 enum class Piece { Colony, Spaceport, ColonyShip, TradeShip };

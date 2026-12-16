@@ -1,4 +1,5 @@
 #include "SettingsPanel.hpp"
+#include "MatchUI.hpp"
 
 #include <algorithm>
 #include <string>
@@ -25,9 +26,9 @@ void cancelButton(Button& button)
 SettingsPanel::SettingsPanel()
 {
     for (const auto& spec : gameSettingSpecs)
-        sliders.emplace_back(SDL_FRect{0, 0, 270, 22}, spec.minimum, spec.maximum, 1);
+        sliders.emplace_back(SDL_FRect{0, 0, 270, 40}, spec.minimum, spec.maximum, 1);
     for (auto mode : {StartingPlacementMode::Classic, StartingPlacementMode::FillEvenly, StartingPlacementMode::CustomRounds})
-        modes.emplace_back(SDL_FRect{0, 0, 210, 32}, startingPlacementModeName(mode));
+        modes.emplace_back(SDL_FRect{0, 0, 210, 42}, startingPlacementModeName(mode));
     layoutControls();
     setSettings(currentSettings);
 }
@@ -60,6 +61,12 @@ void SettingsPanel::cancelInteraction()
     for (auto& slider : sliders) slider.cancelInteraction();
     for (auto& mode : modes) cancelButton(mode);
     cancelButton(decrement); cancelButton(increment); cancelButton(closeButton);
+}
+
+bool SettingsPanel::sliderAt(SDL_FPoint p) const
+{
+    return inViewport(p.x,p.y) && std::any_of(sliders.begin(),sliders.end(),
+        [p](const Slider& slider){return slider.contains(p.x,p.y);});
 }
 
 bool SettingsPanel::handleEvent(const SDL_Event& event)
@@ -135,21 +142,16 @@ void SettingsPanel::render(SDL_Renderer* renderer) const
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 170);
     const SDL_FRect shade{0, 0, 1280, 720};
     SDL_RenderFillRect(renderer, &shade);
-    SDL_SetRenderDrawColor(renderer, 38, 42, 56, 255);
-    SDL_RenderFillRect(renderer, &menu);
-    SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-    SDL_RenderDebugText(renderer, 280, 84, "MATCH SETTINGS | HOST ONLY");
-    SDL_RenderDebugText(renderer, 280, 636, "Wheel to scroll | Drag sliders | Escape to close");
+    ui::box(renderer,menu,ui::navy,ui::line);
+    ui::text(renderer,{284,64,500,52},"Match Settings",28);
+    ui::text(renderer,{290,614,670,40},"Drag or scroll to see more settings     /     Changes apply immediately",16,ui::muted);
     closeButton.render(renderer);
     SDL_Rect clip = viewport;
     if (hadClip) SDL_GetRectIntersection(&viewport, &previousClip, &clip);
     SDL_SetRenderClipRect(renderer, &clip);
     const auto text = [&](float offset, const std::string& value, SDL_Color color = {240, 240, 250, 255}) {
-        SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-        // Bounded wrapping keeps diagnostics inside the content area.
-        for (std::size_t pos = 0; pos < value.size(); pos += 82)
-            SDL_RenderDebugText(renderer, 290, viewport.y + offset - scroll + static_cast<float>(pos / 82) * 16,
-                value.substr(pos, 82).c_str());
+        const bool heading=offset==4 || offset==222 || offset==550 || offset==740;
+        ui::wrap(renderer,{290,viewport.y+offset-scroll,665,22},value,heading?18:16,heading?ui::cyan:color);
     };
     text(4, "GAME RULES");
     text(90, "Starting colony placement mode");
@@ -159,7 +161,7 @@ void SettingsPanel::render(SDL_Renderer* renderer) const
         if (static_cast<int>(currentSettings.startingPlacementMode) == static_cast<int>(i))
         {
             SDL_SetRenderDrawColor(renderer, 110, 230, 170, 255);
-            const SDL_FRect selected{288 + static_cast<float>(i) * 225, viewport.y + 110 - scroll, 214, 36};
+            const SDL_FRect selected{288 + static_cast<float>(i) * 225, viewport.y + 110 - scroll, 214, 46};
             SDL_RenderRect(renderer, &selected);
         }
     }
@@ -168,8 +170,7 @@ void SettingsPanel::render(SDL_Renderer* renderer) const
         text(173, "Custom rounds per player");
         decrement.render(renderer); increment.render(renderer);
         SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-        SDL_RenderDebugText(renderer, 725, viewport.y + 173 - scroll,
-            std::to_string(currentSettings.customStartingPlacementRounds).c_str());
+        ui::text(renderer,{704,viewport.y+164-scroll,130,42},std::to_string(currentSettings.customStartingPlacementRounds),20,ui::ink,ui::Align::Center);
     }
     else text(173, "Select Custom Rounds to edit the round count.", {155, 170, 190, 255});
     text(222, "STARTING COLONY SETUP");

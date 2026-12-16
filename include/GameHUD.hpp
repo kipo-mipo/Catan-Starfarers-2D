@@ -15,7 +15,7 @@ public:
     void render(SDL_Renderer*, const MatchLayout&, const LanLobby&, const MatchStateObserver&,
                 const LocalActionContext&, const ResourceHand& emphasized, bool drafting = false) const;
     static void resourceCard(SDL_Renderer*, SDL_FRect, int index, int count, bool hover,
-        bool selected, float pulse = 0, int giving = 0);
+        bool selected, float pulse = 0, int giving = 0, int supply = -1);
     std::uint64_t highlightRevision() const { return highlight > 0 ? revision : 0; }
     void clearPointer() { pointer.reset(); pressedCard.reset(); }
     void history(SDL_Renderer*, const MatchLayout&, const LanLobby&, const MatchStateObserver&) const;
@@ -34,6 +34,7 @@ private:
     void observePresentation(const LanLobby&);
     std::optional<SDL_FPoint> pointer;
     std::optional<int> pressedCard;
+    int flightPilot=0;
     float completed = 0, incoming = 0;
     std::string tradeNotice;
     std::optional<ResourceHand> hand;

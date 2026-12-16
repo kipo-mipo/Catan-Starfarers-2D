@@ -9,7 +9,7 @@ ShipMoveRequest TurnPanel::selectedMove() const
     return {selectedShip_, route_, dock};
 }
 bool TurnPanel::selectingFlight(const LanLobby& lobby) const
-{ return lobby.turn() && lobby.turn()->phase() == TurnPhase::Flight && !friendshipPanel(lobby); }
+{ return lobby.turn() && lobby.turn()->phase() == TurnPhase::Flight && !lobby.turn()->encounter().active() && !friendshipPanel(lobby); }
 void TurnPanel::updateFlight(const LanLobby& lobby)
 {
     const auto& turn = *lobby.turn();

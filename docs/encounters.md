@@ -16,7 +16,17 @@ provide the mechanical references. No official card text is transcribed.
 The host automatically shakes when required after Trade & Build. Black fixes the original base
 speed at 3 and opens the encounter panel. Select an option and explicitly confirm
 it. Only the required respondent sees interactive controls. Pay-resource decisions
-use a private card selector; equipment and ship selections list eligible choices.
+use a private card selector. Equipment decisions show all three physical inventories,
+their caps and the projected count for each eligible change. Select a row, then
+confirm the named module. Scientist bonuses never enter these counts.
+
+For Tethered Cargo, the salvage result leads back to the map. Select a cyan
+ship, check the gold outline, type and restriction, then confirm beside it.
+Overlapping eligible pieces have separate owner and type buttons. Escape
+clears the selection. It cannot skip a decision. Other players can inspect
+the board while waiting. The host checks the same typed decision and stable ID.
+See [milestone 4](ui-mobile-milestone-4.md).
+
 Confirm genuine choices. CSF23 advances result-only nodes, forced combat and
 empty choice lists through the host clock. Each transition still records the
 encounter ID, decision index and public consequences. The centered outcome
@@ -56,8 +66,8 @@ The ordinary encounter interface only reveals a selected result after commitment
 | 10 | Salvage Writ | Choose an opponent; host randomly transfers one private resource |
 
 Prototype policies: specific supply awards are capped by available cards, selected
-resource awards list only fulfillable choices, and an empty choice set offers an
-explicit no-effect continuation. Fame loss is capped at the ordinary fame held.
+resource awards list only fulfillable choices, and the host advances an empty choice set
+without applying a selection. Fame loss is capped at the ordinary fame held.
 Equipment loss with no physical upgrades does nothing. Nothing removes permanent
 liberation points, friendship markers, settlements, or Scientist virtual upgrades.
 For a two-player match, Patrol Challenge uses the other player as the adversary:

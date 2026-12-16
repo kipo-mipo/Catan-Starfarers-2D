@@ -9,10 +9,12 @@ constexpr SDL_Color ink{233,244,255,255}, muted{154,181,208,255}, cyan{97,230,22
 enum class Align { Left, Center, Right };
 
 bool initialize(SDL_Renderer*);
+void invalidate(SDL_Renderer*);
 inline constexpr auto matchButtons = "starfarers.matchButtons";
 void fill(SDL_Renderer*, SDL_FRect, SDL_Color);
 void border(SDL_Renderer*, SDL_FRect, SDL_Color);
 void box(SDL_Renderer*, SDL_FRect, SDL_Color background = panel, SDL_Color edge = line);
+int textWidth(std::string_view,int size);
 void text(SDL_Renderer*, SDL_FRect, std::string_view, int size = 16, SDL_Color = ink, Align = Align::Left);
 void wrap(SDL_Renderer*, SDL_FRect, std::string_view, int size = 16, SDL_Color = ink);
 constexpr int titleSize = 28, headingSize = 22, bodySize = 18, captionSize = 16;

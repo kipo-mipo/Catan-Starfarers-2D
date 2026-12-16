@@ -214,7 +214,8 @@ bool TurnPanel::handlePlayerTrade(const SDL_Event& event, LanLobby& lobby)
         {
             const bool give = offers_[i].handleEvent(click);
             if (!give && !requests_[i].handleEvent(click)) continue;
-            adjustQuantity(lobby,i,give,right);
+            const auto rect=(give?offers_:requests_)[i].rect();
+            adjustQuantity(lobby,i,give,right || click.button.x>=rect.x+rect.w-42);
             update(lobby);
             return true;
         }
@@ -262,7 +263,7 @@ void TurnPanel::renderPlayerTrade(SDL_Renderer* r, const LanLobby& lobby) const
     if (editing)
     {
         title = recipient ? "Your counteroffer" : trade ? "Revise offer" : "Choose cards";
-        hint = "Click to add   /   Right-click to remove";
+        hint = "Tap a card to add   /   Minus to remove";
         if (!recipient && hand)
         {
             const auto quote = quoteSupply({shown.offeredByActive,shown.requestedFromPartner},*hand,turn.supply(),
@@ -310,7 +311,18 @@ void TurnPanel::renderPlayerTrade(SDL_Renderer* r, const LanLobby& lobby) const
         for (int i = 0; i < 5; ++i)
         {
             const int amount = bundle(shown,recipient,give)[i];
-            GameHUD::resourceCard(r,cards[i].rect(),i,amount,cards[i].isHovered(),amount > 0);
+            const auto b=cards[i].rect();
+            if (!editing) GameHUD::resourceCard(r,b,i,amount,cards[i].isHovered(),amount>0);
+            else
+            {
+                box(r,b,cards[i].isHovered()?SDL_Color{31,53,74,255}:panel,amount?art::resources[i]:line);
+                art::resource(r,i,{b.x+3,b.y+7,34,34});
+                text(r,{b.x+36,b.y+4,28,40},to_string(amount),20,amount?ink:muted,Align::Center);
+                text(r,{b.x+3,b.y+40,60,24},resourceName(static_cast<ResourceCard>(i)),16,ink,Align::Center);
+                const SDL_FRect minus{b.x+b.w-42,b.y+2,40,b.h-4};
+                box(r,minus,navy,line);
+                text(r,minus,"-",26,amount?cyan:muted,Align::Center);
+            }
         }
     }
     if (mine && mine->agreed() && !editing)

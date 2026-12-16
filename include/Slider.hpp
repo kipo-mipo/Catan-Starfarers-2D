@@ -31,8 +31,8 @@ public:
     bool handleEvent(const SDL_Event& event);
     void render(SDL_Renderer* renderer) const;
 
-private:
     bool contains(float x, float y) const;
+private:
     float thumbWidth() const;
     bool updateFromMouse(float x);
     int snappedValue(double value) const;

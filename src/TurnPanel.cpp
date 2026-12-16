@@ -34,7 +34,7 @@ void TurnPanel::reset()
                          &confirmCard_,&confirmRelief_,&confirmHelping_,&confirmEncounter_})
         button->setPrimary();
     action_.setVisible(false);
-    encounterOptions_.clear(); encounterMinus_.clear(); encounterPlus_.clear();
+    stackedShips_.clear(); encounterOptions_.clear(); encounterMinus_.clear(); encounterPlus_.clear();
     encounterSelection_.reset(); encounterPayment_ = {}; encounterRevision_ = 0;
     cardsView_ = false; collectionView_ = true; cardsScroll_ = 0;
     selectedCard_.reset(); selectedRelief_.reset(); selectedHelping_.clear();
@@ -408,6 +408,8 @@ void TurnPanel::cancelPresses()
 {
     SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     for (auto* buttons : {&encounterOptions_, &encounterMinus_, &encounterPlus_}) for (auto& b : *buttons) b.handleEvent(lost);
+    encounterPress_.reset();
+    for (auto& [id,button] : stackedShips_) button.handleEvent(lost);
     confirmEncounter_.handleEvent(lost);
     for (auto* button : {&clearTrade_, &shipsButton_, &portsButton_, &sendOffer_, &editOffer_, &closeOffer_}) button->handleEvent(lost);
     for (auto& button : responses_) button.handleEvent(lost);
@@ -536,6 +538,7 @@ void TurnPanel::handleBoardEvent(const SDL_Event& event, const LanLobby& lobby, 
 }
 void TurnPanel::renderConstructionSites(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport) const
 {
+    if (choosingShip(lobby)) { highlightShips(renderer,lobby,camera,viewport); return; }
     if (selectingFlight(lobby)) { renderRoute(renderer, lobby, camera, viewport); return; }
     const bool ports = selectingSpaceports(lobby);
     if (!ports && !selectingShips(lobby)) return;

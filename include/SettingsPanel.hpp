@@ -22,6 +22,7 @@ public:
     float scrollOffset() const { return scroll; }
     void setPreview(std::optional<StartingPlacementResult> plan) { preview = std::move(plan); }
     const std::optional<StartingPlacementResult>& placementPreview() const { return preview; }
+    bool sliderAt(SDL_FPoint) const;
     bool handleEvent(const SDL_Event& event);
     void render(SDL_Renderer* renderer) const;
 
@@ -30,9 +31,9 @@ private:
     GameSettings currentSettings;
     std::vector<Slider> sliders;
     std::vector<Button> modes;
-    Button decrement{{0, 0, 40, 30}, "-"};
-    Button increment{{0, 0, 40, 30}, "+"};
-    Button closeButton{{900, 74, 100, 30}, "Close"};
+    Button decrement{{0, 0, 48, 42}, "-"};
+    Button increment{{0, 0, 48, 42}, "+"};
+    Button closeButton{{900, 74, 100, 40}, "Close"};
     bool opened = false;
     float scroll = 0;
     std::optional<StartingPlacementResult> preview;

@@ -200,7 +200,7 @@ int main(int argc, char** argv)
         }
     check(labelPixels > 50, "Scaled mode button text remains visible inside the content clip");
     SDL_ReadSurfacePixel(surface, 700, 620, &r, &g, &b, &a);
-    check(r == 38 && g == 42 && b == 56, "Content is clipped above footer");
+    check(r == 8 && g == 15 && b == 29, "Content is clipped above footer");
     SDL_Rect priorClip{270, 110, 730, 510};
     SDL_SetRenderClipRect(renderer, &priorClip);
     panel.render(renderer);

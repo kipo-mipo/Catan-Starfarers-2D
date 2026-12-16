@@ -11,6 +11,7 @@ class LobbyIdentityPanel
 public:
     bool handleEvent(const SDL_Event& event, SDL_Window* window);
     void cancelInteraction(SDL_Window* window);
+    void updateKeyboard(SDL_Window*,SDL_Renderer*) const;
     void render(SDL_Renderer* renderer) const;
     std::string name() const;
     PlayerColor color() const;

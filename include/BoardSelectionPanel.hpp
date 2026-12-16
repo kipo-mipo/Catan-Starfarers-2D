@@ -23,7 +23,7 @@ private:
     std::vector<std::filesystem::path> files;
     std::size_t index = 0;
     std::string error;
-    Button previous{{640, 198, 130, 30}, "Previous"};
-    Button next{{780, 198, 130, 30}, "Next"};
-    Button reload{{920, 198, 280, 30}, "Refresh / Reload"};
+    Button previous{{640, 194, 130, 44}, "Previous"};
+    Button next{{780, 194, 130, 44}, "Next"};
+    Button reload{{920, 194, 280, 44}, "Refresh / Reload"};
 };

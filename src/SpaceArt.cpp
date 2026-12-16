@@ -89,6 +89,12 @@ SDL_Texture* sky(SDL_Renderer* r)
 }
 }
 
+void invalidate(SDL_Renderer* r)
+{
+    if (auto* texture=sky(r)) SDL_DestroyTexture(texture);
+    SDL_ClearProperty(SDL_GetRendererProperties(r),skyKey);
+}
+
 bool initialize(SDL_Renderer* r)
 {
     if (sky(r)) return true;
@@ -108,6 +114,33 @@ bool initialize(SDL_Renderer* r)
     auto* texture=SDL_CreateTextureFromSurface(r,surface);
     SDL_DestroySurface(surface);
     return texture && SDL_SetPointerProperty(SDL_GetRendererProperties(r),skyKey,texture);
+}
+
+void freighter(SDL_Renderer* r, SDL_FPoint center)
+{
+    const Pen p{r,center.x,center.y,1.8f};
+    constexpr SDL_Color hull{169,198,218,255}, steel{68,100,142,255}, shadow{31,50,78,255};
+    p.face(steel,{{-34,-6},{-78,-37},{-23,-29},{36,-21}});
+    p.face(hull,{{-78,-37},{-23,-29},{-39,-25}});
+    p.face(shadow,{{-64,5},{43,-25},{91,-23},{57,-5},{-46,30}});
+    p.face(hull,{{-64,5},{13,-23},{73,-28},{91,-23},{-22,10}});
+    p.face(steel,{{-22,10},{91,-23},{57,-5},{-22,19}});
+    p.face(dark,{{34,-20},{66,-26},{80,-23},{49,-16}});
+    p.face(ui::cyan,{{48,-21},{65,-24},{70,-23},{50,-19}});
+    for (float x : {-52.f,-32.f,-12.f})
+    {
+        float y=-x*.32f;
+        p.face(shadow,{{x,y-11},{x+15,y-16},{x+16,y+4},{x+2,y+8}});
+        p.face(ui::gold,{{x,y-11},{x+15,y-16},{x+15,y-9},{x+1,y-5}});
+    }
+    p.face(hull,{{-26,22},{37,-4},{-32,53},{-68,61}});
+    p.face(steel,{{-68,61},{37,-4},{-32,53}});
+    for (float y : {1.f,19.f})
+    {
+        p.face({37,119,171,255},{{-133,y+26},{-57,y-5},{-52,y+7}});
+        p.face(ui::cyan,{{-92,y+12},{-57,y-4},{-53,y+5}});
+        p.face(shadow,{{-59,y-5},{-36,y-11},{-30,y+1},{-55,y+7}});
+    }
 }
 
 void stars(SDL_Renderer* r, SDL_FRect b)

@@ -219,7 +219,7 @@ board::BoardDefinition decodeBoard(const std::string& encoded)
 
 struct LanLobby::Impl
 {
-    explicit Impl(std::uint16_t port, std::filesystem::path path) : discoveryPort(port), catalogPath(std::move(path))
+    explicit Impl(std::uint16_t port, std::filesystem::path path, CatalogReader reader) : discoveryPort(port), catalogPath(std::move(path)), readCatalog(reader)
     {
 #ifdef _WIN32
         WSADATA data{};
@@ -239,6 +239,7 @@ struct LanLobby::Impl
     bool networkReady = true;
     const std::uint16_t discoveryPort;
     const std::filesystem::path catalogPath;
+    CatalogReader readCatalog;
     std::uint64_t sessionId = 0;
     std::uint64_t nextMatchRevision = 0; // Host lifetime counter; never reset by leave/rejoin.
     State state = State::Idle;
@@ -468,26 +469,33 @@ struct LanLobby::Impl
     }
     Clock::time_point lastTick=Clock::now();
     std::uint64_t timedMatch=0, timedRevision=0;
+    std::optional<TurnRequest> scheduled;
+    bool afterAutoFinish=false;
     float elapsed=0;
     void advance(float seconds)
     {
         if (!started || !draft || !turn || !resourceReserve || state!=State::Hosting)
-        { timedMatch=0; elapsed=0; return; }
+        { timedMatch=0; elapsed=0; scheduled.reset(); afterAutoFinish=false; return; }
         if (timedMatch!=matchRevision || timedRevision!=draft->revision())
         {
             timedMatch=matchRevision;
             timedRevision=draft->revision();
             elapsed=0;
+            // Cache both a decision and the absence of one. Never use the hidden host setup.
+            scheduled=turn->automaticAction(*draft,topology(),*setup);
         }
-        const auto request=turn->automaticAction(*draft);
+        const auto& request=scheduled;
         if (!request) return;
         elapsed+=std::max(0.f,seconds);
         // One transaction per tick. Never borrow time from the next decision.
-        const float delay=request->encounterChoice ? 3.2f : .25f;
+        const float delay=request->encounterChoice ? 3.2f :
+            request->action==TurnAction::FinishFlight ? (turn->flight().shakeRevision==timedRevision ? 2.6f : 1.15f) :
+            afterAutoFinish && request->action==TurnAction::Roll ? 1.1f : .25f;
         if (elapsed<delay) return;
         elapsed=0;
         std::string error;
         if (!commitTurn(turn->decisionPlayer(),*request,error)) placementError=error;
+        else afterAutoFinish=request->action==TurnAction::FinishFlight;
     }
     bool applyTurnAction(int sender, std::uint64_t match, std::uint64_t revision,
         std::uint64_t action, std::uint64_t& lastAction, const TurnRequest& request, std::string& error)
@@ -516,6 +524,7 @@ struct LanLobby::Impl
                 setup = publicMatchSetup(*authoritativeSetup, setup->discovery);
                 viewPayload = PublicMatchSetupSerializer::toJson(*setup, *selectedBoard);
             }
+            afterAutoFinish=false;
             broadcastState(); return true;
         }
         return false;
@@ -1039,8 +1048,8 @@ struct LanLobby::Impl
     }
 };
 
-LanLobby::LanLobby(std::uint16_t port, std::filesystem::path catalogPath)
-    : impl(std::make_unique<Impl>(port, std::move(catalogPath))) {}
+LanLobby::LanLobby(std::uint16_t port, std::filesystem::path catalogPath, CatalogReader reader)
+    : impl(std::make_unique<Impl>(port, std::move(catalogPath), reader)) {}
 LanLobby::~LanLobby() = default;
 void LanLobby::begin() { impl->search(); }
 void LanLobby::leave()
@@ -1109,7 +1118,7 @@ bool LanLobby::startMatch(std::optional<std::uint32_t> fixedSeed)
     try
     {
         // Only the host touches the local catalog or chooses a seed.
-        const auto catalog = SectorCatalogLoader::load(impl->catalogPath);
+        const auto catalog = impl->readCatalog(impl->catalogPath);
         if (!fixedSeed)
         {
             if (const auto value = seedEnvironment())

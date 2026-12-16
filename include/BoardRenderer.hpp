@@ -34,6 +34,7 @@ public:
     bool fitted() const { return fitted_; }
     void fit(const board::BoardTopology& topology, SDL_FRect viewport);
     // Input must already be converted to SDL renderer coordinates.
+    void transform(SDL_FPoint from,SDL_FPoint to,double ratio,SDL_FRect viewport);
     void handleEvent(const SDL_Event& event, SDL_FRect viewport);
     void render(SDL_Renderer* renderer, const board::BoardDefinition& definition,
                 const board::BoardTopology& topology, SDL_FRect viewport,

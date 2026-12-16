@@ -51,6 +51,14 @@ void GameHUD::update(float seconds, const LanLobby& lobby, const MatchStateObser
     completed = std::max(0.f, completed - seconds);
     if (const auto& turn = lobby.turn())
     {
+        // CSF23 has no automatic flag. Report the observable pilot transition for either finish path.
+        const int current=turn->phase()==TurnPhase::Flight ? turn->decisionPlayer() : 0;
+        if (flightPilot && current!=flightPilot && !turn->winner(state))
+        {
+            tradeNotice=name(lobby,flightPilot)+"    /    Flight complete";
+            completed=1.05f;
+        }
+        flightPilot=current;
         if (turn->pendingTrade() && turn->pendingTrade()->version > revision && turn->pendingTrade()->active != local)
             incoming = 1.3f;
         if (!turn->recentTrades().empty() && turn->recentTrades().back().revision > revision)
@@ -107,9 +115,9 @@ std::optional<int> GameHUD::handleEvent(const SDL_Event& e, const MatchLayout& l
     const SDL_FPoint p{e.wheel.mouse_x,e.wheel.mouse_y};
     const int amount = wheelSteps(e);
     if (SDL_PointInRectFloat(&p,&l.receipts))
-        resourceIndex = std::clamp(resourceIndex-amount,0,std::max(0,static_cast<int>(observer.resources().size())-2));
+        resourceIndex = std::clamp(resourceIndex-amount,0,std::max(0,static_cast<int>(observer.resources().size())-l.receiptRows));
     if (SDL_PointInRectFloat(&p,&l.activity))
-        activityIndex = std::clamp(activityIndex-amount,0,std::max(0,static_cast<int>(observer.activity().size())-4));
+        activityIndex = std::clamp(activityIndex-amount,0,std::max(0,static_cast<int>(observer.activity().size())-l.activityRows));
     return {};
 }
 
@@ -121,7 +129,7 @@ void GameHUD::history(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lob
     text(r,{x,l.receipts.y-36,430,30},"Your hand",headingSize,cyan);
     text(r,{x+430,l.receipts.y-36,236,30},"Private",captionSize,muted,Align::Right);
     if (updates.empty()) text(r,l.receipts,"No resource changes yet.",18,muted,Align::Center);
-    for (int i=0; i<2 && i+resourceIndex<int(updates.size()); ++i)
+    for (int i=0; i<l.receiptRows && i+resourceIndex<int(updates.size()); ++i)
     {
         const auto& u=updates[i+resourceIndex];
         const float y=l.receipts.y+i*88;
@@ -136,13 +144,13 @@ void GameHUD::history(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lob
             left+=118;
         }
     }
-    scrollbar(r,l.receipts,resourceIndex,2,int(updates.size()));
+    scrollbar(r,l.receipts,resourceIndex,l.receiptRows,int(updates.size()));
 
     text(r,{x,l.activity.y-36,520,30},"Public activity",headingSize,cyan);
     text(r,{x+520,l.activity.y-36,146,30},"Newest first",captionSize,muted,Align::Right);
     if (events.empty()) text(r,l.activity,"Waiting for the first event.",18,muted,Align::Center);
     const auto roster = lobby.roster();
-    for (int i=0; i<4 && i+activityIndex<int(events.size()); ++i)
+    for (int i=0; i<l.activityRows && i+activityIndex<int(events.size()); ++i)
     {
         const auto& e=events[i+activityIndex];
         const float y=l.activity.y+i*56;
@@ -151,11 +159,11 @@ void GameHUD::history(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lob
             ui::identity(r,{x+14,y,206,52},p.name,{p.color.r,p.color.g,p.color.b,255});
         wrap(r,{x+234,y+4,420,44},e.description+(e.partner ? " "+name(lobby,e.partner) : ""),18);
     }
-    scrollbar(r,l.activity,activityIndex,4,int(events.size()));
+    scrollbar(r,l.activity,activityIndex,l.activityRows,int(events.size()));
 }
 
 void GameHUD::resourceCard(SDL_Renderer* r, SDL_FRect b, int i, int count, bool hover,
-    bool selected, float pulse, int giving)
+    bool selected, float pulse, int giving, int supply)
 {
     const SDL_Color accent=art::resources[i];
     box(r,b,hover || selected ? SDL_Color{29,48,71,255} : panel,hover ? ink : selected ? accent : line);
@@ -163,6 +171,20 @@ void GameHUD::resourceCard(SDL_Renderer* r, SDL_FRect b, int i, int count, bool 
     glow.a=static_cast<Uint8>(24+130*pulse/.55f);
     fill(r,b,glow);
     fill(r,{b.x,b.y+b.h-4,b.w,4},accent);
+    if (supply>=0)
+    {
+        art::resource(r,i,{b.x+3,b.y+9,44,44});
+        text(r,{b.x+50,b.y+3,b.w-(giving?90:55),26},resourceName(static_cast<ResourceCard>(i)),18);
+        text(r,{b.x+49,b.y+28,35,32},count<0?"-":to_string(count),24);
+        text(r,{b.x+86,b.y+30,b.w-92,28},"Supply "+to_string(supply),15,muted,Align::Right);
+        if (giving)
+        {
+            const SDL_FRect badge{b.x+b.w-38,b.y+4,34,24};
+            box(r,badge,navy,accent);
+            text(r,badge,"x"+to_string(giving),16,ink,Align::Center);
+        }
+        return;
+    }
     if (b.h < 60)
     {
         art::resource(r,i,{b.x+2,b.y+1,28,28});
@@ -205,7 +227,8 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
         const SDL_Color accent=art::resources[i];
         const bool hover=pointer && SDL_PointInRectFloat(&*pointer,&b);
         const bool selected=emphasized[i]!=0;
-        resourceCard(r,b,i,hand ? (*hand)[i] : -1,hover,selected,pulse[i],drafting ? emphasized[i] : 0);
+        resourceCard(r,b,i,hand ? (*hand)[i] : -1,hover,selected,pulse[i],drafting ? emphasized[i] : 0,
+            l.mobile && lobby.turn() ? lobby.turn()->supply()[i] : -1);
         if (hover)
         {
             const SDL_FRect tip{b.x,b.y-41,b.w,33};
@@ -402,7 +425,11 @@ void GameHUD::renderPresentation(SDL_Renderer* r,const MatchLayout& l,const LanL
             change(effect.resources,"cards");
             change(effect.fame,"fame");
             for (int i=0;i<3;++i) change(effect.equipment[i],upgradeName(static_cast<ShipUpgrade>(i)));
-            if (effect.restrictedShip) detail+="    Ship #"+to_string(effect.restrictedShip)+" restricted";
+            if (effect.restrictedShip)
+            {
+                const auto* ship=lobby.colonyDraft()->boardState().historicalShip(effect.restrictedShip);
+                if (ship) detail+="    "+std::string(shipName(ship->type))+" restricted";
+            }
             fill(r,{x-282,y+row-15,564,30},tint(panel));
             label(row,detail,18,ink);
             row+=36;

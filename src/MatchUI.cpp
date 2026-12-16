@@ -32,6 +32,12 @@ int measure(std::string_view value, int row)
 void color(SDL_Renderer* r, SDL_Color c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
 }
 
+void invalidate(SDL_Renderer* r)
+{
+    if (auto* texture=font(r)) SDL_DestroyTexture(texture);
+    SDL_ClearProperty(SDL_GetRendererProperties(r),fontKey);
+}
+
 bool initialize(SDL_Renderer* r)
 {
     if (font(r)) return true;
@@ -59,6 +65,12 @@ void box(SDL_Renderer* r, SDL_FRect b, SDL_Color background, SDL_Color edge)
 {
     fill(r,b,background);
     border(r,b,edge);
+}
+
+int textWidth(std::string_view value,int size)
+{
+    const int row=rowFor(size);
+    return measure(value,row)*size/sizes[row];
 }
 
 void text(SDL_Renderer* r, SDL_FRect b, std::string_view value, int size, SDL_Color c, Align align)

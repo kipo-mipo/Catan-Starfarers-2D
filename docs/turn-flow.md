@@ -38,7 +38,7 @@ and cards have no direct VP line. Scores are derived from the frozen position.
 **View Board** opens a read-only view. Middle drag, wheel, **Fit Board** and
 special-planet hover remain available. **Final Scores** restores the selected
 breakdown. **Leave Lobby** uses the ordinary disconnect path, which ends this
-match for the remaining peers too. Choose **Auto Host / Join** to connect again.
+match for the remaining peers too. Choose **Play LAN Multiplayer** to connect again.
 The next match ID starts with fresh panels, history and camera. **Quit** exits.
 See the [test guide](full-match-testing.md) for integration coverage.
 
@@ -54,7 +54,9 @@ The circular seating order is the original draft order, using explicit roster
 IDs. With 2-4 players there is one pilot. With 5-6 players Pilot 2 is three seats
 after Pilot 1. Both pilots receive normal reserve entitlements. Trade & Build
 runs Pilot 1 then Pilot 2, followed by Flight for Pilot 1 then Pilot 2. Both pilot
-positions advance one seat after Flight. `TradingPermission::SupplyOnly` records
+positions advance one seat after Flight. Each exhausted opportunity ends
+automatically in its own host tick. Optional movement and founding retain
+the explicit pass action. See [Flight](flight.md). `TradingPermission::SupplyOnly` records
 Pilot 2's restriction. Both pilots may trade with supply and buy upgrades during
 their own opportunity.
 

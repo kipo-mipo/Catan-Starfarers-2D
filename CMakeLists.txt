@@ -10,8 +10,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Keep SDL inside the project and build it with us.
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-set(SDL_STATIC ON CACHE BOOL "" FORCE)
+if(ANDROID)
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+else()
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+endif()
 
 add_subdirectory(external/SDL EXCLUDE_FROM_ALL)
 
@@ -21,7 +26,30 @@ if(WIN32)
     target_link_libraries(LanLobby PRIVATE ws2_32)
 endif()
 
-add_executable(MyGame src/main.cpp)
+# The generated list is compiled into mobile builds. SDL reads the same relative
+# names from the bundle or the Android asset manager without enumerating it.
+file(GLOB packaged_boards CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "assets/boards/*.json")
+set(board_manifest "")
+foreach(path IN LISTS packaged_boards)
+    string(APPEND board_manifest "    \"${path}\",\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/packaged_boards.inc" CONTENT "${board_manifest}")
+set(game_assets ${packaged_boards} assets/sectors/starfarers_sector_catalog.json)
+if(ANDROID)
+    add_library(MyGame SHARED src/main.cpp)
+    set_target_properties(MyGame PROPERTIES OUTPUT_NAME main)
+    foreach(path IN LISTS game_assets)
+        configure_file("${path}" "android-assets/${path}" COPYONLY)
+    endforeach()
+elseif(IOS)
+    add_executable(MyGame MACOSX_BUNDLE src/main.cpp ${game_assets})
+    foreach(path IN LISTS game_assets)
+        get_filename_component(folder "${path}" DIRECTORY)
+        set_source_files_properties("${path}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/${folder}")
+    endforeach()
+else()
+    add_executable(MyGame src/main.cpp)
+endif()
 # Embed the pre-baked OFL font. Running the game never requires Python or a font path.
 set(atlas "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/barlow.png")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${atlas}")
@@ -33,7 +61,7 @@ target_include_directories(MatchUI PUBLIC include PRIVATE assets/fonts "${CMAKE_
 target_link_libraries(MatchUI PUBLIC SDL3::SDL3)
 
 add_library(GameUI STATIC
-    src/Game.cpp src/GameHUD.cpp
+    src/Game.cpp src/GameAssets.cpp src/PointerInput.cpp src/GameHUD.cpp src/Menu.cpp
     src/GameOverPanel.cpp
     src/Button.cpp
     src/Slider.cpp
@@ -57,7 +85,7 @@ add_library(GameLogic src/GameRules.cpp src/Player.cpp src/StartingPlacement.cpp
     src/CombatRules.cpp src/EncounterRules.cpp src/MatchEncounter.cpp)
 target_include_directories(GameLogic PUBLIC include)
 
-target_include_directories(GameUI PUBLIC
+target_include_directories(GameUI PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
@@ -90,7 +118,12 @@ else()
     )
 endif()
 
-include(CTest)
+if(CMAKE_CROSSCOMPILING OR IOS OR ANDROID)
+    set(BUILD_TESTING OFF)
+    set(BUILD_BOARD_EDITOR OFF)
+else()
+    include(CTest)
+endif()
 
 # The reusable board library has no SDL or editor dependency.
 add_library(BoardCore
@@ -244,6 +277,19 @@ if(BUILD_TESTING)
     target_link_libraries(BoardTests PRIVATE BoardCore)
     target_include_directories(BoardTests PRIVATE tools/BoardEditor)
     add_test(NAME BoardTests COMMAND BoardTests "${CMAKE_CURRENT_SOURCE_DIR}/assets/boards")
+    add_executable(PointerInputTests tests/PointerInputTests.cpp)
+    target_link_libraries(PointerInputTests PRIVATE GameUI)
+    add_test(NAME PointerInputTests COMMAND PointerInputTests)
+    # Exercise desktop asset discovery from a nested executable directory
+    # without assuming the build tree is inside the source tree.
+    set(asset_fixture "${CMAKE_CURRENT_BINARY_DIR}/asset-fixture")
+    foreach(path IN ITEMS assets/boards/classic.json assets/sectors/starfarers_sector_catalog.json)
+        configure_file("${path}" "${asset_fixture}/${path}" COPYONLY)
+    endforeach()
+    add_executable(GameAssetsTests tests/GameAssetsTests.cpp)
+    target_link_libraries(GameAssetsTests PRIVATE GameUI)
+    set_target_properties(GameAssetsTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${asset_fixture}/build/$<CONFIG>")
+    add_test(NAME GameAssetsTests COMMAND GameAssetsTests WORKING_DIRECTORY "$<TARGET_FILE_DIR:GameAssetsTests>")
     add_executable(ButtonTests tests/ButtonTests.cpp src/Button.cpp)
     target_include_directories(ButtonTests PRIVATE include)
     target_link_libraries(ButtonTests PRIVATE MatchUI SDL3::SDL3)
@@ -260,10 +306,16 @@ if(BUILD_TESTING)
     add_test(NAME SettingsTests COMMAND SettingsTests)
     add_executable(LobbyIdentityTests tests/LobbyIdentityTests.cpp src/LobbyIdentityPanel.cpp)
     target_include_directories(LobbyIdentityTests PRIVATE include)
-    target_link_libraries(LobbyIdentityTests PRIVATE SDL3::SDL3)
+    target_link_libraries(LobbyIdentityTests PRIVATE MatchUI SDL3::SDL3)
     add_test(NAME LobbyIdentityTests COMMAND LobbyIdentityTests)
     add_executable(FullMatchIntegrationTests tests/FullMatchIntegrationTests.cpp)
     target_link_libraries(FullMatchIntegrationTests PRIVATE GameUI)
+    foreach(card IN ITEMS cargo storm)
+        add_test(NAME EncounterLAN${card} COMMAND FullMatchIntegrationTests 2 "${CMAKE_CURRENT_BINARY_DIR}" ${card})
+        set_tests_properties(EncounterLAN${card} PROPERTIES TIMEOUT 90 LABELS "lan;sdl;touch"
+            RESOURCE_LOCK playerPort2 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
+    endforeach()
     foreach(players IN ITEMS 2 6)
         add_test(NAME FullMatchLAN${players} COMMAND FullMatchIntegrationTests ${players} "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(FullMatchLAN${players} PROPERTIES TIMEOUT 180 LABELS "lan;sdl;full-match"

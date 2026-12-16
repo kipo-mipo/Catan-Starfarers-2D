@@ -76,6 +76,12 @@ private:
     void updateFlight(const LanLobby&);
     void handleFlightBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);
     void renderRoute(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
+    bool choosingShip(const LanLobby&) const;
+    std::optional<board::VertexCoord> encounterPress_;
+    std::vector<std::pair<int,Button>> stackedShips_;
+    void encounterShipsAt(board::VertexCoord, const StartingColonyDraft&, const LanLobby&, SDL_FRect);
+    void pickEncounterShip(const SDL_Event&, const LanLobby&, const BoardRenderer&, SDL_FRect);
+    void highlightShips(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
     void updateEncounter(const LanLobby&);
     bool handleEncounter(const SDL_Event&, LanLobby&);
     void renderEncounter(SDL_Renderer*, const LanLobby&) const;

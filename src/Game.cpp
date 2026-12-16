@@ -5,29 +5,13 @@
 #include <iostream>
 #include <algorithm>
 
-namespace
+bool Game::init(bool preview)
 {
-// Bound long file/parser diagnostics to their panel. Full details go to stderr.
-void wrappedText(SDL_Renderer* renderer, const std::string& text, float x, float y,
-                 std::size_t columns, int rows)
-{
-    std::size_t offset = 0;
-    for (int row = 0; row < rows && offset < text.size(); ++row)
-    {
-        const auto newline = text.find('\n', offset);
-        const auto count = std::min({columns, text.size() - offset,
-                                    newline == std::string::npos ? text.size() : newline - offset});
-        auto line = text.substr(offset, count);
-        offset += count;
-        if (offset < text.size() && text[offset] == '\n') ++offset;
-        if (row == rows - 1 && offset < text.size()) line = line.substr(0, columns - 3) + "...";
-        SDL_RenderDebugText(renderer, x, y + row * 16.0f, line.c_str());
-    }
-}
-}
-
-bool Game::init()
-{
+    mobile=preview;
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    mobile=true;
+#endif
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
         std::cerr << "SDL_Init failed: " << SDL_GetError() << '\n';
@@ -36,9 +20,9 @@ bool Game::init()
 
     window = SDL_CreateWindow(
         "Catan Starfarers 2D",
-        1280,
-        720,
-        SDL_WINDOW_RESIZABLE
+        preview?900:1280,
+        preview?480:720,
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
 
     if (!window)
@@ -62,6 +46,11 @@ bool Game::init()
         return false;
     }
     if (!art::initialize(renderer)) SDL_Log("Starfield fallback: %s",SDL_GetError());
+    SDL_SetBooleanProperty(SDL_GetRendererProperties(renderer),ui::matchButtons,true);
+    autoButton.setPrimary(true);
+    startButton.setPrimary(true);
+    doneButton.setPrimary(true);
+    if (!SDL_AddEventWatch(lifecycle,this)) return false;
     running = true;
     return true;
 }
@@ -88,9 +77,40 @@ void Game::run()
             break;
         }
 
-        update(deltaTime);
+        if (background.load()) { SDL_Delay(30); continue; }
+        update(resetClock?0.f:std::clamp(deltaTime,0.f,.25f));
+        resetClock=false;
         render();
     }
+}
+
+// SDL may deliver lifecycle events only to a watcher, on another thread.
+// Defer SDL/UI work to the main thread, including a rapid suspend/resume pair.
+bool SDLCALL Game::lifecycle(void* data,SDL_Event* event)
+{
+    auto& game=*static_cast<Game*>(data);
+    switch (event->type)
+    {
+    case SDL_EVENT_TERMINATING: game.terminating=true; break;
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_DID_ENTER_BACKGROUND: game.background=true; game.interrupted=true; break;
+    case SDL_EVENT_DID_ENTER_FOREGROUND: game.interrupted=true; game.background=false; break;
+    default: break;
+    }
+    return true;
+}
+
+void Game::cancelInput()
+{
+    pointerInput.cancel();
+    cancelMatchInput();
+    identityPanel.cancelInteraction(window);
+    settingsPanel.cancelInteraction();
+    boardSelectionPanel.cancelInteraction();
+    SDL_Event lost{};
+    lost.type=SDL_EVENT_WINDOW_FOCUS_LOST;
+    for (auto* b:{&editLobbyProfile,&autoButton,&startButton,&settingsButton,&controlsButton,&profileButton,&doneButton}) b->handleEvent(lost);
+    if (results) results->handleEvent(lost);
 }
 
 void Game::cancelMatchInput()
@@ -115,14 +135,41 @@ void Game::layoutMatch()
     const bool playing = gameRules && !results;
     int w=0, h=0;
     if (!SDL_GetRenderOutputSize(renderer,&w,&h) || w<=0 || h<=0) return;
-    const auto next = MatchLayout::calculate(w,h);
-    if (playing == matchCanvas && (!playing || (layout.width == next.width && layout.height == next.height))) return;
-    matchCanvas = playing;
-    SDL_SetBooleanProperty(SDL_GetRendererProperties(renderer),ui::matchButtons,playing);
+    SDL_Rect safe{};
+    int ww=0,wh=0;
+    SDL_GetWindowSize(window,&ww,&wh);
+    if (ww<=0 || wh<=0) return;
+    if (!SDL_GetWindowSafeArea(window,&safe) || safe.w<=0 || safe.h<=0) safe={0,0,ww,wh};
+    const auto pixels=MatchLayout::safeOutput(safe,ww,wh,w,h);
+    const auto next=mobile ? MatchLayout::touch(pixels.w,pixels.h,SDL_GetWindowDisplayScale(window))
+                           : MatchLayout::calculate(pixels.w,pixels.h);
+    if (playing==matchCanvas && layout.mobile==mobile && SDL_RectsEqual(&pixels,&safePixels)
+        && layout.width==next.width && layout.height==next.height) return;
+    safePixels=pixels;
+    matchCanvas=playing;
+    pointerInput.cancel();
     cancelMatchInput();
-    layout = next;
-    SDL_SetRenderLogicalPresentation(renderer,playing ? layout.width : 1280,playing ? layout.height : 720,
-        SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    turnPanel.stackedShips_.clear();
+    layout=next;
+    const int cw=playing?layout.width:1280, ch=playing?layout.height:720;
+    const float scale=std::min(float(pixels.w)/cw,float(pixels.h)/ch);
+    canvas={0,0,cw,ch};
+    if (pixels.w==w && pixels.h==h)
+    {
+        SDL_SetRenderScale(renderer,1,1);
+        SDL_SetRenderLogicalPresentation(renderer,cw,ch,SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        SDL_SetRenderViewport(renderer,nullptr);
+    }
+    else
+    {
+        // SDL's event conversion includes the viewport translation and render scale.
+        SDL_SetRenderLogicalPresentation(renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
+        SDL_SetRenderScale(renderer,scale,scale);
+        canvas.x=int(std::round((pixels.x+(pixels.w-cw*scale)/2)/scale));
+        canvas.y=int(std::round((pixels.y+(pixels.h-ch*scale)/2)/scale));
+        SDL_SetRenderViewport(renderer,&canvas);
+    }
+    identityPanel.updateKeyboard(window,renderer);
     if (playing)
     {
         fitButton.setBounds(layout.fit);
@@ -136,7 +183,9 @@ void Game::layoutMatch()
 
 void Game::setPopup(Popup next)
 {
+    pointerInput.cancel();
     cancelMatchInput();
+    layout.scroll=0;
     popup = next;
     auto& panel = turnPanel;
     panel.cardsView_ = next == Popup::Cards;
@@ -160,24 +209,36 @@ void Game::syncControls()
     const auto& t = lobby.turn();
     if (inputRevision != lobby.colonyDraft()->revision())
     {
+        pointerInput.cancel();
         cancelMatchInput();
+        layout.scroll=0;
         inputRevision = lobby.colonyDraft()->revision();
     }
-    const bool required = a.setupBonus || a.discard || (a.steal && !panel.targets_.empty()) || a.encounter || a.friendshipChoice || a.relief;
+    const bool required = a.setupBonus || a.discard || (a.steal && !panel.targets_.empty()) || (a.encounter && !panel.choosingShip(lobby)) || a.friendshipChoice || a.relief;
     if (required && popup != Popup::Decision) setPopup(Popup::Decision);
     if (!required && (popup == Popup::Decision ||
         (popup == Popup::Build && !a.tradeAndBuild && !a.pending) ||
         (popup == Popup::Trade && (!t || t->phase()!=TurnPhase::TradeAndBuild ||
             (!a.pending && !a.tradeAndBuild && !t->pendingTrade()))))) setPopup(Popup::None);
 
-    if (popup == Popup::Menu) layout.centerPanel(412,48);
+    if (popup == Popup::Menu)
+    {
+        layout.centerPanel(412,mobile && t?112:48);
+        if (mobile && t)
+        {
+            const float x=float(layout.content.x), y=layout.content.y+64.f;
+            layout.history={x,y,128,46};
+            layout.friends={x+140,y,132,46};
+            layout.report={x+284,y,128,46};
+        }
+    }
     else if (popup == Popup::History) layout.historyPanel();
     else if (a.setupBonus) layout.centerPanel(520,
         colonyPanel.skipButton_.isVisible() || !lobby.placementError().empty() ? 320 : 244);
     else if (a.discard) layout.centerPanel(512,390);
     else if (a.steal) layout.centerPanel(540,37+74*int(panel.targets_.size()));
     else if (a.relief) layout.centerPanel(600,206);
-    else if (a.encounter) layout.centerPanel(600,int(panel.confirmEncounter_.rect().y)+44);
+    else if (a.encounter && !panel.choosingShip(lobby)) layout.centerPanel(600,int(panel.confirmEncounter_.rect().y)+44);
     else if (a.friendshipChoice || popup == Popup::Cards) layout.centerPanel(680,panel.friendshipHeight_);
     else if (popup == Popup::Report) layout.centerPanel(600,76+36*std::min(10,int(panel.reportLines(lobby).size())));
     else if (popup == Popup::Build) layout.centerPanel(600,408);
@@ -190,12 +251,13 @@ void Game::syncControls()
     quitButton.setBounds(layout.quit);
     menuButton.setBounds(layout.menu);
     historyButton.setBounds(layout.history);
+    historyButton.setVisible(!mobile || popup==Popup::Menu);
     panel.cardsButton_.setBounds(layout.friends);
     panel.cardsButton_.setText("Friendship");
     panel.reportButton_.setBounds(layout.report);
     panel.reportButton_.setText("Report");
-    panel.reportButton_.setVisible(t.has_value());
-    panel.cardsButton_.setVisible(t.has_value());
+    panel.reportButton_.setVisible(t.has_value() && (!mobile || popup==Popup::Menu));
+    panel.cardsButton_.setVisible(t.has_value() && (!mobile || popup==Popup::Menu));
     panel.action_.setBounds(a.discard ? SDL_FRect{0,350,512,40} : layout.finish);
     buildButton.setBounds(layout.build);
     buildButton.setVisible(a.tradeAndBuild);
@@ -247,6 +309,11 @@ void Game::syncConfirmation()
         attach(panel.build_,*panel.shipPicker_.selected(),panel.shipType_==ShipType::Trade ? "Build Trade Ship" : "Build Colony Ship");
     else if (panel.selectingSpaceports(lobby) && panel.portRejection(lobby).empty())
         attach(panel.buildPort_,*panel.portPicker_.selected(),"Upgrade to Spaceport");
+    else if (panel.choosingShip(lobby) && panel.context(lobby).encounter && panel.encounterSelection_)
+    {
+        const auto* ship=lobby.colonyDraft()->boardState().findShip(*panel.encounterSelection_);
+        if (ship) attach(panel.confirmEncounter_,ship->position,ship->type==ShipType::Trade ? "Select Trade Ship" : "Select Colony Ship");
+    }
     else if (panel.selectingFlight(lobby))
     {
         if (!panel.route_.empty() && panel.moveRejection(lobby).empty())
@@ -273,7 +340,12 @@ void Game::confirmSelection()
     else
     {
         TurnRequest request;
-        if (confirmation==&panel.build_)
+        if (confirmation==&panel.confirmEncounter_)
+        {
+            request.action=TurnAction::ChooseEncounter;
+            request.encounterChoice=lobby.turn()->encounterDecision(*panel.encounterSelection_);
+        }
+        else if (confirmation==&panel.build_)
         {
             request.action=TurnAction::BuildShip;
             request.shipBuild=ShipBuildRequest{panel.shipType_,*panel.shipPicker_.selected()};
@@ -310,6 +382,10 @@ void Game::handleMatchEvent(const SDL_Event& e)
         if (popup != Popup::Decision)
         {
             setPopup(Popup::None);
+            panel.encounterSelection_.reset();
+            panel.stackedShips_.clear();
+            panel.shipPicker_.clearSelection();
+            panel.portPicker_.clearSelection();
             panel.selectedShip_ = 0;
             panel.route_.clear();
             colonyPanel.picker_.clearSelection();
@@ -321,12 +397,15 @@ void Game::handleMatchEvent(const SDL_Event& e)
     else if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN || e.type==SDL_EVENT_MOUSE_BUTTON_UP) p={e.button.x,e.button.y};
     else if (e.type==SDL_EVENT_MOUSE_WHEEL) p={e.wheel.mouse_x,e.wheel.mouse_y};
     else return;
+    const bool onStack=popup==Popup::None && panel.choosingShip(lobby) && panel.context(lobby).encounter &&
+        std::any_of(panel.stackedShips_.begin(),panel.stackedShips_.end(),
+            [p](const auto& entry){return entry.second.contains(p.x,p.y);});
     const bool onConfirmation = confirmation && confirmation->contains(p.x,p.y);
     const bool onShipType=panel.selectingShips(lobby) &&
         (panel.shipTypes_[0].contains(p.x,p.y) || panel.shipTypes_[1].contains(p.x,p.y));
-    const bool onBoard = !onShipType && !onConfirmation && popup==Popup::None && matchBoard.data() && layout.onBoard(p);
+    const bool onBoard = !onStack && !onShipType && !onConfirmation && popup==Popup::None && matchBoard.data() && layout.onBoard(p);
     if (capturedButton && (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN || e.type==SDL_EVENT_MOUSE_WHEEL)) return;
-    const auto surface=onBoard ? Surface::Board : onConfirmation ? Surface::Anchor :
+    const auto surface=onBoard ? Surface::Board : (onConfirmation || onStack) ? Surface::Anchor :
         SDL_PointInRectFloat(&p,&layout.hand) ? Surface::Hand : popup!=Popup::None ? Surface::Popup : Surface::Hud;
     if (surface!=pointerSurface)
     {
@@ -340,6 +419,18 @@ void Game::handleMatchEvent(const SDL_Event& e)
     {
         if (e.button.button!=capturedButton) return;
         capturedButton=0;
+    }
+    if (onStack)
+    {
+        for (auto& [id,button] : panel.stackedShips_)
+            if (button.handleEvent(e)) panel.encounterSelection_=id;
+        if (panel.encounterSelection_)
+        {
+            panel.stackedShips_.clear();
+            panel.update(lobby);
+            syncConfirmation();
+        }
+        return;
     }
     if (onConfirmation)
     {
@@ -363,11 +454,34 @@ void Game::handleMatchEvent(const SDL_Event& e)
             if (popup!=Popup::Decision && closeButton.handleEvent(e)) { setPopup(Popup::None); return; }
             if (popup==Popup::Menu)
             {
+                if (mobile && lobby.turn())
+                {
+                    if (historyButton.handleEvent(e)) { setPopup(Popup::History); return; }
+                    if (panel.cardsButton_.handleEvent(e)) { setPopup(Popup::Cards); return; }
+                    if (panel.reportButton_.handleEvent(e)) { setPopup(Popup::Report); return; }
+                }
                 if (quitButton.handleEvent(e)) running=false;
                 if (leaveButton.handleEvent(e)) lobby.leave();
             }
             else if (popup!=Popup::History)
             {
+                if (mobile)
+                {
+                    const auto b=layout.content;
+                    if (p.y<b.y || p.y>=b.y+b.h || p.x<b.x || p.x>=b.x+b.w)
+                    { panel.cancelPresses(); colonyPanel.cancelPresses(); return; }
+                    if (e.type==SDL_EVENT_MOUSE_WHEEL && layout.overflow)
+                    {
+                        const int next=std::clamp(layout.scroll-ui::wheelSteps(e)*42,0,layout.overflow);
+                        if (next!=layout.scroll)
+                        {
+                            panel.cancelPresses();
+                            colonyPanel.cancelPresses();
+                            layout.scroll=next;
+                            return;
+                        }
+                    }
+                }
                 const auto local = layout.toPanel(e);
                 if (lobby.turn()) panel.handleEvent(local,lobby);
                 else colonyPanel.handleEvent(local,lobby);
@@ -412,7 +526,8 @@ void Game::handleMatchEvent(const SDL_Event& e)
     }
     planetPointer = BoardPoint{p.x,p.y};
     const auto& topology = matchBoard.data()->topology;
-    if (turnPanel.selectingShips(lobby) || turnPanel.selectingSpaceports(lobby) || turnPanel.selectingFlight(lobby))
+    if (turnPanel.choosingShip(lobby)) panel.pickEncounterShip(e,lobby,boardRenderer,layout.board);
+    else if (turnPanel.selectingShips(lobby) || turnPanel.selectingSpaceports(lobby) || turnPanel.selectingFlight(lobby))
         turnPanel.handleBoardEvent(e,lobby,topology,boardRenderer,layout.board);
     else colonyPanel.handleBoardEvent(e,topology,boardRenderer,layout.board);
     boardRenderer.handleEvent(e,layout.board);
@@ -428,6 +543,14 @@ void Game::handleEvents()
 {
     SDL_Event event;
 
+    if (terminating.load()) { running=false; return; }
+    if (interrupted.exchange(false))
+    {
+        cancelInput();
+        resetClock=true;
+        SDL_FlushEvents(SDL_EVENT_FINGER_FIRST,SDL_EVENT_FINGER_LAST);
+        SDL_FlushEvents(SDL_EVENT_MOUSE_MOTION,SDL_EVENT_MOUSE_WHEEL);
+    }
     while (SDL_PollEvent(&event))
     {
         if (event.type == SDL_EVENT_QUIT)
@@ -435,84 +558,172 @@ void Game::handleEvents()
             running = false;
         }
 
-        if (event.type==SDL_EVENT_WINDOW_RESIZED || event.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
+        if (event.type==SDL_EVENT_RENDER_DEVICE_LOST) { running=false; break; }
+        if (event.type==SDL_EVENT_RENDER_DEVICE_RESET)
+        {
+            cancelInput();
+            art::invalidate(renderer);
+            ui::invalidate(renderer);
+            if (!ui::initialize(renderer)) { running=false; break; }
+            art::initialize(renderer);
+            safePixels={};
             layoutMatch();
+        }
+        if (background.load() || interrupted.load()) continue;
+        if (event.type==SDL_EVENT_WINDOW_FOCUS_LOST || event.type==SDL_EVENT_FINGER_CANCELED) cancelInput();
+        if (event.type==SDL_EVENT_WINDOW_RESIZED || event.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+            event.type==SDL_EVENT_WINDOW_SAFE_AREA_CHANGED || event.type==SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED)
+        {
+            pointerInput.cancel();
+            layoutMatch();
+        }
         // Keep hit testing aligned with rendering on high-DPI displays.
         if (!SDL_ConvertEventToRenderCoordinates(renderer, &event)) continue;
-        if (results && event.type == SDL_EVENT_MOUSE_MOTION) planetPointer = BoardPoint{event.motion.x, event.motion.y};
-        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) planetPointer.reset();
-        const auto state = lobby.state();
-        const bool canEditSettings = state == LanLobby::State::Hosting && !lobby.matchStarted();
-        settingsButton.setVisible(canEditSettings);
-        startButton.setVisible(lobby.canStart());
-        if (!canEditSettings) settingsPanel.close();
-        if (settingsPanel.isOpen())
+        if (PointerInput::synthetic(event)) continue;
+        if (event.type>=SDL_EVENT_FINGER_FIRST && event.type<=SDL_EVENT_FINGER_LAST)
+            handleFinger(event.tfinger);
+        else dispatch(event);
+    }
+}
+
+void Game::handleFinger(const SDL_TouchFingerEvent& finger)
+{
+    using Hit=PointerInput::Surface;
+    using Kind=PointerInput::Kind;
+    const SDL_FPoint p{finger.x,finger.y};
+    Hit surface=Hit::Control;
+    if (settingsPanel.isOpen()) surface=settingsPanel.sliderAt(p) ? Hit::Slider : Hit::List;
+    else if (menuView==MenuView::Profile && std::hypot(p.x-170,p.y-318)<=65) surface=Hit::Color;
+    else if (matchCanvas && popup!=Popup::None) surface=Hit::List;
+    else if (matchCanvas && !hud.presenting() && layout.onBoard(p)) surface=Hit::Board;
+    else if (results && results->viewingBoard() && SDL_PointInRectFloat(&p,&GameOverPanel::viewport)) surface=Hit::Board;
+    if (finger.type==SDL_EVENT_FINGER_DOWN && hud.presenting() && matchCanvas) { pointerInput.cancel(); return; }
+    const auto gesture=pointerInput.finger(finger,surface,9.f);
+    if (gesture.kind==Kind::Camera)
+    {
+        boardRenderer.transform(gesture.from,gesture.to,gesture.scale,results?GameOverPanel::viewport:layout.board);
+        planetPointer.reset();
+        if (matchCanvas) syncConfirmation();
+        return;
+    }
+    SDL_Event e{};
+    if (gesture.kind==Kind::Scroll)
+    {
+        e.type=SDL_EVENT_MOUSE_WHEEL;
+        e.wheel.mouse_x=gesture.from.x; e.wheel.mouse_y=gesture.from.y;
+        e.wheel.y=gesture.scale;
+        dispatch(e);
+        return;
+    }
+    if (gesture.kind!=Kind::Tap && gesture.kind!=Kind::Adjust) return;
+    e.type=SDL_EVENT_MOUSE_MOTION;
+    e.motion.x=gesture.from.x; e.motion.y=gesture.from.y;
+    dispatch(e);
+    e={};
+    e.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button=SDL_BUTTON_LEFT;
+    e.button.x=gesture.from.x; e.button.y=gesture.from.y;
+    dispatch(e);
+    e.type=SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.x=gesture.to.x; e.button.y=gesture.to.y;
+    dispatch(e);
+}
+
+void Game::dispatch(SDL_Event event)
+{
+    if (results && event.type == SDL_EVENT_MOUSE_MOTION) planetPointer = BoardPoint{event.motion.x, event.motion.y};
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) planetPointer.reset();
+    const auto state = lobby.state();
+    const bool canEditSettings = state == LanLobby::State::Hosting && !lobby.matchStarted();
+    settingsButton.setVisible(canEditSettings);
+    startButton.setVisible(lobby.canStart());
+    if (!canEditSettings) settingsPanel.close();
+    if (settingsPanel.isOpen())
+    {
+        settingsPanel.setSettings(lobby.settings());
+        if (settingsPanel.handleEvent(event)) lobby.setSettings(settingsPanel.settings());
+        // Includes the event which closes the modal; never dispatch it below.
+        return;
+    }
+    if (canEditSettings && menuView==MenuView::Home && settingsButton.handleEvent(event))
+    {
+        identityPanel.cancelInteraction(window);
+        boardSelectionPanel.cancelInteraction();
+        SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+        startButton.handleEvent(lost); leaveButton.handleEvent(lost); quitButton.handleEvent(lost);
+        settingsPanel.setSettings(lobby.settings());
+        settingsPanel.open();
+        return;
+    }
+    if (lobby.matchStarted() && !results)
+    {
+        // Victory or startup can commit before this event queue drains.
+        if (gameRules && !(lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft())))
+            handleMatchEvent(event);
+        return;
+    }
+    if (results && quitButton.handleEvent(event))
+    {
+        running = false;
+    }
+    if (results)
+    {
+        results->handleEvent(event);
+        if (results->viewingBoard() && matchBoard.data())
         {
-            settingsPanel.setSettings(lobby.settings());
-            if (settingsPanel.handleEvent(event)) lobby.setSettings(settingsPanel.settings());
-            // Includes the event which closes the modal; never dispatch it below.
-            continue;
+            boardRenderer.handleEvent(event, GameOverPanel::viewport);
+            if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, GameOverPanel::viewport);
         }
-        if (canEditSettings && settingsButton.handleEvent(event))
+        if (leaveButton.handleEvent(event)) lobby.leave();
+        return;
+    }
+    if (gameRules) return; // Leaving, before the next update.
+    const bool home=state==LanLobby::State::Idle || state==LanLobby::State::Error;
+    if (menuView!=MenuView::Home)
+    {
+        if (menuView==MenuView::Profile)
+        {
+            if (identityPanel.handleEvent(event,window)) lobby.setIdentity(identityPanel.name(),identityPanel.color());
+            if (event.type==SDL_EVENT_TEXT_INPUT || event.type==SDL_EVENT_KEY_DOWN) identityPanel.updateKeyboard(window,renderer);
+        }
+        if (doneButton.handleEvent(event) || (event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE))
         {
             identityPanel.cancelInteraction(window);
-            boardSelectionPanel.cancelInteraction();
-            SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
-            startButton.handleEvent(lost); leaveButton.handleEvent(lost); quitButton.handleEvent(lost);
-            settingsPanel.setSettings(lobby.settings());
-            settingsPanel.open();
-            continue;
+            menuView=MenuView::Home;
         }
-        if (lobby.matchStarted() && !results)
+        return;
+    }
+    if (home)
+    {
+        if (profileButton.handleEvent(event)) menuView=MenuView::Profile;
+        if (controlsButton.handleEvent(event)) menuView=MenuView::Controls;
+        if (quitButton.handleEvent(event)) running=false;
+        if (autoButton.handleEvent(event)) lobby.begin();
+    }
+    else
+    {
+        if (editLobbyProfile.handleEvent(event))
         {
-            // Victory or startup can commit before this event queue drains.
-            if (gameRules && !(lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft())))
-                handleMatchEvent(event);
-            continue;
+            cancelInput();
+            menuView=MenuView::Profile;
+            return;
         }
-        if (quitButton.handleEvent(event))
-        {
-            running = false;
-        }
-        if (results)
-        {
-            results->handleEvent(event);
-            if (results->viewingBoard() && matchBoard.data())
-            {
-                boardRenderer.handleEvent(event, GameOverPanel::viewport);
-                if (fitButton.handleEvent(event)) boardRenderer.fit(matchBoard.data()->topology, GameOverPanel::viewport);
-            }
-            if (leaveButton.handleEvent(event)) lobby.leave();
-            continue;
-        }
-        if (gameRules) continue; // Leaving, before the next update.
-        boardSelectionPanel.handleEvent(event, lobby);
-        if (!lobby.matchStarted())
-        {
-            if (identityPanel.handleEvent(event, window))
-                lobby.setIdentity(identityPanel.name(), identityPanel.color());
-        }
-        else identityPanel.cancelInteraction(window);
-        if (state == LanLobby::State::Idle || state == LanLobby::State::Error)
-        {
-            if (autoButton.handleEvent(event)) lobby.begin();
-        }
-        else
-        {
-            // Feed disabled/hidden buttons too, so a press cannot survive a state change.
-            const bool startClicked = startButton.handleEvent(event);
-            if (startClicked && lobby.canStart()) lobby.startMatch();
-            if (leaveButton.handleEvent(event)) lobby.leave();
-        }
+        boardSelectionPanel.handleEvent(event,lobby);
+        // Feed disabled/hidden buttons too, so a press cannot survive a state change.
+        const bool startClicked = startButton.handleEvent(event);
+        if (startClicked && lobby.canStart()) lobby.startMatch();
+        if (leaveButton.handleEvent(event)) lobby.leave();
     }
 }
 
 void Game::update(float deltaTime)
 {
+    menuSeconds=BoardPresentation::advance(menuSeconds,deltaTime);
     lobby.update(deltaTime);
     boardSelectionPanel.update(lobby);
     if (lobby.matchStarted() && (!gameRules || initializedMatchId != lobby.matchId()))
     {
+        pointerInput.cancel();
         initializedMatchId = lobby.matchId();
         results.reset();
         planetPointer.reset();
@@ -528,6 +739,7 @@ void Game::update(float deltaTime)
     }
     else if (!lobby.matchStarted() && gameRules)
     {
+        pointerInput.cancel();
         initializedMatchId = 0;
         results.reset();
         planetPointer.reset();
@@ -552,12 +764,17 @@ void Game::update(float deltaTime)
         SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
         settingsButton.handleEvent(lost);
     }
-    if (lobby.matchStarted()) identityPanel.cancelInteraction(window);
+    if (lobby.matchStarted())
+    {
+        menuView=MenuView::Home;
+        identityPanel.cancelInteraction(window);
+    }
     if (!results && lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft()))
     {
         turnPanel.reset();
         colonyPanel.reset();
         planetPointer.reset();
+        cancelInput();
         results.emplace(lobby);
         if (matchBoard.data()) boardRenderer.fit(matchBoard.data()->topology, GameOverPanel::viewport);
     }
@@ -584,7 +801,7 @@ void Game::update(float deltaTime)
     }
     else if (!gameRules)
     {
-        fitButton.setBounds({80,430,400,56}); leaveButton.setBounds({80,510,400,64}); quitButton.setBounds({80,590,400,64});
+        leaveButton.setBounds({60,570,510,60}); quitButton.setBounds({298,486,202,54});
     }
 }
 
@@ -599,70 +816,7 @@ void Game::render()
         SDL_RenderPresent(renderer);
         return;
     }
-    SDL_SetRenderScale(renderer, 2.0f, 2.0f);
-    SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-    SDL_RenderDebugText(renderer, 220, 28, "CATAN STARFARERS 2D");
-    SDL_RenderDebugText(renderer, 220, 50, "LAN LOBBY  |  2-6 PLAYERS");
-    SDL_SetRenderScale(renderer, 1.0f, 1.0f);
-    wrappedText(renderer, lobby.setupError().empty() ? lobby.status() : "Setup failed. See details below and console.", 80, 130, 64, 2);
-    if (!lobby.matchStarted()) identityPanel.render(renderer);
-    const auto players = lobby.roster();
-    if (!players.empty())
-    {
-        const std::string count = "Players: " + std::to_string(players.size()) + " / 6";
-        SDL_RenderDebugText(renderer, 285, 240, count.c_str());
-        for (std::size_t i = 0; i < players.size(); ++i)
-        {
-            const auto& player = players[i];
-            const int id = player.id;
-            const std::string label = player.name
-                + (id == 1 ? "  (Host)" : "") + (id == lobby.localPlayerId() ? "  (You)" : "");
-            const float y = 260 + static_cast<float>(i) * 25;
-            const auto color = player.color;
-            const SDL_FRect row{281, y - 4, 330, 21};
-            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-            SDL_RenderFillRect(renderer, &row);
-            SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, 255);
-            SDL_RenderDebugText(renderer, 285, y, label.c_str());
-        }
-    }
-    SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-    const auto state = lobby.state();
-    boardSelectionPanel.render(renderer, lobby);
-    if (state == LanLobby::State::Idle || state == LanLobby::State::Error)
-        autoButton.render(renderer);
-    else
-    {
-        if (state == LanLobby::State::Hosting && !lobby.matchStarted())
-        {
-            settingsButton.render(renderer);
-            const bool ready = lobby.canStart();
-            startButton.setText("Start Match");
-            startButton.render(renderer);
-            if (!ready) SDL_RenderDebugText(renderer, 80, 450, "Complete setup and connect at least two players.");
-        }
-        leaveButton.render(renderer);
-    }
-    quitButton.render(renderer);
-    if (state == LanLobby::State::Hosting || state == LanLobby::State::Joined)
-    {
-        const auto plan = lobby.startingPlacementPlan();
-        SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-        const auto summary = std::string("Starting setup: ") + startingPlacementModeName(plan.mode)
-            + (plan.valid ? " | " + std::to_string(plan.roundsPerPlayer) + " rounds/player" : " | Invalid");
-        wrappedText(renderer, summary, 640, 330, 70, 2);
-        if (!plan.valid)
-        {
-            SDL_SetRenderDrawColor(renderer, 255, 170, 155, 255);
-            wrappedText(renderer, plan.error, 640, 430, 70, 5);
-        }
-    }
-    if (!lobby.setupError().empty())
-    {
-        SDL_SetRenderDrawColor(renderer, 255, 170, 155, 255);
-        wrappedText(renderer, lobby.setupError(), 80, 665, 140, 3);
-    }
-    settingsPanel.render(renderer);
+    renderLobby();
     SDL_RenderPresent(renderer);
 }
 
@@ -719,9 +873,12 @@ void Game::renderControls()
     menuButton.render(renderer);
     if (lobby.turn())
     {
-        historyButton.render(renderer);
-        panel.cardsButton_.render(renderer);
-        panel.reportButton_.render(renderer);
+        if (!mobile)
+        {
+            historyButton.render(renderer);
+            panel.cardsButton_.render(renderer);
+            panel.reportButton_.render(renderer);
+        }
         offerButton.render(renderer);
         buildButton.render(renderer);
         if (!a.discard) panel.action_.render(renderer);
@@ -753,10 +910,28 @@ void Game::renderControls()
             else if (t.flight().interrupted(panel.selectedShip_)) hint += "     Sector discovered. Choose again.";
             else hint += "     " + t.finishFlightRejection(*lobby.colonyDraft(),panel.topology(lobby),*lobby.matchSetup());
         }
+        if (panel.choosingShip(lobby))
+        {
+            const auto& t=*lobby.turn();
+            const auto& encounter=t.encounter();
+            const auto& def=encounterDefinition(encounter.card);
+            const float x=layout.finish.x;
+            const float width=(mobile?layout.fit.x:layout.report.x)-x-8;
+            std::string title=def.title;
+            if (a.encounter && panel.encounterSelection_)
+                title+="    /    Speed "+std::to_string(t.remainingSpeed(*panel.encounterSelection_,lobby.localPlayerId()));
+            ui::text(renderer,{x,layout.bar.y,width,20},title,16,ui::gold,ui::Align::Center);
+            const auto prompt=a.encounter ? def.nodes[encounter.choosingInitial()?0:encounter.node].prompt
+                : a.pending ? "Waiting for host confirmation" : "Waiting for the pilot to select a ship";
+            ui::text(renderer,{x,layout.bar.y+20,width,22},prompt,17,ui::cyan,ui::Align::Center);
+            for (auto& [id,button] : panel.stackedShips_) button.render(renderer);
+        }
         if (!lobby.placementError().empty()) hint=lobby.placementError();
         if (!hint.empty())
         {
-            SDL_FRect stamp{(layout.board.w-464)/2,layout.hand.y-34,464,28};
+            const float width=std::min(layout.board.w,640.f);
+            SDL_FRect stamp{(layout.board.w-width)/2,layout.hand.y-34,width,28};
+            if (confirmation && confirmation->rect().y+confirmation->rect().h>stamp.y) stamp.y=layout.board.y+4;
             ui::box(renderer,stamp,{10,24,42,228});
             ui::text(renderer,stamp,hint,16,ui::cyan,ui::Align::Center);
         }
@@ -781,22 +956,65 @@ void Game::renderControls()
         a.relief ? "Galactic Relief" : "Choose a Friendship Card";
     ui::text(renderer,{b.x+22,b.y+9,b.w-142,40},title,ui::titleSize);
     if (popup!=Popup::Decision) closeButton.render(renderer);
-    if (popup==Popup::Menu) { leaveButton.render(renderer); quitButton.render(renderer); return; }
+    if (popup==Popup::Menu)
+    {
+        leaveButton.render(renderer);
+        quitButton.render(renderer);
+        if (mobile && lobby.turn())
+        {
+            historyButton.render(renderer);
+            panel.cardsButton_.render(renderer);
+            panel.reportButton_.render(renderer);
+        }
+        return;
+    }
     if (popup==Popup::History) { hud.history(renderer,layout,lobby,observer); return; }
-    SDL_SetRenderViewport(renderer,&layout.content);
+    auto body=layout.content;
+    ui::scrollbar(renderer,{float(body.x),float(body.y),body.w+14.f,float(body.h)},layout.scroll,body.h,body.h+layout.overflow);
+    body.x+=canvas.x;
+    body.y+=canvas.y-layout.scroll;
+    body.h+=layout.overflow;
+    SDL_SetRenderViewport(renderer,&body);
+    SDL_Rect clip{0,layout.scroll,body.w,layout.content.h};
+    SDL_SetRenderClipRect(renderer,&clip);
     if (lobby.turn()) panel.render(renderer,lobby);
     else colonyPanel.renderControls(renderer,lobby);
-    SDL_SetRenderViewport(renderer,nullptr);
+    SDL_SetRenderClipRect(renderer,nullptr);
+    SDL_SetRenderViewport(renderer,canvas.x||canvas.y?&canvas:nullptr);
 }
 
 void Game::renderPlanetInfo()
 {
-    if (!planetPointer || !lobby.matchSetup() || !lobby.colonyDraft()) return;
+    if (!planetPointer || !lobby.matchSetup() || !lobby.colonyDraft() || !matchBoard.data()) return;
     const SDL_FPoint pointer{static_cast<float>(planetPointer->x), static_cast<float>(planetPointer->y)};
     const auto viewport = results ? GameOverPanel::viewport : layout.board;
     if (!SDL_PointInRectFloat(&pointer, &viewport)) return;
     const auto world = boardRenderer.toWorld(*planetPointer, viewport);
     const auto& state = *lobby.colonyDraft();
+    if (const auto node=BoardNodePicker::pick(matchBoard.data()->topology,boardRenderer,viewport,*planetPointer))
+    {
+        const auto& board=state.boardState();
+        std::string detail;
+        const auto describe=[&](int owner,const char* type) {
+            for (const auto& p:lobby.roster()) if (p.id==owner)
+            {
+                if (!detail.empty()) detail+="   /   ";
+                detail+=p.name+"   "+type;
+            }
+        };
+        for (const auto& [id,ship]:board.ships())
+            if (ship.position==*node) describe(ship.ownerPlayerId,shipName(ship.type));
+        if (const auto it=board.settlements().find(*node);it!=board.settlements().end())
+            describe(it->second.ownerPlayerId,it->second.type==SettlementType::Colony?"Colony":"Spaceport");
+        if (!detail.empty())
+        {
+            const float x=pointer.x<viewport.x+viewport.w/2 ? viewport.x+viewport.w-340 : viewport.x+10;
+            const SDL_FRect tip{x,viewport.y+8,330,38};
+            ui::box(renderer,tip,ui::navy,ui::line);
+            ui::text(renderer,{x+12,tip.y,306,38},detail,17,ui::ink,ui::Align::Center);
+            return;
+        }
+    }
     for (const auto& sector : lobby.matchSetup()->sectors) for (const auto& planet : sector.planets)
     {
         const auto center = BoardRenderer::world({2 * planet.hex.q + planet.hex.r, 3 * planet.hex.r});
@@ -846,6 +1064,7 @@ void Game::renderPlanetInfo()
 
 void Game::shutdown()
 {
+    SDL_RemoveEventWatch(lifecycle,this);
     running = false;
     lobby.leave();
     results.reset();

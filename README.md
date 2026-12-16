@@ -1,5 +1,17 @@
 # Catan Starfarers 2D
 
+## Playing and testing the interface
+
+Choose **Edit profile** for your name and color. **Play LAN Multiplayer** starts
+the existing discovery and hosting flow. **Controls** explains the mouse and
+touch gestures. The host selects a board and configures the match.
+
+Use `build/Debug/MyGame.exe --mobile-preview` for the compact landscape HUD.
+The [milestone guide](docs/ui-mobile-milestone-4.md) covers encounter selection,
+automatic Flight completion, touch input and reproducible screenshots.
+The [mobile roadmap](docs/mobile-integration-roadmap.md) describes packaging,
+LAN permissions and the remaining device work. Windows remains the verified target.
+
 ## Finishing a match
 
 At victory, **Game Over** shows the winner's name, color, points and target on
@@ -9,7 +21,7 @@ every connected screen. Select any standing to inspect its five VP sources.
 hidden and gameplay controls are unavailable.
 
 **Leave Lobby** disconnects you. As during play, a departure ends the match
-for everyone. Use **Auto Host / Join** to rejoin or create a lobby. The host
+for everyone. Use **Play LAN Multiplayer** to rejoin or create a lobby. The host
 can then start a fresh match. **Quit** exits the game.
 
 See [full-match testing](docs/full-match-testing.md) for seeded 2–6 player
@@ -23,7 +35,7 @@ construction and movement on the map. Use **Menu** to leave or quit.
 
 All players need **CSF23**. During Trade & Build, click a card in your hand
 for each copy you want to give. Choose cards under **You Receive** and
-right-click to subtract. **Offer to Players** sends one offer to everyone.
+use the minus control or right-click to subtract. **Offer to Players** sends one offer to everyone.
 Open **Replies** to see responses. You can review a counteroffer or choose
 **Confirm Trade** beside one player. Only that pair exchanges cards.
 **Close** or Escape dismisses the view. **Cancel Offer** ends the negotiation.
@@ -58,7 +70,7 @@ format details, sample maps, and the first milestone's remaining work.
 
 ## LAN auto-host / auto-join
 
-Run `build/Debug/MyGame.exe` and click **Auto Host / Join** on each computer.
+Run `build/Debug/MyGame.exe` and click **Play LAN Multiplayer** on each computer.
 The game searches the local network for about two seconds, joins an open lobby,
 or hosts a new one if none is available. Multiple instances on the same computer
 can also connect. A full lobby or a started match does not accept new players;
@@ -72,7 +84,7 @@ Departures free a slot; losing the host clears the clients' lobby and offers a
 retry. There is no host migration. A departure after starting returns the remaining
 players to the lobby. Starting freezes the host's settings, creates `GameRules`,
 and initializes each runtime player's starting inventory on every instance.
-Each instance displays the board chosen by the host. Gameplay is still TODO.
+Each instance displays the board chosen by the host and enters starting placement.
 
 ## Lobby board selection
 
@@ -174,15 +186,14 @@ a POSIX implementation (not yet verified on mobile).
 
 ## Menu buttons
 
-Before starting, click **YOUR NAME** to edit your display name. Edits update the
+Before starting, choose **Edit profile** and tap the name field to edit your display name. Edits update the
 lobby list on every computer. Names support up to 24 printable ASCII characters
 (the current bitmap font's character set); an empty name displays as `Player`.
 The field supports arrow keys, Home/End, Backspace/Delete, Ctrl+A, and Ctrl+V.
 Enter or clicking outside finishes editing.
 
-Click or drag the **YOUR COLOR** wheel to choose hue and saturation at full brightness.
-Colors are RGB only, with no alpha. Each roster entry uses that player's color
-for its text, with a fixed black background. Names and colors
+Click or drag the color wheel to choose hue and saturation at full brightness.
+Colors are RGB only, with no alpha. The roster shows a tinted ship and color strip beside each name. Names and colors
 are synchronized by the host, frozen in the match roster at match start, and
 locked while a match is active. Your choices survive leaving/rejoining in the
 same running instance.
@@ -758,7 +769,7 @@ piece model, rules, serializer/protocol changes, file list, tests and limitation
 The host shakes once when either pilot has ships. Resolve any encounter.
 Select your ship, click a destination and review the numbered route. Choose
 **Confirm Movement** or **Move & Dock**. After discovery choose again to
-use remaining speed. Choose **Finish Flight** when done.
+use remaining speed. Flight ends automatically when no move or founding choice remains. Choose **Finish Flight** to pass early when legal.
 
 Movement is host-authoritative and synchronized using **CSF23**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade

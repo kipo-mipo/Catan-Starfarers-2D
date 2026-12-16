@@ -134,6 +134,17 @@ void BoardRenderer::fit(const board::BoardTopology& topology, SDL_FRect viewport
                         MinimumScale, MaximumScale);
 }
 
+void BoardRenderer::transform(SDL_FPoint from,SDL_FPoint to,double ratio,SDL_FRect viewport)
+{
+    if (!usable(viewport) || !(ratio>0) || !std::isfinite(ratio)) return;
+    fitted_=false;
+    const auto before=toWorld({from.x,from.y},viewport);
+    scale_=std::clamp(scale_*ratio,MinimumScale,MaximumScale);
+    const auto after=toWorld({to.x,to.y},viewport);
+    center_.x+=before.x-after.x;
+    center_.y+=before.y-after.y;
+}
+
 void BoardRenderer::handleEvent(const SDL_Event& event, SDL_FRect viewport)
 {
     if (!usable(viewport)) { dragging_ = false; return; }

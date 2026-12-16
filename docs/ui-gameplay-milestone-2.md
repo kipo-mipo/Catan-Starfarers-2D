@@ -10,7 +10,7 @@ The roster shows player colors, victory points and hand sizes. Hover over a play
 2. Watch the host's production roll. Respond to a discard, theft or Galactic Relief prompt if required. Each decision appears only for its respondent. **Report** retains both dice and the production details.
 3. Click cards in your hand to trade. Use **Build / Upgrade** for mothership equipment, ships or spaceports. Select a launch site or owned colony and confirm on the map. Choose **Finish Trade & Build** when ready.
 4. The host shakes once if at least one participating pilot has a ship. Black triggers an encounter. Make the requested choices and review the outcomes as they appear. Inspect earned cards through **Friendship**.
-5. Select an owned ship and choose a highlighted destination. Inspect the path and cost. Confirm next to the target. **Establish Colony** is a separate decision after arrival. Choose **Finish Flight** explicitly.
+5. Select an owned ship and choose a highlighted destination. Inspect the path and cost. Confirm next to the target. **Establish Colony** is a separate decision after arrival. Choose **Finish Flight** to pass early. [Milestone 4](ui-mobile-milestone-4.md) automates exhausted Flight.
 
 Escape closes optional panels or cancels board selection. Closing an offer locally leaves the negotiation open. Mandatory prompts have no dismiss action. **History** has separate scrolling regions for recent private hand changes and public activity, including encounter effects.
 
@@ -30,7 +30,7 @@ A Trade Ship can target a discovered outpost if the existing station, cargo and 
 
 ## One trade composer
 
-Click to add cards, right-click to subtract, or clear both rows. The composer checks the proposed counts after each edit. **Trade with Supply** is primary for an eligible supply transaction. **Offer to Players** is available for permitted player terms, including terms at the supply rate. Insufficient supply leaves payment untouched. Broadcasting always takes a separate explicit choice. Pilot 2 can respond to Pilot 1 and can only trade with the supply during their own opportunity.
+Click to add cards, use minus or right-click to subtract, or clear both rows. The composer checks the proposed counts after each edit. **Trade with Supply** is primary for an eligible supply transaction. **Offer to Players** is available for permitted player terms, including terms at the supply rate. Insufficient supply leaves payment untouched. Broadcasting always takes a separate explicit choice. Pilot 2 can respond to Pilot 1 and can only trade with the supply during their own opportunity.
 
 **Trade Offer** reopens an incoming broadcast. Respond, decline, counter, replace or withdraw as appropriate. The sender opens **Replies** to review counters and confirm one agreement. A counter remains a player proposal. No cards transfer on acceptance alone.
 
@@ -40,7 +40,7 @@ Every requested card consumes a credit. For each resource, the credits it genera
 
 ## Host clock and client presentation
 
-[LanLobby](../src/LanLobby.cpp) accepts elapsed seconds for tests and uses steady time in the no-argument update. The game supplies elapsed frame time. Each host tick queries the existing match controller for at most one mechanical transition. A roll or required shake runs after 0.25 seconds. A result-only continuation, forced combat or empty choice advances after 3.2 seconds. New match identities and revisions restart the timer. A winner or ended session stops progression. Genuine decisions and phase completion require player intent.
+[LanLobby](../src/LanLobby.cpp) accepts elapsed seconds for tests and uses steady time in the no-argument update. The game supplies elapsed frame time. Each host tick queries the existing match controller for at most one mechanical transition. A roll or required shake runs after 0.25 seconds. A result-only continuation, forced combat or empty choice advances after 3.2 seconds. New match identities and revisions restart the timer. A winner or ended session stops progression. Genuine choices and finishing Trade & Build require player intent.
 
 Automatic steps call the same transactional discovery-aware commit and broadcast as authorized requests. They consume no connection action ID. Clients cannot request a roll, shake or automatic encounter transition. The normal request path retains sender authentication, monotonic action IDs, match identity and expected revision.
 

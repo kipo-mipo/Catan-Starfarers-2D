@@ -74,6 +74,31 @@ std::string MatchTurnController::moveRejection(const ShipMoveRequest& request, i
     }
     return FlightRules(topology, setup).routeRejection(*ship, request.path, remainingSpeed(ship->id, sender), state, mustVacate(ship->id), request.stationDock);
 }
+bool MatchTurnController::hasFlightAction(const StartingColonyDraft& state,
+    const board::BoardTopology& topology, SectorContentsView visible) const
+{
+    const int pilot=decisionPlayer();
+    const FlightRules rules(topology,visible);
+    for (const auto& [id,ship] : state.boardState().ships())
+    {
+        if (ship.ownerPlayerId!=pilot) continue;
+        // Founding is a separate decision even after the entire movement budget was spent.
+        if (foundingRejection(id,pilot,state,topology,visible).empty()) return true;
+        if (movementRejection(id,pilot,state,topology,visible).empty()
+            && !rules.routes(ship,remainingSpeed(id,pilot),state,true).empty()) return true;
+    }
+    return false;
+}
+
+std::optional<TurnRequest> MatchTurnController::automaticAction(const StartingColonyDraft& state,
+    const board::BoardTopology& topology, SectorContentsView visible) const
+{
+    if (auto mechanical=automaticAction(state)) return mechanical;
+    if (phase_!=TurnPhase::Flight || winner(state) || encounter_.active()
+        || !finishFlightRejection(state,topology,visible).empty() || hasFlightAction(state,topology,visible)) return {};
+    return TurnRequest{TurnAction::FinishFlight};
+}
+
 std::string MatchTurnController::finishFlightRejection(const StartingColonyDraft& state,
     const board::BoardTopology& topology, SectorContentsView setup) const
 {

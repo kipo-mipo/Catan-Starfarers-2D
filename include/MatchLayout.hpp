@@ -12,23 +12,69 @@ struct MatchLayout
     SDL_FRect popup, close, leave, quit, receipts, activity;
     SDL_Rect content;
 
-    // Body coordinates start below the header. MatchLayout::calculate guarantees
-    // at least 1080 x 720 logical units even on compact and high-DPI windows.
+    bool mobile=false;
+    int overflow=0, scroll=0;
+    int receiptRows=2, activityRows=4;
+
+    // Convert both edges, rounding inward so no control extends into a cutout.
+    static SDL_Rect safeOutput(SDL_Rect safe,int windowW,int windowH,int outputW,int outputH)
+    {
+        const double sx=double(outputW)/windowW,sy=double(outputH)/windowH;
+        const int left=int(std::ceil(safe.x*sx)),top=int(std::ceil(safe.y*sy));
+        const int right=int(std::floor((safe.x+safe.w)*sx)),bottom=int(std::floor((safe.y+safe.h)*sy));
+        return {left,top,std::max(1,right-left),std::max(1,bottom-top)};
+    }
+
+    // Scale in display units, then constrain the canvas to fit existing popup widths.
+    static MatchLayout touch(int pixelsWide,int pixelsHigh,float density)
+    {
+        const float w=float(std::max(1,pixelsWide)), h=float(std::max(1,pixelsHigh));
+        const float scale=std::min({w/780,h/480,std::max(density,h/720)});
+        const float right=std::round(w/scale);
+        const float bottom=std::min(800.f,std::round(h/scale));
+        MatchLayout l{int(right),int(bottom),true};
+        l.mobile=true;
+        l.players={0,0,right,56};
+        l.bar={0,56,right,52};
+        l.board={0,108,right,bottom-186};
+        l.hand={0,bottom-78,right,78};
+        l.menu={right-80,59,74,46};
+        l.fit={right-178,59,92,46};
+        l.trade={right-286,59,102,46};
+        l.build={right-420,59,128,46};
+        l.finish={right-604,59,178,46};
+        l.historyPanel();
+        return l;
+    }
+
+    // Body coordinates start below the header. Only the body scrolls.
+
     void centerPanel(int bodyWidth, int bodyHeight)
     {
         const int w = std::min(bodyWidth,width-80);
         const int h = std::min(bodyHeight,int(hand.y)-108);
         const int x = (width-w)/2;
         const int y = std::clamp(int(board.y+board.h/2)-(h+84)/2,12,int(hand.y)-h-96);
+        overflow=bodyHeight-h;
+        scroll=std::clamp(scroll,0,overflow);
         content = {x,y+64,w,h};
         popup = {float(x-22),float(y),float(w+44),float(h+84)};
-        close = {float(x+w-88),float(y+12),88,36};
+        close = {float(x+w-88),float(y+12),88,mobile?44.f:36.f};
         leave = {float(x),float(content.y),w/2.f-6,48};
         quit = {float(x+w/2+6),float(content.y),w/2.f-6,48};
     }
 
     void historyPanel()
     {
+        if (mobile)
+        {
+            receiptRows=1;
+            activityRows=2;
+            centerPanel(680,276);
+            receipts={float(content.x),float(content.y+34),680,88};
+            activity={float(content.x),float(content.y+164),680,112};
+            return;
+        }
         centerPanel(680,476);
         receipts = {float(content.x),float(content.y+34),float(content.w),176};
         activity = {float(content.x),float(content.y+252),float(content.w),224};
@@ -72,8 +118,9 @@ struct MatchLayout
     }
     SDL_FRect anchor(SDL_FPoint node, std::span<const SDL_FPoint> route = {}) const
     {
-        const float y = node.y-57 < board.y+4 ? node.y+21 : node.y-57;
-        SDL_FRect button{std::clamp(node.x-104,board.x+5,board.x+board.w-213),y,208,36};
+        const float rise=mobile?67.f:57.f;
+        const float y = node.y-rise < board.y+4 ? node.y+21 : node.y-rise;
+        SDL_FRect button{std::clamp(node.x-104,board.x+5,board.x+board.w-213),y,208,mobile?46.f:36.f};
         // Prefer directly above. Leave the numbered steps and the ship visible.
         for (int offset : {0,-42,42,-84,84})
         {
@@ -89,13 +136,13 @@ struct MatchLayout
     }
     SDL_FRect card(int index) const { return slot(hand, index, 5); }
     SDL_FRect player(int index, int count) const { return slot(players, index, count); }
-    SDL_FPoint toScreen(SDL_FPoint p) const { return {content.x + p.x, content.y + p.y}; }
+    SDL_FPoint toScreen(SDL_FPoint p) const { return {content.x + p.x, content.y + p.y-scroll}; }
     SDL_Event toPanel(SDL_Event e) const
     {
-        if (e.type == SDL_EVENT_MOUSE_MOTION) { e.motion.x -= content.x; e.motion.y -= content.y; }
-        if (e.type == SDL_EVENT_MOUSE_WHEEL) { e.wheel.mouse_x -= content.x; e.wheel.mouse_y -= content.y; }
+        if (e.type == SDL_EVENT_MOUSE_MOTION) { e.motion.x -= content.x; e.motion.y -= content.y-scroll; }
+        if (e.type == SDL_EVENT_MOUSE_WHEEL) { e.wheel.mouse_x -= content.x; e.wheel.mouse_y -= content.y-scroll; }
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)
-        { e.button.x -= content.x; e.button.y -= content.y; }
+        { e.button.x -= content.x; e.button.y -= content.y-scroll; }
         return e;
     }
 private:

@@ -5,6 +5,7 @@
 #include "Button.hpp"
 #include "LanLobby.hpp"
 #include "GameRules.hpp"
+#include "GameAssets.hpp"
 #include "SettingsPanel.hpp"
 #include "LobbyIdentityPanel.hpp"
 #include "MatchBoard.hpp"
@@ -14,7 +15,9 @@
 #include "TurnPanel.hpp"
 #include "GameOverPanel.hpp"
 #include "GameHUD.hpp"
+#include "PointerInput.hpp"
 
+#include <atomic>
 #include <optional>
 #include <vector>
 
@@ -23,18 +26,29 @@ class Game
 public:
     explicit Game(std::uint16_t discoveryPort = LanLobby::defaultDiscoveryPort,
                   std::filesystem::path catalogPath = "assets/sectors/starfarers_sector_catalog.json")
-        : lobby(discoveryPort, std::move(catalogPath)) {}
-    bool init();
+        : lobby(discoveryPort, std::move(catalogPath),assets::catalog) {}
+    bool init(bool preview=false);
     void run();
     void shutdown();
 
 private:
     // The integration fixture exercises transitions on an isolated LAN port.
     friend struct GameBoardIntegrationTest;
+    PointerInput pointerInput;
+    void handleFinger(const SDL_TouchFingerEvent&);
+    void dispatch(SDL_Event);
     void handleEvents();
     void update(float deltaTime);
     void render();
     void renderMatch();
+    void renderLobby();
+    enum class MenuView { Home, Profile, Controls };
+    MenuView menuView=MenuView::Home;
+    Button profileButton{{80,316,420,60},""};
+    Button editLobbyProfile{{410,102,160,46},"Edit profile"};
+    Button controlsButton{{80,486,202,54},"Controls"};
+    Button doneButton{{80,418,480,52},"Done"};
+    double menuSeconds=0;
     void layoutMatch();
     enum class Popup { None, Menu, History, Report, Cards, Build, Trade, Decision };
     Popup popup = Popup::None;
@@ -53,7 +67,10 @@ private:
     void renderPlanetInfo();
     std::optional<BoardPoint> planetPointer;
 
-    bool running = false;
+    static bool SDLCALL lifecycle(void*,SDL_Event*);
+    std::atomic<bool> background=false, interrupted=false, terminating=false;
+    bool running=false, resetClock=false;
+    void cancelInput();
 
     LanLobby lobby;
     SettingsPanel settingsPanel;
@@ -69,17 +86,19 @@ private:
     MatchStateObserver observer;
     GameHUD hud;
     MatchLayout layout = MatchLayout::calculate(1280,720);
-    bool matchCanvas = false;
+    bool matchCanvas = false, mobile=false;
+    SDL_Rect canvas{};
+    SDL_Rect safePixels{};
     enum class Surface { None, Board, Anchor, Hand, Popup, Hud };
     Surface pointerSurface = Surface::None;
     Uint8 capturedButton = 0;
     std::uint64_t initializedMatchId = 0;
     Button fitButton{{80, 430, 400, 56}, "Fit Board"};
     Button settingsButton{{620, 254, 600, 48}, "Match Settings"};
-    Button autoButton{{80.0f, 430.0f, 400.0f, 64.0f}, "Auto Host / Join"};
-    Button startButton{{80.0f, 430.0f, 400.0f, 64.0f}, "Start Match"};
-    Button leaveButton{{80.0f, 510.0f, 400.0f, 64.0f}, "Leave Lobby"};
-    Button quitButton{{80.0f, 590.0f, 400.0f, 64.0f}, "Quit"};
+    Button autoButton{{80,396,420,66}, "Play LAN Multiplayer"};
+    Button startButton{{620,570,600,60}, "Start Match"};
+    Button leaveButton{{60,570,510,60}, "Leave Lobby"};
+    Button quitButton{{298,486,202,54}, "Quit Game"};
 
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;

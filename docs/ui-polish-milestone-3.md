@@ -1,5 +1,7 @@
 # Popup controls and planet motion
 
+For the current encounter, touch, lobby and automatic Flight behavior see [milestone 4](ui-mobile-milestone-4.md).
+
 This milestone keeps CSF23, the centered board and the existing host transactions. The board editor, game rules and shared color palette are unchanged.
 
 ## Rolling a seven

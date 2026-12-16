@@ -37,7 +37,17 @@ milestone descriptions below.
 
 Finish Trade & Build. The host automatically shakes once if either pilot has a ship.
 Both pilots share the base result and add their own bonuses. Resolve any encounter
-before moving. Each pilot explicitly finishes Flight.
+before moving. **Finish Flight** lets a pilot end early when permitted.
+The host automatically finishes an exhausted opportunity after a short delay.
+
+For each new revision, the topology-aware `automaticAction` checks the existing
+finish validation and `hasFlightAction`. The latter checks each owned ship for
+founding independently of movement. A legal colony site keeps the choice open
+even after all speed is spent. For movable ships it searches public routes up
+to remaining speed and stops at the first legal endpoint. An invalid stop,
+mandatory departure, pending encounter or card claim still blocks completion.
+The host never infers availability from the local selection. Two pilots get two
+transactions, then production can roll. See [timing and UI](ui-mobile-milestone-4.md).
 
 Select a ship and then a destination. Cyan squares show reachable endpoints and gold
 squares mark eligible outposts. Check the numbered line and movement cost. Select

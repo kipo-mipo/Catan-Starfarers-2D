@@ -7,6 +7,17 @@
 using namespace fullmatch;
 using namespace std::chrono_literals;
 
+// Construct a transient shared intersection on a copy, without changing LAN state.
+struct FlightTestAccess
+{
+    static void overlap(StartingColonyDraft& copy,Ship ship)
+    {
+        ship.id=copy.boardState().nextShipId();
+        ship.type=ShipType::Colony;
+        copy.board_.ships_.emplace(ship.id,ship);
+    }
+};
+
 struct GameBoardIntegrationTest
 {
     Config config;
@@ -114,6 +125,11 @@ struct GameBoardIntegrationTest
         {
             games[i]->lobby.begin();
             pump([&] { return games[i]->lobby.state() == LanLobby::State::Joined; });
+        }
+        if (games.size()==6 && config.seed==42 && config.scenario=="Loopback")
+        {
+            games.front()->update(0);
+            capture(*games.front(),"lobby-six");
         }
         start();
         while (!host().turn())
@@ -266,6 +282,172 @@ struct GameBoardIntegrationTest
         client.lobby.begin();
         start();
         check(host().matchId() != old && !host().turn(),"Fresh match identity");
+    }
+
+    void capture(Game& game,const std::string& label)
+    {
+        game.render();
+        Frame image(SDL_RenderReadPixels(game.renderer,nullptr),SDL_DestroySurface);
+        check(image && SDL_SavePNG(image.get(),(output/(label+".png")).string().c_str()),"Save "+label);
+    }
+
+    void encounterUI(int card)
+    {
+        for (;;++config.seed)
+        {
+            std::mt19937 dice(config.seed^0x44494345u),flight(config.seed^0x464c5954u);
+            std::uniform_int_distribution<int> die(1,6);
+            if (die(dice)+die(dice)!=7 && shakeMothership(flight).encounter &&
+                EncounterDeck(config.encounterSeed()).draw()==card && shuffledDraftOrder({1,2},config.seed).front()==2) break;
+        }
+        trace.config=config;
+        setup();
+        auto revision=host().colonyDraft()->revision();
+        auto& game=owner(2);
+        auto& panel=game.turnPanel;
+        auto& peer=game.lobby;
+        const auto tick=[&] { host().update(4); converge(++revision); };
+        const auto tap=[&](SDL_FPoint p) {
+            int w,h;
+            SDL_GetWindowSize(game.window,&w,&h);
+            SDL_Event e{};
+            e.tfinger.windowID=SDL_GetWindowID(game.window);
+            SDL_RenderCoordinatesToWindow(game.renderer,p.x,p.y,&e.tfinger.x,&e.tfinger.y);
+            e.tfinger.x/=w; e.tfinger.y/=h;
+            for (auto type : {SDL_EVENT_FINGER_DOWN,SDL_EVENT_FINGER_UP})
+            {
+                e.type=type;
+                check(SDL_PushEvent(&e),"Queue tap");
+            }
+            game.handleEvents();
+            game.update(0);
+        };
+        const auto preview=[&](bool mobile) {
+            game.mobile=mobile;
+            SDL_SetWindowSize(game.window,mobile?900:1280,mobile?480:720);
+            game.handleEvents();
+            game.update(0);
+        };
+        tick();
+        game.hud.advancePresentation(5);
+        if (card==7)
+        {
+            preview(true);
+            capture(game,"mobile-board");
+            tap(game.offerButton.center());
+            const auto b=panel.requests_[0].rect();
+            tap(game.layout.toScreen({b.x+26,b.y+32}));
+            check(panel.draftTerms_.requestedFromPartner[0]==1,"Tap adds one");
+            tap(game.layout.toScreen({b.x+92,b.y+32}));
+            check(panel.draftTerms_.requestedFromPartner[0]==0,"Minus subtracts one");
+            tap(game.layout.toScreen(panel.requests_[1].center()));
+            tap(game.layout.toScreen(panel.offers_[0].center()));
+            capture(game,"mobile-trade");
+            tap(game.closeButton.center());
+            preview(false);
+        }
+        check(peer.requestTurnAction(Action::FinishTradeAndBuild),"Finish build");
+        converge(++revision);
+        tick();
+        game.hud.advancePresentation(5);
+        check(peer.turn()->encounter().card==card,"Seeded card");
+        if (card==8)
+        {
+            const auto before=peer.colonyDraft()->players().at(2).equipment;
+            const auto option=peer.turn()->encounterChoices(*peer.colonyDraft()).front().first;
+            tap(game.layout.toScreen(panel.encounterOptions_.front().center()));
+            check(panel.encounterSelection_==option && before==peer.colonyDraft()->players().at(2).equipment,"Physical preview only");
+            capture(game,"equipment-loss");
+            preview(true);
+            capture(game,"mobile-encounter");
+            check(game.layout.overflow>0,"Large popup scrolls");
+            const auto origin=game.boardRenderer.toScreen({},game.layout.board);
+            for (auto type : {SDL_EVENT_FINGER_DOWN,SDL_EVENT_FINGER_MOTION,SDL_EVENT_FINGER_UP})
+            {
+                SDL_TouchFingerEvent e{};
+                e.type=type; e.x=400; e.y=type==SDL_EVENT_FINGER_DOWN?300.f:100.f;
+                game.handleFinger(e);
+            }
+            check(game.layout.scroll==game.layout.overflow && !peer.placementPending()
+                && origin.y==game.boardRenderer.toScreen({},game.layout.board).y,"Scroll isolated from board");
+            capture(game,"mobile-encounter-scrolled");
+            tap(game.layout.toScreen(panel.confirmEncounter_.center()));
+            converge(++revision);
+            check(host().colonyDraft()->players().at(2).equipment[option]==before[option]-1,"Exact physical removal");
+            return;
+        }
+        check(peer.requestTurnAction(encounterTestRequest(*peer.turn(),*peer.colonyDraft(),1)),"Salvage");
+        converge(++revision);
+        game.hud.advancePresentation(5);
+        check(panel.choosingShip(peer) && !panel.selectingFlight(peer) && !panel.encounterSelection_,"Ship mode requires explicit selection");
+        capture(game,"encounter-board");
+        const int id=peer.turn()->encounterChoices(*peer.colonyDraft()).front().first;
+        const auto ship=*peer.colonyDraft()->boardState().findShip(id);
+        const auto select=[&](const Ship& piece) {
+            auto p=game.boardRenderer.toScreen(BoardRenderer::world(piece.position),game.layout.board);
+            tap({float(p.x),float(p.y)});
+        };
+        for (const auto& [otherId,piece]:peer.colonyDraft()->boardState().ships())
+            if (piece.ownerPlayerId!=2) select(piece);
+        check(!game.confirmation && !panel.encounterSelection_ && !games.front()->turnPanel.context(host()).encounter,"Other ships and waiting peers ineligible");
+        auto stacked=*peer.colonyDraft();
+        FlightTestAccess::overlap(stacked,ship);
+        panel.encounterShipsAt(ship.position,stacked,peer,game.layout.board);
+        check(!panel.encounterSelection_ && panel.stackedShips_.size()==2,"Shared node requires disambiguation");
+        check(panel.stackedShips_.front().first==id && panel.stackedShips_.back().first!=id,"Distinct choices for stacked ships");
+        tap(panel.stackedShips_.front().second.center());
+        check(panel.encounterSelection_==id && game.confirmation,"Explicit stacked choice");
+        SDL_Event escape{};
+        escape.type=SDL_EVENT_KEY_DOWN;
+        escape.key.key=SDLK_ESCAPE;
+        game.dispatch(escape);
+        check(!panel.encounterSelection_ && panel.choosingShip(peer),"Escape leaves decision pending");
+        select(ship);
+        check(panel.encounterSelection_==id && game.confirmation && !peer.placementPending() && panel.route_.empty(),"Tap selects actual ship only");
+        SDL_TouchFingerEvent down{};
+        down.x=game.confirmation->center().x;
+        down.y=game.confirmation->center().y;
+        for (auto cancel:{SDL_EVENT_WINDOW_FOCUS_LOST,SDL_EVENT_WILL_ENTER_BACKGROUND})
+        {
+            down.type=SDL_EVENT_FINGER_DOWN;
+            game.handleFinger(down);
+            SDL_Event interruption{};
+            interruption.type=cancel;
+            SDL_PushEvent(&interruption);
+            game.handleEvents();
+            if (cancel==SDL_EVENT_WILL_ENTER_BACKGROUND)
+            {
+                check(game.background,"Background watch");
+                interruption.type=SDL_EVENT_DID_ENTER_FOREGROUND;
+                SDL_PushEvent(&interruption);
+                game.handleEvents();
+                check(!game.background && game.resetClock,"Resume resets delta");
+            }
+            down.type=SDL_EVENT_FINGER_UP;
+            game.handleFinger(down);
+            check(!peer.placementPending() && game.confirmation,"Interrupted tap is discarded");
+        }
+        const auto old=game.target;
+        game.boardRenderer.transform(old,{old.x+10,old.y+5},1.1,game.layout.board);
+        game.syncConfirmation();
+        check(std::abs(game.target.x-old.x-10)<.01f,"Anchored through camera changes");
+        capture(game,"encounter-anchored");
+        tap(game.confirmation->center());
+        check(peer.placementPending(),"One pending confirmation");
+        converge(++revision);
+        check(host().turn()->encounterRestricted(id) && !panel.encounterSelection_,"Restriction applied and selection invalidated");
+        tick();
+        check(host().turn()->phase()==TurnPhase::Flight,"Continuation is separate");
+        host().update(.5f);
+        check(host().colonyDraft()->revision()==revision,"Finish delay");
+        tick();
+        check(host().turn()->phase()==TurnPhase::AwaitingProductionRoll,"All restricted advances once");
+        capture(game,"flight-complete");
+        check(!peer.requestTurnAction(Action::FinishFlight) || peer.placementPending(),"Duplicate requires host validation");
+        pump([&]{return !peer.placementPending();});
+        check(host().colonyDraft()->revision()==revision,"Old opportunity cannot finish twice");
+        tick();
+        check(host().turn()->turnNumber()==2 && host().turn()->total(),"Next production roll");
     }
 
     void stealing()
@@ -660,7 +842,7 @@ try
 {
     check(argc == 3 || argc == 4,"Expected player count and output directory");
     GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2]);
-    try { if (argc == 3) test.run(); else if (std::string_view(argv[3])=="steal") test.stealing(); else test.broadcast(); }
+    try { if (argc == 3) test.run(); else if (std::string_view(argv[3])=="cargo") test.encounterUI(7); else if (std::string_view(argv[3])=="storm") test.encounterUI(8); else if (std::string_view(argv[3])=="steal") test.stealing(); else test.broadcast(); }
     catch (...)
     {
         if (test.host().colonyDraft()) test.trace.report(*test.host().colonyDraft(),test.host().turn() ? &*test.host().turn() : nullptr);

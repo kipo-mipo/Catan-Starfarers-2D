@@ -87,7 +87,23 @@ struct GameBoardIntegrationTest
             game.handleEvents();
         };
 
-        game.lobby.begin();
+        const auto menuCapture=[&](const char* suffix) {
+            if (!preview) return;
+            game.render();
+            auto* image=SDL_RenderReadPixels(game.renderer,nullptr);
+            check(image && SDL_SavePNG(image,(std::string(preview)+suffix+".png").c_str()),"Menu capture");
+            SDL_DestroySurface(image);
+        };
+        menuCapture("-menu");
+        click(150,350);
+        click(150,204);
+        check(game.menuView==Game::MenuView::Profile,"Open profile editor");
+        menuCapture("-profile");
+        click(140,440);
+        click(160,514);
+        check(game.menuView==Game::MenuView::Controls,"Open controls");
+        click(140,440);
+        click(170,430);
         pump([&] { return game.lobby.state() == LanLobby::State::Hosting; });
         peer.begin();
         pump([&] { return game.lobby.canStart() && peer.roster().size() == 2; });
@@ -95,7 +111,7 @@ struct GameBoardIntegrationTest
         click(800, 275);
         check(game.settingsPanel.isOpen(), "Match Settings button opens modal");
         const auto initialSettings = game.lobby.settings();
-        click(100, 460);
+        click(810, 600);
         check(!game.lobby.matchStarted(), "Modal blocks Start Match underneath");
         click(830, 210);
         check(game.lobby.selectedBoard() == classicDefinition, "Modal blocks board selection underneath");

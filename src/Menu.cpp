@@ -1,0 +1,102 @@
+#include "Game.hpp"
+#include "MatchUI.hpp"
+#include "SpaceArt.hpp"
+#include <cmath>
+
+void Game::renderLobby()
+{
+    using namespace ui;
+    using std::to_string;
+    auto* r=renderer;
+    SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
+    art::stars(r,{-24+20*float(std::sin(menuSeconds*.05236)),0,1328,720});
+    const auto state=lobby.state();
+    const bool home=state==LanLobby::State::Idle || state==LanLobby::State::Error;
+    art::planet(r,{1160,726},415,{74,132,213,255},2381,menuSeconds);
+    art::planet(r,{794,152},58,{239,163,101,255},791,menuSeconds);
+    if (home || menuView!=MenuView::Home)
+    {
+        art::freighter(r,{918,323+5*float(std::sin(menuSeconds*.5236))});
+        if (menuView!=MenuView::Home)
+        {
+            box(r,{52,78,536,420},navy,line);
+            const bool profile=menuView==MenuView::Profile;
+            text(r,{80,96,480,46},profile?"Player profile":"Controls",32);
+            if (profile) identityPanel.render(r);
+            else
+            {
+                const char* help[]={"Select a site or ship, then confirm beside it.",
+                    "Drag with one finger or the middle mouse button to pan.",
+                    "Pinch or use the wheel to zoom. Fit Board resets the view.",
+                    "Tap a player or planet for details.",
+                    "Tap cards to trade. Use minus or right-click to subtract.",
+                    "Drag lists or use the wheel to scroll.",
+                    "Close or Escape dismisses optional panels."};
+                for (int i=0;i<7;++i) text(r,{80,154.f+i*35,480,32},help[i],18,i%2?muted:ink);
+            }
+            doneButton.render(r);
+            return;
+        }
+        fill(r,{82,120,46,4},cyan);
+        text(r,{80,142,500,46},"CATAN",36,cyan);
+        text(r,{76,181,620,100},"STARFARERS 2D",84);
+        profileButton.render(r);
+        const auto color=identityPanel.color();
+        art::piece(r,{112,346},{color.r,color.g,color.b,255},art::Piece::ColonyShip);
+        text(r,{144,316,206,60},identityPanel.name(),21);
+        text(r,{352,316,128,60},"Edit profile",18,cyan,Align::Right);
+        autoButton.render(r);
+        controlsButton.render(r);
+        quitButton.render(r);
+        if (state==LanLobby::State::Error)
+            wrap(r,{80,560,560,100},"Connection error   /   "+lobby.status(),19,gold);
+        return;
+    }
+    fill(r,{0,0,1280,720},{5,13,27,173});
+    const bool host=state==LanLobby::State::Hosting;
+    const bool joined=state==LanLobby::State::Joined;
+    text(r,{60,34,500,56},"LAN lobby",40);
+    text(r,{620,34,600,56},host?"Hosting":joined?"Connected to host":lobby.status(),22,cyan,Align::Right);
+    const auto players=lobby.roster();
+    text(r,{60,109,510,38},"Players    /    "+to_string(players.size())+" of 6",22,cyan);
+    for (int i=0;i<6;++i)
+    {
+        const float y=158.f+i*64;
+        const bool occupied=i<int(players.size());
+        box(r,{60,y,510,56},occupied?panel:navy,line);
+        if (!occupied) { text(r,{84,y,450,56},"Waiting for player",17,muted); continue; }
+        const auto& p=players[i];
+        const SDL_Color color{p.color.r,p.color.g,p.color.b,255};
+        fill(r,{60,y,5,56},color);
+        art::piece(r,{94,y+28},color,art::Piece::ColonyShip);
+        text(r,{126,y,276,56},p.name,20);
+        if (p.id==1) text(r,{428,y,64,56},"HOST",16,gold);
+        if (p.id==lobby.localPlayerId()) text(r,{506,y,50,56},"YOU",16,cyan);
+    }
+    editLobbyProfile.render(r);
+    leaveButton.render(r);
+    if (!host && !joined) return;
+    boardSelectionPanel.render(r,lobby);
+    if (host) settingsButton.render(r);
+    const auto plan=lobby.startingPlacementPlan();
+    const auto& s=lobby.settings();
+    box(r,{620,320,600,222},navy,line);
+    text(r,{644,334,552,34},std::string(startingPlacementModeName(plan.mode))+"    /    "+to_string(s.victoryPointsToWin)+" VP to win",22);
+    text(r,{644,370,552,28},plan.valid?to_string(plan.roundsPerPlayer)+" rounds per player":"Check starting setup",18,plan.valid?muted:gold);
+    for (int i=0;i<3;++i)
+    {
+        art::icon(r,static_cast<art::Icon>(i),{644.f+i*108,408,44,44});
+        const int counts[]={s.startingBoosters,s.startingFreightPods,s.startingCannons};
+        text(r,{696.f+i*108,408,48,44},to_string(counts[i]),20);
+    }
+    for (int i=0;i<5;++i)
+    {
+        art::resource(r,i,{644.f+i*108,468,44,44});
+        text(r,{696.f+i*108,468,48,44},to_string(s.*gameSettingSpecs[4+i].value),20);
+    }
+    if (lobby.canStart()) startButton.render(r);
+    else wrap(r,{620,568,600,64},host && !plan.valid ? plan.error : lobby.status(),19,host?gold:muted);
+    if (!lobby.setupError().empty()) wrap(r,{60,640,1160,70},lobby.setupError(),17,gold);
+    else if (lobby.canStart()) text(r,{620,642,600,32},"Ready to start",17,cyan,Align::Center);
+    settingsPanel.render(r);
+}

@@ -1,5 +1,7 @@
 #include "LobbyIdentityPanel.hpp"
 #include "LanLobby.hpp"
+#include "MatchUI.hpp"
+#include "SpaceArt.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,7 +10,7 @@
 
 namespace
 {
-constexpr SDL_FRect nameBounds{80, 188, 480, 36};
+constexpr SDL_FRect nameBounds{80, 188, 480, 46};
 constexpr float wheelX = 170, wheelY = 318, radius = 65;
 constexpr float tau = 2 * std::numbers::pi_v<float>;
 
@@ -49,8 +51,23 @@ void LobbyIdentityPanel::focusName(bool focused, SDL_Window* window)
     nameFocused = focused;
     selectAll = focused;
     if (!window) return;
-    if (focused) SDL_StartTextInput(window);
+    if (focused)
+    {
+        updateKeyboard(window,SDL_GetRenderer(window));
+        SDL_StartTextInput(window);
+    }
     else SDL_StopTextInput(window);
+}
+
+void LobbyIdentityPanel::updateKeyboard(SDL_Window* window,SDL_Renderer* renderer) const
+{
+    if (!nameFocused) return;
+    float x,y,right,bottom;
+    SDL_RenderCoordinatesToWindow(renderer,nameBounds.x,nameBounds.y,&x,&y);
+    SDL_RenderCoordinatesToWindow(renderer,nameBounds.x+nameBounds.w,nameBounds.y+nameBounds.h,&right,&bottom);
+    const SDL_Rect field{int(x),int(y),int(right-x),int(bottom-y)};
+    const int offset=ui::textWidth(draftName.substr(0,cursor),20);
+    SDL_SetTextInputArea(window,&field,int((10+offset)*field.w/nameBounds.w));
 }
 
 void LobbyIdentityPanel::cancelInteraction(SDL_Window* window)
@@ -61,7 +78,7 @@ void LobbyIdentityPanel::cancelInteraction(SDL_Window* window)
 
 void LobbyIdentityPanel::insertText(const char* text)
 {
-    // SDL's current debug font supports ASCII. Ignore unsupported/control characters.
+    // The embedded font supports ASCII. Ignore unsupported/control characters.
     std::string accepted;
     if (text)
         for (const unsigned char c : std::string(text))
@@ -93,8 +110,8 @@ bool LobbyIdentityPanel::handleEvent(const SDL_Event& event, SDL_Window* window)
             focusName(insideName(event.button.x, event.button.y), window);
             if (nameFocused && wasFocused)
             {
-                cursor = std::min(draftName.size(), static_cast<std::size_t>(
-                    std::max(0.0f, std::round((event.button.x - nameBounds.x - 10) / 8))));
+                cursor=0;
+                while (cursor<draftName.size() && 90+ui::textWidth(draftName.substr(0,cursor+1),20)<event.button.x+4) ++cursor;
                 selectAll = false;
             }
             draggingWheel = std::hypot(event.button.x - wheelX, event.button.y - wheelY) <= radius;
@@ -156,26 +173,18 @@ void LobbyIdentityPanel::render(SDL_Renderer* renderer) const
 {
     SDL_Color previous;
     SDL_GetRenderDrawColor(renderer, &previous.r, &previous.g, &previous.b, &previous.a);
-    SDL_SetRenderDrawColor(renderer, 220, 225, 240, 255);
-    SDL_RenderDebugText(renderer, 80, 168, "YOUR NAME  |  up to 24 ASCII characters");
-    SDL_SetRenderDrawColor(renderer, 45, 50, 65, 255);
-    SDL_RenderFillRect(renderer, &nameBounds);
-    SDL_SetRenderDrawColor(renderer, nameFocused ? 150 : 85, nameFocused ? 190 : 100, 220, 255);
-    SDL_RenderRect(renderer, &nameBounds);
+    ui::text(renderer,{80,150,480,32},"Display name    /    24 ASCII characters",17,ui::muted);
+    ui::box(renderer,nameBounds,ui::panel,nameFocused?ui::cyan:ui::line);
     if (nameFocused && selectAll)
-    {
-        const SDL_FRect selection{90, 198, static_cast<float>(draftName.size()) * 8, 16};
-        SDL_SetRenderDrawColor(renderer, 60, 95, 145, 255);
-        SDL_RenderFillRect(renderer, &selection);
-    }
-    SDL_SetRenderDrawColor(renderer, 240, 240, 250, 255);
-    SDL_RenderDebugText(renderer, 90, 202, draftName.empty() ? "Player" : draftName.c_str());
-    if (nameFocused && !selectAll && (SDL_GetTicks() / 500) % 2 == 0)
-    {
-        const float x = 90 + static_cast<float>(cursor) * 8;
-        SDL_RenderLine(renderer, x, 198, x, 215);
-    }
-    SDL_RenderDebugText(renderer, 80, 240, "YOUR COLOR");
+        ui::fill(renderer,{90,195,float(ui::textWidth(draftName,20)),32},{39,91,126,255});
+    ui::text(renderer,{90,188,460,46},name(),20);
+    if (nameFocused && !selectAll && (SDL_GetTicks()/500)%2==0)
+        ui::fill(renderer,{90.f+ui::textWidth(draftName.substr(0,cursor),20),199,2,24},ui::cyan);
+    const auto tint=color();
+    art::piece(renderer,{293,284},{tint.r,tint.g,tint.b,255},art::Piece::ColonyShip);
+    ui::text(renderer,{322,264,228,40},"Piece color",21);
+    ui::text(renderer,{280,310,270,34},"RGB    "+std::to_string(tint.r)+"   "+std::to_string(tint.g)+"   "+std::to_string(tint.b),18,ui::muted);
+    ui::text(renderer,{280,346,270,32},"Drag or tap the wheel",17,ui::cyan);
 
     constexpr int segments = 120;
     std::array<SDL_Vertex, segments * 3> vertices{};
