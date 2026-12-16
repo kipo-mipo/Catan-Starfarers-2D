@@ -169,8 +169,8 @@ struct GameBoardIntegrationTest
                             auto* image=SDL_RenderReadPixels(screen->renderer,nullptr);
                             check(image && SDL_SavePNG(image,(preview.string()+(ice?"-ice":"-pirate")+(screen==&host?"-host.png":"-client.png")).c_str()),"Capture liberated appearance and contextual information");
                             SDL_DestroySurface(image); screen->planetPointer.reset();
-                            const auto collection=screen->turnPanel.friendshipLines(screen->lobby);
-                            check(std::any_of(collection.begin(),collection.end(),[](const auto& line){return line.find("PERMANENT LIBERATION")!=std::string::npos;}),"Public medal collection is inspectable");
+                            const auto collection=screen->turnPanel.collectionRows(screen->lobby);
+                            check(std::any_of(collection.begin(),collection.end(),[](const auto& line){return line.header && line.medals>0;}),"Public medal collection is inspectable");
                         }
                     }
             }

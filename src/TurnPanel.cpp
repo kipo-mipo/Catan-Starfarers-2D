@@ -1,5 +1,6 @@
 #include "TurnPanel.hpp"
 #include "MatchUI.hpp"
+#include "SpaceArt.hpp"
 #include <algorithm>
 
 namespace
@@ -10,7 +11,7 @@ std::string name(const LanLobby& lobby, int id)
     for (const auto& p : lobby.roster()) if (p.id == id) return p.name;
     return "Waiting";
 }
-void text(SDL_Renderer* r, float y, const std::string& s) { ui::detail(r,y,s); }
+
 }
 LocalActionContext TurnPanel::context(const LanLobby& lobby) const
 {
@@ -39,10 +40,10 @@ void TurnPanel::reset()
     selectedCard_.reset(); selectedRelief_.reset(); selectedHelping_.clear();
     cardOptions_.clear(); reliefOptions_.clear(); helpingOptions_.clear();
     for(int i=0;i<5;++i) {
-        cardOptions_.emplace_back(SDL_FRect{0,452.0f+i*27,352,24}, "Card");
-        reliefOptions_.emplace_back(SDL_FRect{i*71.f,490,68,28}, resources[i]);
+        cardOptions_.emplace_back(SDL_FRect{0,38.f+i*76,680,70}, "");
+        reliefOptions_.emplace_back(SDL_FRect{i*122.f,44,112,100}, "");
     }
-    for(int i=0;i<6;++i) helpingOptions_.emplace_back(SDL_FRect{(i%2)*180.f,531.0f+(i/2)*23,172,21}, "Opponent");
+    for(int i=0;i<6;++i) helpingOptions_.emplace_back(SDL_FRect{(i%2)*344.f,248.f+(i/2)*54,336,46}, "");
     discard_ = {}; revision_ = 0; reportScroll_ = 0;
     selectedDock_.reset(); routes_.clear(); plannedShip_=0;
     selectedShip_ = 0; route_.clear(); pressedFlightNode_.reset(); selectedPosition_.reset();
@@ -54,16 +55,17 @@ void TurnPanel::reset()
         shipTypes_.emplace_back(SDL_FRect{i * 180.f, 482, 172, 28}, shipName(static_cast<ShipType>(i)));
     feedbackRequest_.reset(); feedback_.clear(); feedbackRevision_ = 0;
     offers_.clear(); requests_.clear(); upgrades_.clear();
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 3; ++i)
     {
-        if (i < 3) upgrades_.emplace_back(SDL_FRect{224, 470.0f + i * 55, 128, 30}, std::string("Buy ") + upgradeName(static_cast<ShipUpgrade>(i)));
+        upgrades_.emplace_back(SDL_FRect{454,151.f+i*96,128,42}, "Purchase");
+        upgrades_.back().setPrimary();
     }
     responses_.clear();
     for (int i = 0; i < 5; ++i)
     {
-        requests_.emplace_back(SDL_FRect{73.f + i*56, 478, 54, 46}, resources[i]);
-        offers_.emplace_back(SDL_FRect{73.f + i*56, 529, 54, 46}, resources[i]);
-        responses_.emplace_back(SDL_FRect{228, 251.f + i*29, 119, 26}, "Confirm Trade");
+        requests_.emplace_back(SDL_FRect{108.f + i*116,42,108,68}, resources[i]);
+        offers_.emplace_back(SDL_FRect{108.f + i*116,118,108,68}, resources[i]);
+        responses_.emplace_back(SDL_FRect{514,299.f+i*42,158,34}, "Confirm Trade");
     }
     displayedVersion_ = localResponse_ = reviewVersion_ = 0;
     reviewing_ = 0;
@@ -74,12 +76,34 @@ void TurnPanel::reset()
     SDL_Event event{}; event.type = SDL_EVENT_WINDOW_FOCUS_LOST; action_.handleEvent(event);
     for (int i = 0; i < 5; ++i)
     {
-        const float y = 220.0f + i * 24;
-        minus_.emplace_back(SDL_FRect{239, y, 50, 21}, "-");
-        plus_.emplace_back(SDL_FRect{302, y, 50, 21}, "+");
+        const float y = 56.f + i*58;
+        minus_.emplace_back(SDL_FRect{326,y,54,40}, "-");
+        plus_.emplace_back(SDL_FRect{446,y,54,40}, "+");
     }
-    for (int i = 0; i < 6; ++i) targets_.emplace_back(SDL_FRect{0, 198.f + i * 24, 352, 22}, "Steal");
 }
+
+void TurnPanel::updateTargets(int local, const std::vector<LobbyPlayer>& roster,
+                              const std::map<int,MatchPlayerState>& players)
+{
+    // Preserve a held press only while the same player occupies the same row.
+    std::size_t index = 0;
+    for (const auto& player : roster)
+    {
+        const auto it = players.find(player.id);
+        if (player.id == local || it == players.end() || it->second.resourceCount <= 0) continue;
+        if (index < targets_.size() && targets_[index].player != player)
+            targets_.erase(targets_.begin()+index,targets_.end());
+        if (index == targets_.size())
+        {
+            const SDL_FRect bounds{420,58.f+index*74,102,42};
+            targets_.push_back({player,0,Button{bounds,"Steal"}});
+            targets_.back().action.setPrimary();
+        }
+        targets_[index++].cards = it->second.resourceCount;
+    }
+    targets_.erase(targets_.begin()+index,targets_.end());
+}
+
 void TurnPanel::update(const LanLobby& lobby)
 {
     if (!lobby.turn()) return;
@@ -117,15 +141,8 @@ void TurnPanel::update(const LanLobby& lobby)
         minus_[i].setVisible(editing && discard_[i] > 0);
         plus_[i].setVisible(editing && discard_[i] < (*hand)[i] && handSize(discard_) < t.pendingDiscards().at(local));
     }
-    const auto roster = lobby.roster();
-    for (std::size_t i = 0; i < roster.size(); ++i)
-    {
-        const int id = roster[i].id;
-        targets_[i].setText("Steal from " + name(lobby, id));
-        const bool allowed = actions.steal && id != local
-            && lobby.colonyDraft()->players().at(id).resourceCount > 0;
-        targets_[i].setVisible(allowed);
-    }
+    if (actions.steal && local == t.pilot1()) updateTargets(local,lobby.roster(),lobby.colonyDraft()->players());
+    else targets_.clear();
     for (int i = 0; i < 3; ++i) upgrades_[i].setVisible(view_ == View::Build && canBuy(lobby, static_cast<ShipUpgrade>(i)));
     shipsButton_.setVisible(actions.tradeAndBuild && view_==View::Build);
     portsButton_.setVisible(actions.tradeAndBuild && view_==View::Build);
@@ -191,8 +208,9 @@ void TurnPanel::update(const LanLobby& lobby)
         if (feedback_ == "Waiting for host...") feedback_.clear();
         feedbackRequest_.reset();
     }
-    const int visible = t.phase() == TurnPhase::TradeAndBuild ? 11 : 13;
-    reportScroll_ = std::clamp(reportScroll_, 0, std::max(0, static_cast<int>(reportLines(lobby).size()) - visible));
+    if (view_ == View::Report)
+        reportScroll_ = std::clamp(reportScroll_,0,std::max(0,int(reportLines(lobby).size())-10));
+    else reportScroll_ = 0;
     updateFriendship(lobby);
     updateEncounter(lobby);
     // A concrete confirmation takes visual precedence over ending the phase.
@@ -209,7 +227,7 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
     {
         if (event.type == SDL_EVENT_MOUSE_WHEEL)
         {
-            reportScroll_ -= static_cast<int>(event.wheel.y * (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -3 : 3));
+            reportScroll_ -= ui::wheelSteps(event)*2;
             update(lobby);
         }
         return;
@@ -245,14 +263,15 @@ void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
             if (plus_[i].handleEvent(event) && hand && discard_[i] < (*hand)[i]) ++discard_[i];
         }
     }
-    if (t.step() == ProductionStep::Steal)
-    {
-        const auto roster = lobby.roster();
-        for (std::size_t i = 0; i < roster.size(); ++i)
-            if (targets_[i].handleEvent(event) && !lobby.placementPending() && local == t.pilot1()
-                && roster[i].id != local && lobby.colonyDraft()->players().at(roster[i].id).resourceCount)
-            { lobby.requestTurnAction(TurnAction::Steal, roster[i].id); return; }
-    }
+    for (auto& target : targets_)
+        if (target.action.handleEvent(event))
+        {
+            const int id = target.player.id;
+            cancelPresses();
+            lobby.requestTurnAction(TurnAction::Steal,id);
+            update(lobby);
+            return;
+        }
     if (t.pendingDiscards().contains(local) && action_.handleEvent(event) && enabled_)
         lobby.requestTurnAction(TurnAction::Discard,0,discard_);
     update(lobby);
@@ -262,8 +281,6 @@ std::vector<std::string> TurnPanel::reportLines(const LanLobby& lobby) const
     const auto& t = *lobby.turn(); const auto& report = t.report();
     std::vector<std::string> lines;
     if (!t.total()) { lines.push_back("Awaiting the production roll."); return lines; }
-    lines.push_back("TURN " + std::to_string(t.turnNumber()) + " - PRODUCTION");
-    lines.push_back(name(lobby,t.pilot1())+" rolled "+std::to_string(t.die1())+" + "+std::to_string(t.die2())+" = "+std::to_string(t.total()));
     if (report.reserveRequested != report.reserveCards)
         lines.push_back("RESERVE SUPPLY LOW - Production complete.");
     if (t.total() == 7)
@@ -324,24 +341,40 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
     if (!lobby.turn()) return;
     const auto& t = *lobby.turn();
     const int local = lobby.localPlayerId();
-    SDL_SetRenderDrawColor(r,240,240,250,255);
-    if (t.step() == ProductionStep::Steal && context(lobby).steal)
+    using namespace ui;
+    using std::to_string;
+    if (!targets_.empty())
     {
-        for (const auto& target : targets_) target.render(r);
+        text(r,{0,0,540,30},"You rolled a 7. Take one random resource from an opponent.",bodySize,muted);
+        for (const auto& target : targets_)
+        {
+            const auto& p = target.player;
+            const float y = target.action.rect().y-11;
+            box(r,{0,y,540,64});
+            ui::identity(r,{16,y,275,64},p.name,{p.color.r,p.color.g,p.color.b,255});
+            text(r,{298,y,102,64},to_string(target.cards)+(target.cards==1 ? " card" : " cards"),18,muted,Align::Right);
+            target.action.render(r);
+        }
+        return;
     }
-    else if (t.pendingDiscards().contains(local))
+    if (t.pendingDiscards().contains(local))
     {
-        ui::text(r,{0,172,352,28},"Discard   "+std::to_string(handSize(discard_))+" / "+
-            std::to_string(t.pendingDiscards().at(local)),22,ui::gold);
+        const auto& hand = *lobby.colonyDraft()->privateHand(local);
+        text(r,{0,0,510,30},"Select "+to_string(t.pendingDiscards().at(local))+" cards to return to the supply.",20,muted);
         for (int i=0;i<5;++i)
         {
-            ui::text(r,{0,220.f+i*24,210,21},std::string(resources[i])+"     "+std::to_string(discard_[i]),16);
+            const float y = minus_[i].rect().y-6;
+            box(r,{0,y,512,52});
+            art::resource(r,i,{10,y+4,44,44});
+            text(r,{70,y,120,52},resources[i],20);
+            text(r,{180,y,130,52},to_string(hand[i])+" in hand",18,muted);
+            text(r,{380,y,66,52},to_string(discard_[i]),22,cyan,Align::Center);
             minus_[i].render(r);
             plus_[i].render(r);
         }
+        action_.render(r);
+        return;
     }
-    if (t.pendingDiscards().contains(local)) { action_.render(r); return; }
-    if (context(lobby).steal) return;
     if (friendshipPanel(lobby) && view_ != View::Report) { renderFriendship(r,lobby); return; }
     if (t.encounter().active() && view_ != View::Report) { renderEncounter(r,lobby); return; }
     if (t.phase() == TurnPhase::TradeAndBuild && view_ != View::Report)
@@ -349,11 +382,28 @@ void TurnPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
         renderTradeAndBuild(r,lobby);
         return;
     }
+    box(r,{0,0,600,64});
+    text(r,{16,0,370,64},"Turn "+to_string(t.turnNumber())+"   /   "+name(lobby,t.pilot1()),headingSize,cyan);
+    if (t.total())
+    {
+        for (int i=0;i<2;++i)
+        {
+            const SDL_FRect die{410.f+i*48,12,40,40};
+            fill(r,die,ink);
+            text(r,die,to_string(i?t.die2():t.die1()),22,navy,Align::Center);
+        }
+        text(r,{512,0,72,64},"= "+to_string(t.total()),28,gold);
+    }
     const auto lines = reportLines(lobby);
-    for (int i = 0; i < 13 && i + reportScroll_ < static_cast<int>(lines.size()); ++i)
-        text(r,425.0f + i * 15,lines[i + reportScroll_]);
-    if (lines.size() > 13) text(r,625,"Scroll here to read the full production report.");
+    for (int i=0;i<10 && i+reportScroll_<int(lines.size());++i)
+    {
+        const float y=76.f+i*36;
+        if (i%2==0) fill(r,{0,y,586,36},panel);
+        text(r,{14,y,560,36},lines[i+reportScroll_],18);
+    }
+    scrollbar(r,{0,76,600,360},reportScroll_,10,int(lines.size()));
 }
+
 void TurnPanel::cancelPresses()
 {
     SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
@@ -366,11 +416,12 @@ void TurnPanel::cancelPresses()
     confirmMove_.handleEvent(lost);
     found_.handleEvent(lost); stop_.handleEvent(lost);
     reportButton_.handleEvent(lost);
-    for(auto* button : {&cardsButton_, &collectionButton_, &confirmCard_, &confirmRelief_, &declineRelief_, &buyFame_, &confirmHelping_}) button->handleEvent(lost);
+    for(auto* button : {&cardsButton_, &ownedButton_, &collectionButton_, &confirmCard_, &confirmRelief_, &declineRelief_, &buyFame_, &confirmHelping_}) button->handleEvent(lost);
     for(auto* buttons : {&cardOptions_, &reliefOptions_, &helpingOptions_}) for(auto& button:*buttons) button.handleEvent(lost);
     shipPicker_.clearHover(); portPicker_.clearHover();
     pressedFlightNode_.reset();
-    for (auto* buttons : {&minus_, &plus_, &targets_, &offers_, &requests_, &upgrades_, &shipTypes_})
+    for (auto& row : targets_) row.action.handleEvent(lost);
+    for (auto* buttons : {&minus_, &plus_, &offers_, &requests_, &upgrades_, &shipTypes_})
         for (auto& button : *buttons) button.handleEvent(lost);
 }
 bool TurnPanel::canTransact(const LanLobby& lobby) const
@@ -399,28 +450,45 @@ void TurnPanel::submit(const TurnRequest& request, LanLobby& lobby)
 void TurnPanel::renderTradeAndBuild(SDL_Renderer* r, const LanLobby& lobby) const
 {
 
-    SDL_SetRenderDrawColor(r,240,240,250,255);
-    const auto& state = *lobby.colonyDraft(); const int local = lobby.localPlayerId();
-    if (view_ == View::Trade) renderPlayerTrade(r, lobby);
-    else if (view_ == View::Build)
+    if (view_ == View::Trade) { renderPlayerTrade(r,lobby); return; }
+    if (view_ != View::Build) return;
+
+    using namespace ui;
+    using std::to_string;
+    const auto& state = *lobby.colonyDraft();
+    const int local = lobby.localPlayerId();
+    const auto& player = state.players().at(local);
+    for (const auto* button : {&shipsButton_,&portsButton_})
     {
-        shipsButton_.render(r); portsButton_.render(r);
-        text(r,453,"MOTHERSHIP UPGRADES");
-        for (int i = 0; i < 3; ++i)
+        if (!button->isVisible()) continue;
+        button->render(r);
+        const auto b = button->rect();
+        art::icon(r,button==&shipsButton_ ? art::Icon::Ship : art::Icon::Port,{b.x+16,b.y+12,56,56});
+    }
+    text(r,{0,92,600,36},"Mothership upgrades",headingSize,cyan);
+    for (int i=0;i<3;++i)
+    {
+        const auto upgrade = static_cast<ShipUpgrade>(i);
+        const auto cost = upgradeCost(upgrade);
+        const int resource = int(cost.resource), count = player.equipment[i], cap = equipmentCaps[i];
+        const float y = upgrades_[i].rect().y-22;
+        box(r,{0,y,600,86});
+        art::icon(r,static_cast<art::Icon>(i),{14,y+13,60,60});
+        text(r,{88,y+10,170,30},upgradeName(upgrade),22);
+        progress(r,{88,y+54,112,8},count,cap);
+        text(r,{210,y+42,66,28},to_string(count)+" / "+to_string(cap),18,muted);
+        art::resource(r,resource,{284,y+19,48,48});
+        text(r,{340,y+14,84,30},"x "+to_string(cost.count),22);
+        text(r,{340,y+44,84,24},resourceName(cost.resource),16,muted);
+        if (upgrades_[i].isVisible()) upgrades_[i].render(r);
+        else if (const auto* hand = state.privateHand(local))
         {
-            SDL_SetRenderDrawColor(r,240,240,250,255);
-            const auto upgrade = static_cast<ShipUpgrade>(i); const auto cost = upgradeCost(upgrade);
-            text(r,473.0f + i*55, std::string(upgradeName(upgrade)) + " | Cost: " + std::to_string(cost.count) + " " + resourceName(cost.resource));
-            text(r,489.0f + i*55,"Owned: " + std::to_string(state.players().at(local).equipment[i]) + " / " + std::to_string(equipmentCaps[i]));
-            if (const auto* hand = state.privateHand(local); hand && !canBuy(lobby, upgrade))
-                text(r,505.0f + i*55,"Have: " + std::to_string((*hand)[static_cast<int>(cost.resource)])
-                    + " " + resourceName(cost.resource) + " | Need: "
-                    + std::to_string(std::max(0, cost.count - (*hand)[static_cast<int>(cost.resource)])));
-            upgrades_[i].render(r);
+            const int missing = cost.count-(*hand)[resource];
+            const auto reason = count>=cap ? std::string("At capacity") : missing>0 ?
+                "Need "+to_string(missing)+" more "+resourceName(cost.resource) : "Waiting for host";
+            text(r,{420,y,170,86},reason,18,gold,Align::Center);
         }
     }
-    if (lobby.placementError().empty())
-        ui::text(r,{0,640,352,19},feedback_,14,ui::cyan);
 }
 
 bool TurnPanel::selectingSpaceports(const LanLobby& lobby) const

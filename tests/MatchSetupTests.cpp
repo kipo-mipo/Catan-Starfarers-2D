@@ -1,5 +1,6 @@
 #include "MatchSetup.hpp"
 #include "BoardRenderer.hpp"
+#include "SpaceArt.hpp"
 #include "board/BoardSerializer.hpp"
 #include <nlohmann/json.hpp>
 
@@ -210,18 +211,35 @@ void renderChecks(const board::BoardDefinition& board, const ResolvedMatchSetup&
     const auto origin = view.toScreen({0, 0}, viewport);
     const double scale = view.toScreen({1, 0}, viewport).x - origin.x;
     const std::array<SDL_Color, 5> colors{{{205, 65, 68, 255}, {235, 145, 45, 255}, {65, 130, 225, 255}, {65, 180, 100, 255}, {191, 95, 215, 255}}};
+    for (int i=0;i<5;++i)
+        check(art::resources[i].r==colors[i].r && art::resources[i].g==colors[i].g && art::resources[i].b==colors[i].b,
+            "Shared resource palette unchanged");
+    const auto shaded=[](SDL_Color pixel,SDL_Color base) {
+        // Terrain modifies brightness uniformly across the three channels.
+        const double light=double(pixel.r+pixel.g+pixel.b)/(base.r+base.g+base.b);
+        return light>.30 && light<1.10 && std::abs(pixel.r-light*base.r)<3 &&
+            std::abs(pixel.g-light*base.g)<3 && std::abs(pixel.b-light*base.b)<3;
+    };
     for (const auto& sector : setup.sectors)
         for (const auto& planet : sector.planets)
         {
             const auto position = view.toScreen(BoardRenderer::world({2 * planet.hex.q + planet.hex.r, 3 * planet.hex.r}), viewport);
-            SDL_Color pixel;
-            check(SDL_ReadSurfacePixel(surface, static_cast<int>(position.x), static_cast<int>(position.y + scale * 0.55 * 0.75),
-                &pixel.r, &pixel.g, &pixel.b, &pixel.a), "Read planet pixel");
-            auto expected = colors[static_cast<int>(planet.resource)];
-            if (std::holds_alternative<IcePlanetDisc>(planet.disc.content)) expected = {115,200,235,255};
-            if (std::holds_alternative<PirateBaseDisc>(planet.disc.content)) expected = {105,25,40,255};
-            check(pixel.r == expected.r && pixel.g == expected.g && pixel.b == expected.b,
-                "Ordinary planets retain resource colors; special planets display their overlay");
+            const bool ice=std::holds_alternative<IcePlanetDisc>(planet.disc.content);
+            const bool pirate=std::holds_alternative<PirateBaseDisc>(planet.disc.content);
+            for (double latitude : {-.6,.6})
+            {
+                SDL_Color pixel;
+                check(SDL_ReadSurfacePixel(surface, int(position.x),int(position.y+scale*.55*latitude),
+                    &pixel.r,&pixel.g,&pixel.b,&pixel.a),"Read planet pixel");
+                if (ice || pirate)
+                {
+                    const auto expected=ice ? SDL_Color{115,200,235,255} : SDL_Color{105,25,40,255};
+                    // The symbol above the label can cover the upper sample.
+                    if (latitude>0) check(pixel.r==expected.r && pixel.g==expected.g && pixel.b==expected.b,
+                        "Special planets display their overlay");
+                }
+                else check(shaded(pixel,colors[int(planet.resource)]),"Ordinary planets retain their resource hue");
+            }
         }
     if (preview) check(SDL_SavePNG(surface, preview), "Save resolved board preview");
     const auto hidden = publicMatchSetup(setup, DiscoveryState(board));
@@ -235,7 +253,7 @@ void renderChecks(const board::BoardDefinition& board, const ResolvedMatchSetup&
             SDL_Color pixel;
             SDL_ReadSurfacePixel(surface, static_cast<int>(position.x), static_cast<int>(position.y), &pixel.r, &pixel.g, &pixel.b, &pixel.a);
             const auto expected = colors[static_cast<int>(planet.resource)];
-            check(pixel.r != expected.r || pixel.g != expected.g || pixel.b != expected.b, "Presentation option hides discovery content");
+            check(!shaded(pixel,expected), "Presentation option hides discovery content");
         }
     SDL_DestroyRenderer(renderer); SDL_DestroySurface(surface); SDL_Quit();
 }

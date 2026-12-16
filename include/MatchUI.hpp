@@ -15,7 +15,11 @@ void border(SDL_Renderer*, SDL_FRect, SDL_Color);
 void box(SDL_Renderer*, SDL_FRect, SDL_Color background = panel, SDL_Color edge = line);
 void text(SDL_Renderer*, SDL_FRect, std::string_view, int size = 16, SDL_Color = ink, Align = Align::Left);
 void wrap(SDL_Renderer*, SDL_FRect, std::string_view, int size = 16, SDL_Color = ink);
-void detail(SDL_Renderer*, float y, std::string_view, float x = 0, float width = 352);
+constexpr int titleSize = 28, headingSize = 22, bodySize = 18, captionSize = 16;
+void identity(SDL_Renderer*, SDL_FRect, std::string_view, SDL_Color);
+void progress(SDL_Renderer*, SDL_FRect, int count, int capacity);
+void scrollbar(SDL_Renderer*, SDL_FRect, int offset, int visible, int total);
+int wheelSteps(const SDL_Event&);
 
 class Clip
 {

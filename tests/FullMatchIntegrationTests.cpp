@@ -268,6 +268,89 @@ struct GameBoardIntegrationTest
         check(host().matchId() != old && !host().turn(),"Fresh match identity");
     }
 
+    void stealing()
+    {
+        // Select a real remote pilot so the second click occurs before a host tick.
+        std::vector<int> ids(games.size());
+        std::iota(ids.begin(),ids.end(),1);
+        for (;;++config.seed)
+        {
+            std::mt19937 rng(config.seed ^ 0x44494345u);
+            std::uniform_int_distribution<int> die(1,6);
+            const int first=die(rng);
+            if (first+die(rng)==7 && shuffledDraftOrder(ids,config.seed).front()!=1) break;
+        }
+        setup();
+        const int active=host().turn()->pilot1();
+        auto& pilot=owner(active);
+        auto& panel=pilot.turnPanel;
+        auto revision=host().colonyDraft()->revision();
+        host().update(4);
+        converge(++revision);
+        check(host().turn()->total()==7,"Seeded seven");
+        while (!host().turn()->pendingDiscards().empty())
+        {
+            auto& peer=owner(actor(*host().turn(),*host().colonyDraft())).lobby;
+            const auto request=decide(*peer.turn(),*peer.colonyDraft(),pilot.matchBoard.data()->topology,*peer.matchSetup());
+            check(peer.requestTurnAction(request),"Discard before stealing");
+            converge(++revision);
+        }
+        check(pilot.popup==Game::Popup::Decision && panel.targets_.size()==games.size()-1,"Exactly one row per opponent");
+        for (auto& game : games) if (game.get()!=&pilot)
+            check(game->turnPanel.targets_.empty() && !game->turnPanel.context(game->lobby).steal,"Waiting clients have no steal controls");
+        const auto roster=host().roster();
+        std::set<int> shown;
+        float bottom=0;
+        for (const auto& row : panel.targets_)
+        {
+            const auto b=row.action.rect();
+            check(row.player.id!=active && shown.insert(row.player.id).second && row.action.isVisible() &&
+                std::find(roster.begin(),roster.end(),row.player)!=roster.end() &&
+                row.cards==host().colonyDraft()->players().at(row.player.id).resourceCount,"Unique synchronized identity and public count");
+            check(b.y>=bottom && b.h>=40 && b.y+b.h<=pilot.layout.content.h && b.x+b.w<=pilot.layout.content.w,"Separate accessible rows");
+            bottom=b.y+b.h+8;
+        }
+        pilot.hud.advancePresentation(5);
+        SDL_Event escape{}; escape.type=SDL_EVENT_KEY_DOWN; escape.key.key=SDLK_ESCAPE;
+        pilot.handleMatchEvent(escape);
+        check(pilot.popup==Game::Popup::Decision,"Escape cannot bypass mandatory theft");
+        const auto before=wire(*pilot.lobby.turn());
+        const auto elapsed=pilot.planetSeconds;
+        pilot.update(.1f);
+        check(pilot.planetSeconds>elapsed && wire(*pilot.lobby.turn())==before,"Local clock advances behind decisions without changing turn state");
+        pilot.render();
+        Frame image(SDL_RenderReadPixels(pilot.renderer,nullptr),SDL_DestroySurface);
+        const auto file=output/("steal-"+std::to_string(games.size())+".png");
+        check(image && SDL_SavePNG(image.get(),file.string().c_str()),"Save steal menu");
+        const auto point=pilot.layout.toScreen(panel.targets_.back().action.center());
+        const int target=panel.targets_.back().player.id;
+        click(pilot,point.x,point.y);
+        check(pilot.lobby.placementPending() && panel.targets_.empty(),"Steal locked while pending");
+        click(pilot,point.x,point.y);
+        check(pilot.lobby.placementPending() && host().colonyDraft()->revision()==revision,"Rapid click cannot bypass pending request");
+        converge(++revision);
+        check(host().turn()->report().stolenFrom==target && pilot.popup==Game::Popup::None &&
+            panel.targets_.empty(),"Single steal committed against displayed ID and popup closed");
+        click(pilot,point.x,point.y);
+        check(!pilot.lobby.placementPending() && host().colonyDraft()->revision()==revision,"Resolved target is inert");
+
+        // Exercise roster replacement independently of the fixed match membership.
+        auto players=host().colonyDraft()->players();
+        panel.updateTargets(active,roster,players);
+        const auto first=panel.targets_.front().action.center();
+        SDL_Event press{}; press.type=SDL_EVENT_MOUSE_BUTTON_DOWN; press.button.button=SDL_BUTTON_LEFT;
+        press.button.x=first.x; press.button.y=first.y;
+        panel.targets_.front().action.handleEvent(press);
+        players.at(panel.targets_.front().player.id).resourceCount=0;
+        panel.updateTargets(active,roster,players);
+        check(panel.targets_.size()==games.size()-2,"Empty hands excluded");
+        press.type=SDL_EVENT_MOUSE_BUTTON_UP;
+        for (auto& row : panel.targets_) check(!row.action.handleEvent(press),"Reordered row cannot inherit a press");
+        panel.reset();
+        panel.updateTargets(roster.front().id,{roster.front(),roster.back()},host().colonyDraft()->players());
+        check(panel.targets_.size()==1 && panel.targets_.front().player==roster.back(),"Restart with two players has no stale buttons");
+    }
+
     void broadcast()
     {
         if (games.size() == 4)
@@ -324,6 +407,12 @@ struct GameBoardIntegrationTest
             check(pilot.layout.compact,"Resized before clicking");
         }
         auto& panel = pilot.turnPanel;
+        const auto cancel=panel.closeOffer_.rect();
+        for (auto* other : {&panel.sendOffer_,&panel.clearTrade_,&panel.editOffer_,&panel.trade_})
+        {
+            const auto b=other->rect();
+            check(!SDL_HasRectIntersectionFloat(&b,&cancel),"Cancel and decline have unambiguous targets");
+        }
         const auto start = host().colonyDraft()->revision();
         card(pilot,0);
         card(pilot,0);
@@ -571,7 +660,7 @@ try
 {
     check(argc == 3 || argc == 4,"Expected player count and output directory");
     GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2]);
-    try { if (argc == 4) test.broadcast(); else test.run(); }
+    try { if (argc == 3) test.run(); else if (std::string_view(argv[3])=="steal") test.stealing(); else test.broadcast(); }
     catch (...)
     {
         if (test.host().colonyDraft()) test.trace.report(*test.host().colonyDraft(),test.host().turn() ? &*test.host().turn() : nullptr);

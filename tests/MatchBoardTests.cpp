@@ -1,4 +1,6 @@
 #include "MatchBoard.hpp"
+#include "MatchUI.hpp"
+#include "SpaceArt.hpp"
 #include "BoardRenderer.hpp"
 #include "board/BoardValidator.hpp"
 
@@ -158,6 +160,62 @@ int main(int argc, char** argv)
     const auto to = view.toScreen(BoardRenderer::world(available.back()), viewport);
     check(sameColor(pixel(surface, {(from.x + to.x) / 2, (from.y + to.y) / 2}), {181, 119, 228, 255}),
           "Wormholes use a distinct line color");
+    // A public three-world rendering fixture on real Classic hexes. Other
+    // sectors remain unknown. No private match setup or random engine required.
+    check(ui::initialize(renderer) && art::initialize(renderer),"Initialize board artwork");
+    constexpr SDL_FRect screen{0,0,1280,720};
+    view.fit(data.topology,screen);
+    const auto node=data.definition.sectors.front().node;
+    const auto slots=physicalPlanetSlots(data.topology,node);
+    PublicMatchSetup visible;
+    ResolvedSector system;
+    system.node=node;
+    system.type=SectorContentType::PlanetarySystem;
+    for (int i=0;i<3;++i)
+    {
+        ResolvedPlanet planet;
+        planet.hex=slots[i];
+        planet.resource=static_cast<PlanetResource>(i);
+        planet.disc.content=ProductionDisc{{8}};
+        if (i==1) planet.disc.content=IcePlanetDisc{3};
+        if (i==2) planet.disc.content=PirateBaseDisc{4};
+        system.planets.push_back(planet);
+    }
+    visible.sectors.push_back(system);
+    const auto snapshot=visible;
+    const auto center=view.toScreen(BoardRenderer::world(node),screen);
+    drag={}; drag.type=SDL_EVENT_MOUSE_BUTTON_DOWN; drag.button.button=SDL_BUTTON_MIDDLE;
+    drag.button.x=640; drag.button.y=360;
+    view.handleEvent(drag,screen);
+    drag={}; drag.type=SDL_EVENT_MOUSE_MOTION; drag.motion.state=SDL_BUTTON_MMASK;
+    drag.motion.xrel=float(640-center.x); drag.motion.yrel=float(360-center.y);
+    view.handleEvent(drag,screen);
+    wheel.wheel.mouse_x=640; wheel.wheel.mouse_y=360; wheel.wheel.y=9;
+    view.handleEvent(wheel,screen);
+    const auto frame=[&](double seconds,const PublicMatchSetup* setup,const char* file) {
+        view.render(renderer,data.definition,data.topology,screen,setup,{0,nullptr,seconds});
+        SDL_RenderPresent(renderer);
+        if (file) check(SDL_SavePNG(surface,file),"Save fixed-time board preview");
+        return std::vector<Uint8>(static_cast<Uint8*>(surface->pixels),
+            static_cast<Uint8*>(surface->pixels)+surface->pitch*surface->h);
+    };
+    const auto fog=frame(0,nullptr,nullptr);
+    check(fog==frame(6,nullptr,nullptr),"Unrevealed sectors have no animated content");
+    const auto first=frame(0,&visible,"planets-0.png");
+    const auto later=frame(6,&visible,"planets-6.png");
+    check(first!=later && first==frame(0,&visible,nullptr) && visible==snapshot,"Only presentation changes");
+    for (auto hex : slots)
+    {
+        const auto p=view.toScreen(BoardRenderer::world({2*hex.q+hex.r,3*hex.r}),screen);
+        int bright=0;
+        for (int y=int(p.y)-5;y<=int(p.y)+4;++y) for (int x=int(p.x)-6;x<=int(p.x)+5;++x)
+        {
+            const auto i=y*surface->pitch+4*x;
+            check(first[i]==later[i] && first[i+1]==later[i+1] && first[i+2]==later[i+2],"Stationary disc center");
+            if (first[i]>160 && first[i+1]>160 && first[i+2]>160) ++bright;
+        }
+        check(bright>2,"Readable production or special requirement");
+    }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
     SDL_Quit();

@@ -30,16 +30,7 @@ ResourceHand& bundle(PlayerTradeTerms& terms, bool recipient, bool give)
 void direction(SDL_Renderer* r, float y, bool give)
 {
     const auto color = give ? gold : cyan;
-    const float tip = y + (give ? 14 : 32);
-    const float step = give ? 1.f : -1.f;
-    fill(r,{7,y+14,2,19},color);
-    for (int i = 1; i <= 5; ++i)
-    {
-        fill(r,{7.f-i,tip+i*step,2,2},color);
-        fill(r,{7.f+i,tip+i*step,2,2},color);
-    }
-    text(r,{19,y+4,50,18},"YOU",14,muted);
-    text(r,{19,y+21,51,19},give ? "GIVE" : "RECEIVE",16,color);
+    text(r,{0,y,100,68},give ? "You give" : "You receive",20,color);
 }
 }
 
@@ -244,29 +235,24 @@ void TurnPanel::renderPlayerTrade(SDL_Renderer* r, const LanLobby& lobby) const
     const bool recipient = trade && trade->active != local;
     const auto* mine = recipient ? &trade->responses.at(local) : nullptr;
     const bool editing = drafting();
-    if (showingResponses(lobby))
+    if (showingResponses(lobby) && !editing)
     {
-        box(r,{0,225,352,174});
-        text(r,{9,228,320,20},"TRADE RESPONSES",14,cyan);
         int index = 0;
         for (const auto& [id,row] : trade->responses)
         {
-            const float y = 251.f + index*29;
             const auto& button = responses_[index++];
+            const float y = button.rect().y-2;
             const bool declined = row.status == PlayerTradeStatus::Declined;
             const auto color = row.counter ? gold : row.agreed() ? cyan : declined ? SDL_Color{255,143,137,255} : muted;
-            const char* label = row.counter ? "<>  Counteroffer" : row.agreed() ? "+   Accepted"
-                : declined ? "x   Declined" : row.status == PlayerTradeStatus::Withdrawn ? "<   Withdrawn" : "...  Waiting";
-            if (reviewing_ == id || row.version == state.revision()) fill(r,{3,y,220,26},{29,53,75,255});
-            fill(r,{8,y+4,4,18},playerColor(lobby,id));
-            auto name = id == local ? "You" : playerName(lobby,id);
-            if (name.size() > 15) name = name.substr(0,10) + "... #" + to_string(id);
-            text(r,{18,y,103,26},name,16);
-            text(r,{124,y,102,26},label,16,color);
+            const char* label = row.counter ? "Counteroffer" : row.agreed() ? "Accepted"
+                : declined ? "Declined" : row.status == PlayerTradeStatus::Withdrawn ? "Withdrawn" : "Waiting";
+            fill(r,{0,y,680,38},reviewing_==id || row.version==state.revision() ? SDL_Color{29,53,75,255} : panel);
+            ui::identity(r,{12,y,286,38},playerName(lobby,id),playerColor(lobby,id));
+            text(r,{318,y,180,38},label,18,color);
             button.render(r);
-            if (!recipient && row.agreed() && !editing && !button.isVisible() && !lobby.placementPending()
+            if (!recipient && row.agreed() && !button.isVisible() && !lobby.placementPending()
                 && (!reviewing_ || reviewing_ == id))
-                text(r,{229,y,115,26},"Short of cards",14,gold,Align::Center);
+                text(r,{514,y,158,38},"Short of cards",16,gold,Align::Center);
         }
     }
 
@@ -288,9 +274,9 @@ void TurnPanel::renderPlayerTrade(SDL_Renderer* r, const LanLobby& lobby) const
             for (int i=0;i<5;++i)
             {
                 const auto rate=turn.tradeRate(state,local,static_cast<ResourceCard>(i));
-                text(r,{73.f+i*56,415,54,26},rate==1 ? "1 / 2" : to_string(rate)+" : 1",16,art::resources[i],Align::Center);
+                text(r,{108.f+i*116,0,108,34},rate==1 ? "1 then 2 : 1" : to_string(rate)+" : 1",18,ink,Align::Center);
             }
-            text(r,{0,415,70,26},"Rates",16,muted);
+            text(r,{0,0,106,34},"Supply rates",18,muted);
             trade_.render(r);
         }
         clearTrade_.render(r);
@@ -313,30 +299,25 @@ void TurnPanel::renderPlayerTrade(SDL_Renderer* r, const LanLobby& lobby) const
             hint = "You lack the requested cards. You can still counter.";
         else hint = "Accepting reserves no cards. The sender confirms.";
     }
-    if (owner) fill(r,{0,453,5,19},playerColor(lobby,owner));
-    text(r,{owner ? 12.f : 0.f,449,265,26},title,18,ink);
+    if (owner) ui::identity(r,{0,0,680,34},title,playerColor(lobby,owner));
+    else if (recipient) text(r,{0,0,680,34},title,22,cyan);
+    else text(r,{0,192,180,40},title,18,cyan);
 
     for (bool give : {false,true})
     {
         const auto& cards = give ? offers_ : requests_;
-        direction(r,give ? 529.f : 478.f,give);
+        direction(r,cards.front().rect().y,give);
         for (int i = 0; i < 5; ++i)
         {
-            const auto center = cards[i].center();
             const int amount = bundle(shown,recipient,give)[i];
-            GameHUD::resourceCard(r,{center.x-27,center.y-23,54,46},i,amount,cards[i].isHovered(),amount > 0);
+            GameHUD::resourceCard(r,cards[i].rect(),i,amount,cards[i].isHovered(),amount > 0);
         }
     }
-    if (mine && mine->agreed() && !editing && !lobby.placementPending())
-    {
-        // The font atlas is ASCII. Draw the dash between the two phrases.
-        const float x = mine->counter ? 89.f : 65.f;
-        text(r,{0,578,x,23},mine->counter ? "Counter sent" : "Accepted",16,gold);
-        fill(r,{x,589,13,2},gold);
-        text(r,{x+18,578,334-x,23},hint,16,gold);
-    }
-    else text(r,{0,578,352,23},lobby.placementPending() ? "Waiting for host confirmation..." : hint,16,
-        recipient && !sendOffer_.isVisible() ? gold : muted);
+    if (mine && mine->agreed() && !editing)
+        hint = (mine->counter ? "Counter sent, " : "Accepted, ")+hint;
+    const float x = editing && !recipient ? 182.f : 0.f;
+    text(r,{x,192,680-x,40},lobby.placementPending() ? "Waiting for host confirmation..." : hint,
+        18,recipient && !sendOffer_.isVisible() ? gold : muted);
     sendOffer_.render(r);
     editOffer_.render(r);
     closeOffer_.render(r);

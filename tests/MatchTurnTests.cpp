@@ -7,6 +7,16 @@
 #include <sstream>
 #include <stdexcept>
 
+struct FlightTestAccess
+{
+    static void emptyHand(StartingColonyDraft& state,HostResourceReserve& reserve,int id)
+    {
+        reserve.returnSupply(state.privateHands_.at(id));
+        state.privateHands_.at(id)={};
+        state.players_.at(id).resourceCount=0;
+    }
+};
+
 namespace
 {
 void check(bool b, const char* message) { if (!b) throw std::runtime_error(message); }
@@ -506,6 +516,16 @@ int main(int argc, char** argv)
             && reserveEntitlement(9)==1 && reserveEntitlement(10)==0,"VP brackets including Custom Rounds");
         partialReserve(board,setup);
         progression(board,setup); production(board,setup); transactions(board,setup);
+        {
+            HostResourceReserve reserve(2,123);
+            auto state=ready(board,2,reserve);
+            FlightTestAccess::emptyHand(state,reserve,state.order().back());
+            MatchTurnController turn(state,seedFor(7),reserve.supply());
+            std::string error;
+            check(turn.apply(TurnAction::Roll,turn.pilot1(),0,{},state,reserve,board::BoardTopology(board),setup,error)
+                && turn.report().stealSkipped && turn.phase()==TurnPhase::TradeAndBuild,"Seven skips theft when all opponents are empty");
+            conserved(state,reserve);
+        }
         for (int cards : {7,9,10})
         {
             HostResourceReserve reserve(2,123); GameSettings settings;

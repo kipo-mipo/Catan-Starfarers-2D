@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <vector>
 
 namespace art
 {
@@ -39,32 +40,49 @@ struct Pen
 };
 
 constexpr auto skyKey = "starfarers.sky";
-constexpr auto lightKey = "starfarers.planetLight";
-
-// One transparent lighting layer for every resource and zoom level. The
-// geometry and the unshaded base pigment are supplied by BoardRenderer.
-void initializeLight(SDL_Renderer* r)
+// A stationary hemisphere. Each latitude samples a looping strip of terrain.
+// Cache the projection, normals, terrain and triangle indices once per detail level.
+struct Sphere
 {
-    auto* surface = SDL_CreateSurface(160,160,SDL_PIXELFORMAT_RGBA32);
-    if (!surface) return;
-    for (int y=0;y<160;++y) for (int x=0;x<160;++x)
+    static constexpr int samples = 128;
+    struct Point { float x,y,light,longitude; };
+    int columns, rows;
+    std::vector<Point> points;
+    std::vector<int> triangles;
+    std::vector<std::array<float,samples>> terrain;
+
+    Sphere(int cols, int bands) : columns(cols), rows(bands)
     {
-        const float u = (x-79.5f)/64, v = (y-79.5f)/64;
-        const float distance = std::sqrt(u*u+v*v);
-        const float z = std::sqrt(std::max(0.f,1-distance*distance));
-        const float light = z*.55f-u*.48f-v*.68f;
-        const float rim = std::max(0.f,1-std::abs(1-distance)*5);
-        const float shadow = std::clamp((.28f-light)*1.4f,0.f,1.f);
-        const float highlight = std::max(0.f,light-.75f);
-        const bool night = distance<.94f && shadow>0;
-        const auto alpha = night ? 164*shadow : 90*rim*rim + 300*highlight;
-        SDL_WriteSurfacePixel(surface,x,y,night ? 5 : 201,night ? 10 : 234,night ? 33 : 255,
-            static_cast<Uint8>(alpha));
+        constexpr float pi = 3.14159265f;
+        for (int j=0; j<=rows; ++j)
+        {
+            const float lat = pi*(float(j)/rows-.5f);
+            const float y = std::sin(lat), span = std::max(0.f,std::cos(lat));
+            for (int i=0; i<=columns; ++i)
+            {
+                const float lon = float(i)/columns-.5f;
+                const float x = span*std::sin(pi*lon), z = span*std::cos(pi*lon);
+                const float light = .54f+.49f*std::clamp(.76f*z-.38f*x-.51f*y,0.f,1.f);
+                points.push_back({x,y,light,lon*samples*.5f});
+                if (j && i)
+                {
+                    const int b = int(points.size())-1, a = b-columns-1;
+                    triangles.insert(triangles.end(),{a-1,a,b,b,b-1,a-1});
+                }
+            }
+            auto& strip = terrain.emplace_back();
+            for (int k=0;k<samples;++k)
+            {
+                const float u = 2*pi*k/samples;
+                const float ridge = std::sin(3*u+9*y+1.7f*std::sin(2*u-7*y));
+                const float bands = std::cos(18*y+2*std::sin(4*u+6*y)+ridge);
+                const float speckle = std::sin(9*u-23*y)*std::cos(6*u+13*y);
+                strip[k] = .91f + span*(.12f*ridge+.085f*bands+.08f*speckle);
+            }
+        }
     }
-    auto* texture = SDL_CreateTextureFromSurface(r,surface);
-    SDL_DestroySurface(surface);
-    if (texture) SDL_SetPointerProperty(SDL_GetRendererProperties(r),lightKey,texture);
-}
+};
+
 SDL_Texture* sky(SDL_Renderer* r)
 {
     return static_cast<SDL_Texture*>(SDL_GetPointerProperty(SDL_GetRendererProperties(r),skyKey,nullptr));
@@ -74,7 +92,6 @@ SDL_Texture* sky(SDL_Renderer* r)
 bool initialize(SDL_Renderer* r)
 {
     if (sky(r)) return true;
-    initializeLight(r);
     auto* surface=SDL_CreateSurface(640,400,SDL_PIXELFORMAT_RGBA32);
     if (!surface) return false;
     std::mt19937 rng(736);
@@ -111,6 +128,78 @@ void stars(SDL_Renderer* r, SDL_FRect b)
         SDL_SetRenderDrawColor(r,c.r,c.g,c.b,255);
         SDL_RenderPoint(r,x,y);
     }
+}
+
+void icon(SDL_Renderer* r, Icon kind, SDL_FRect b)
+{
+    const Pen p{r,b.x,b.y,b.w/64};
+    SDL_Color previous{};
+    SDL_GetRenderDrawColor(r,&previous.r,&previous.g,&previous.b,&previous.a);
+    constexpr SDL_Color steel{92,133,172,255}, pale{181,212,232,255};
+    using ui::cyan;
+    using ui::gold;
+    switch (kind)
+    {
+    case Icon::Booster:
+        p.face(gold,{{22,40},{42,40},{32,62}});
+        p.face(white,{{28,40},{36,40},{32,54}});
+        p.face(steel,{{14,43},{22,28},{42,28},{50,43}});
+        p.face(pale,{{22,18},{32,3},{42,18},{42,36},{22,36}});
+        p.face(steel,{{32,3},{42,18},{42,36},{32,36}});
+        p.rect(cyan,19,30,26,5);
+        break;
+    case Icon::Pod:
+        p.face(steel,{{6,21},{32,8},{58,21},{58,45},{32,58},{6,45}});
+        p.face(pale,{{6,21},{32,8},{58,21},{32,34}});
+        p.face({48,89,130,255},{{32,34},{58,21},{58,45},{32,58}});
+        for (float x:{13.f,22.f})
+        {
+            p.face(gold,{{x,17},{x+4,15},{x+30,28},{x+26,30}});
+            p.rect(gold,x+26,28-(x-13)/2,4,22);
+        }
+        p.stroke(cyan,11,32,26,40);
+        break;
+    case Icon::Cannon:
+        p.face(steel,{{6,47},{16,32},{48,32},{58,47},{58,53},{6,53}});
+        for (float x:{12.f,36.f})
+        {
+            p.face(pale,{{x,35},{x+9,9},{x+21,9},{x+13,35}});
+            p.face(steel,{{x+8,35},{x+16,9},{x+21,9},{x+13,35}});
+            p.rect(gold,x+7,11,14,5);
+        }
+        p.rect(cyan,22,42,20,4);
+        break;
+    case Icon::Ship:
+        p.face(steel,{{3,51},{32,8},{61,51},{32,41}});
+        p.face(pale,{{22,39},{32,3},{42,39},{32,52}});
+        p.face(cyan,{{26,32},{32,16},{38,32}});
+        for(float x:{11.f,46.f}) p.rect(gold,x,51,6,7);
+        break;
+    case Icon::Port:
+        p.face(steel,{{3,32},{32,3},{61,32},{32,61}});
+        p.face(dark,{{9,32},{32,9},{55,32},{32,55}});
+        for (float x:{15.f,43.f}) p.rect(pale,x,11,6,42);
+        p.rect(cyan,20,20,24,5);
+        p.rect(steel,27,29,10,14);
+        p.rect(gold,27,39,10,4);
+        break;
+    case Icon::Medal:
+        p.face(steel,{{7,4},{24,4},{36,28},{22,33}});
+        p.face(cyan,{{40,4},{57,4},{42,33},{28,28}});
+        p.face(gold,{{12,33},{32,21},{52,33},{52,50},{32,61},{12,50}});
+        p.face(dark,{{21,41},{32,29},{43,41},{32,53}});
+        p.rect(gold,28,37,8,8);
+        break;
+    case Icon::Alliance:
+        for(float x:{4.f,25.f})
+        {
+            p.face(x<20 ? cyan : gold,{{x,32},{x+17,9},{x+34,32},{x+17,55}});
+            p.face(dark,{{x+7,32},{x+17,19},{x+27,32},{x+17,45}});
+        }
+        p.rect(pale,21,30,22,4);
+        break;
+    }
+    SDL_SetRenderDrawColor(r,previous.r,previous.g,previous.b,previous.a);
 }
 
 void resource(SDL_Renderer* r, int index, SDL_FRect b)
@@ -191,29 +280,29 @@ void resource(SDL_Renderer* r, int index, SDL_FRect b)
     }
 }
 
-void planet(SDL_Renderer* r, SDL_FPoint center, float radius, SDL_Color c, int variant)
+void planet(SDL_Renderer* r, SDL_FPoint center, float radius, SDL_Color c, Uint32 seed, double seconds)
 {
-    const Pen p{r,center.x,center.y,radius};
-    // Layered lit crescent and angular terrain over the solid resource sphere.
-    p.face(shade(c,1.32f),{{-.9f,-.23f},{-.64f,-.62f},{-.18f,-.9f},{.2f,-.88f},{-.41f,-.55f}});
-    p.face(shade(c,.61f),{{.53f,-.7f},{.92f,-.22f},{.92f,.21f},{.64f,.63f},{.37f,.76f},{.66f,.14f}});
-    if (variant%2)
+    static const Sphere far(6,6), normal(12,10), near(32,24);
+    const auto& mesh = radius < 7 ? far : radius < 22 ? normal : near;
+    const double turns = (seed % 997)/997.0 + seconds*(3+(seed/997)%4)/120.0;
+    const float offset = float((turns-std::floor(turns))*Sphere::samples);
+    SDL_Vertex vertices[33*25];
+    int index=0;
+    for (const auto& p : mesh.points)
     {
-        p.stroke(shade(c,1.42f),-.79f,-.34f,.48f,-.68f);
-        p.stroke(shade(c,.72f),-.54f,.7f,.74f,.33f);
+        float surface = 1;
+        if (radius >= 7)
+        {
+            const auto& strip = mesh.terrain[index/(mesh.columns+1)];
+            const float u = p.longitude+offset+Sphere::samples;
+            const int k = int(u);
+            surface = std::lerp(strip[k%Sphere::samples],strip[(k+1)%Sphere::samples],u-k);
+        }
+        const float light = std::min(1.08f,p.light*surface)/255.f;
+        vertices[index++] = {{center.x+p.x*radius,center.y+p.y*radius},
+            {c.r*light,c.g*light,c.b*light,1},{}};
     }
-    else
-    {
-        p.face(shade(c,.78f),{{-.83f,.11f},{-.58f,.14f},{-.45f,.6f},{-.69f,.46f}});
-        p.face(shade(c,1.22f),{{-.31f,-.61f},{-.01f,-.85f},{.37f,-.63f},{.14f,-.48f}});
-    }
-    if (auto* light=static_cast<SDL_Texture*>(SDL_GetPointerProperty(SDL_GetRendererProperties(r),lightKey,nullptr)))
-    {
-        const float extent = radius*1.25f;
-        const SDL_FRect bounds{center.x-extent,center.y-extent,extent*2,extent*2};
-        SDL_RenderTexture(r,light,nullptr,&bounds);
-    }
-    p.stroke(white,-.73f,-.54f,-.43f,-.8f);
+    SDL_RenderGeometry(r,nullptr,vertices,index,mesh.triangles.data(),int(mesh.triangles.size()));
 }
 
 void piece(SDL_Renderer* r, SDL_FPoint center, SDL_Color c, Piece kind)

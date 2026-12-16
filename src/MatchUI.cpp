@@ -95,12 +95,17 @@ void text(SDL_Renderer* r, SDL_FRect b, std::string_view value, int size, SDL_Co
 void wrap(SDL_Renderer* r, SDL_FRect b, std::string_view value, int size, SDL_Color c)
 {
     const int row = rowFor(size);
-    const float step = size + 2.f;
+    const float step = size + 4.f;
+    if (measure(value,row)*float(size)/sizes[row]<=b.w)
+    {
+        text(r,b,value,size,c);
+        return;
+    }
     for (float y=b.y; y+step<=b.y+b.h && !value.empty(); y+=step)
     {
         auto n = value.size();
         if (y+2*step<=b.y+b.h)
-            while (n && measure(value.substr(0,n),row)>b.w)
+            while (n && measure(value.substr(0,n),row)*float(size)/sizes[row]>b.w)
             {
                 const auto space = value.rfind(' ',n-1);
                 if (space == std::string_view::npos || !space) break;
@@ -110,11 +115,33 @@ void wrap(SDL_Renderer* r, SDL_FRect b, std::string_view value, int size, SDL_Co
         value.remove_prefix(std::min(value.size(),n+1));
     }
 }
-void detail(SDL_Renderer* r, float y, std::string_view value, float x, float width)
+void identity(SDL_Renderer* r, SDL_FRect b, std::string_view name, SDL_Color player)
 {
-    SDL_Color c{};
-    SDL_GetRenderDrawColor(r,&c.r,&c.g,&c.b,&c.a);
-    text(r,{x,y-2,width,14},value,14,c);
+    const float y = b.y+b.h/2;
+    box(r,{b.x,y-10,20,20},player,muted);
+    text(r,{b.x+30,b.y,b.w-30,b.h},name,bodySize);
+}
+
+void progress(SDL_Renderer* r, SDL_FRect b, int count, int capacity)
+{
+    const float step = b.w/capacity;
+    for (int i=0; i<capacity; ++i)
+        fill(r,{b.x+step*i,b.y,step-4,b.h},i<count ? cyan : line);
+}
+
+void scrollbar(SDL_Renderer* r, SDL_FRect b, int offset, int visible, int total)
+{
+    if (total<=visible) return;
+    const float thumb = std::max(18.f,b.h*visible/total);
+    fill(r,{b.x+b.w-5,b.y,5,b.h},line);
+    fill(r,{b.x+b.w-5,b.y+(b.h-thumb)*offset/(total-visible),5,thumb},cyan);
+}
+
+int wheelSteps(const SDL_Event& e)
+{
+    const float dy = e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+    if (!std::isfinite(dy)) return 0;
+    return int(std::clamp(dy>0 ? std::ceil(dy) : std::floor(dy),-100.f,100.f));
 }
 
 Clip::Clip(SDL_Renderer* r, SDL_FRect bounds) : renderer(r), enabled(SDL_RenderClipEnabled(r))

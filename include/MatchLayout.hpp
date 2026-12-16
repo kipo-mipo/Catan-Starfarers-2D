@@ -12,17 +12,26 @@ struct MatchLayout
     SDL_FRect popup, close, leave, quit, receipts, activity;
     SDL_Rect content;
 
-    // Specialist panels share a 352-unit canvas. Center just the active rows.
-    void centerPanel(int first, int last)
+    // Body coordinates start below the header. MatchLayout::calculate guarantees
+    // at least 1080 x 720 logical units even on compact and high-DPI windows.
+    void centerPanel(int bodyWidth, int bodyHeight)
     {
-        int x = (width-352)/2, y = int(board.y + board.h/2) - (last-first)/2 + 12;
-        content = {x,y-first,352,last+1};
-        popup = {float(x-20),float(y-48),392,float(last-first+66)};
-        close = {float(x+275),float(y-38),77,28};
-        leave = {float(x),float(y),170,38};
-        quit = {float(x+182),float(y),170,38};
-        receipts = {float(x),float(content.y+165),352,86};
-        activity = {float(x),float(content.y+258),352,81};
+        const int w = std::min(bodyWidth,width-80);
+        const int h = std::min(bodyHeight,int(hand.y)-108);
+        const int x = (width-w)/2;
+        const int y = std::clamp(int(board.y+board.h/2)-(h+84)/2,12,int(hand.y)-h-96);
+        content = {x,y+64,w,h};
+        popup = {float(x-22),float(y),float(w+44),float(h+84)};
+        close = {float(x+w-88),float(y+12),88,36};
+        leave = {float(x),float(content.y),w/2.f-6,48};
+        quit = {float(x+w/2+6),float(content.y),w/2.f-6,48};
+    }
+
+    void historyPanel()
+    {
+        centerPanel(680,476);
+        receipts = {float(content.x),float(content.y+34),float(content.w),176};
+        activity = {float(content.x),float(content.y+252),float(content.w),224};
     }
 
     static MatchLayout calculate(int pixelsWide, int pixelsHigh)
@@ -51,7 +60,7 @@ struct MatchLayout
         l.trade = {right-544,top+4,102,34};
         l.build = {right-677,top+4,127,34};
         l.finish = {right-870,top+4,187,34};
-        l.centerPanel(165,339);
+        l.historyPanel();
         return l;
     }
 

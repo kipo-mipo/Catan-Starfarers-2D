@@ -70,8 +70,6 @@ void circle(SDL_Renderer* renderer, SDL_FPoint center, float radius, SDL_Color f
         if (i < 24) { indices[3 * i] = 0; indices[3 * i + 1] = i + 1; indices[3 * i + 2] = i + 2; }
     }
     SDL_RenderGeometry(renderer, nullptr, vertices.data(), static_cast<int>(vertices.size()), indices.data(), static_cast<int>(indices.size()));
-    color(renderer, {194, 221, 244, 255});
-    ring(renderer, center, radius);
 }
 
 void label(SDL_Renderer* renderer, SDL_FPoint center, const std::string& text, SDL_Color ink)
@@ -257,14 +255,12 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
                 const auto hexCenter = world({2 * planet.hex.q + planet.hex.r, 3 * planet.hex.r});
                 const auto position = point(toScreen(hexCenter, viewport));
                 const float radius = static_cast<float>(scale_ * 0.55);
+                if (position.x+radius*1.2f<viewport.x || position.x-radius*1.2f>viewport.x+viewport.w ||
+                    position.y+radius*1.2f<viewport.y || position.y-radius*1.2f>viewport.y+viewport.h) continue;
                 const auto tint = art::resources[static_cast<int>(planet.resource)];
-                if (radius >= 6)
-                {
-                    color(renderer,{tint.r,tint.g,tint.b,100});
-                    ring(renderer,position,radius+2);
-                }
-                circle(renderer,position,radius,tint);
-                if (radius >= 6) art::planet(renderer,position,radius,tint,planet.hex.q+planet.hex.r);
+                // Only public, resolved sectors reach this loop.
+                const Uint32 seed = Uint32(planet.hex.q)*73856093u ^ Uint32(planet.hex.r)*19349663u;
+                art::planet(renderer,position,radius,tint,seed,presentation.seconds);
                 const auto* liberated = presentation.state ? presentation.state->liberation(planet.hex) : nullptr;
                 const bool ice = !liberated && std::holds_alternative<IcePlanetDisc>(planet.disc.content);
                 const bool pirate = !liberated && std::holds_alternative<PirateBaseDisc>(planet.disc.content);
@@ -272,7 +268,7 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
                 {
                     circle(renderer, position, radius * 0.8f, ice ? SDL_Color{115, 200, 235, 255} : SDL_Color{105, 25, 40, 255});
                     color(renderer, ice ? SDL_Color{220, 250, 255, 255} : SDL_Color{255, 110, 100, 255});
-                    ring(renderer, position, radius);
+                    ring(renderer, position, radius * .78f);
                     // A small snowflake / crossed cannon barrels above the token.
                     const float y = position.y - radius * 0.52f, d = radius * 0.18f;
                     SDL_RenderLine(renderer, position.x-d, y-d, position.x+d, y+d);

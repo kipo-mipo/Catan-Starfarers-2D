@@ -83,10 +83,9 @@ void StartingColonyPanel::update(const LanLobby& lobby)
     tradeShipButton_.setSelected(shipType_ == ShipType::Trade);
     colonyShipButton_.setVisible(actions.setupShips && shipStockRejection(ShipType::Colony, draft.boardState(), lobby.localPlayerId()).empty());
     tradeShipButton_.setVisible(actions.setupShips && shipStockRejection(ShipType::Trade, draft.boardState(), lobby.localPlayerId()).empty());
-    const char* names[]{"Booster", "Freight Pod", "Cannon"};
     for (int type = 0; type < 3; ++type)
     {
-        bonusButtons_[type].setText(std::string("Choose ") + names[type] + " (" + std::to_string(draft.bonusPool()[type]) + " left)");
+        bonusButtons_[type].setText("Choose");
         bonusButtons_[type].setVisible(actions.setupBonus
             && draft.bonusRejection(lobby.localPlayerId(), static_cast<ShipUpgrade>(type)).empty());
     }
@@ -111,12 +110,20 @@ void StartingColonyPanel::renderControls(SDL_Renderer* r, const LanLobby& lobby)
 {
     using namespace ui;
     const auto& draft = *lobby.colonyDraft();
-    text(r,{0,185,352,30},"Mothership bonus",28);
-    text(r,{0,218,352,20},std::to_string(draft.resolvedBonuses())+" / "+std::to_string(draft.order().size())+" chosen",16,muted);
-    for (const auto& button : bonusButtons_) button.render(r);
+    text(r,{0,0,280,28},std::to_string(draft.resolvedBonuses())+" of "+std::to_string(draft.order().size())+" players have chosen",18,muted);
+    progress(r,{304,10,216,8},draft.resolvedBonuses(),int(draft.order().size()));
+    for (int i=0;i<3;++i)
+    {
+        const float y=bonusButtons_[i].rect().y-10;
+        box(r,{0,y,520,64});
+        art::icon(r,static_cast<art::Icon>(i),{8,y+4,56,56});
+        text(r,{80,y,144,64},upgradeName(static_cast<ShipUpgrade>(i)),20);
+        text(r,{222,y,104,64},std::to_string(draft.bonusPool()[i])+" left",18,muted);
+        bonusButtons_[i].render(r);
+    }
     skipButton_.render(r);
-    if (skipButton_.isVisible()) text(r,{0,391,352,18},"No remaining upgrade fits your equipment limits.",16,gold);
-    wrap(r,{0,412,352,36},lobby.placementError(),16,gold);
+    if (skipButton_.isVisible()) wrap(r,{0,264,320,50},"No remaining upgrade fits your equipment limits.",18,gold);
+    else wrap(r,{0,264,520,50},lobby.placementError(),18,gold);
 }
 
 void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,

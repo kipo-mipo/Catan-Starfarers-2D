@@ -62,6 +62,7 @@ private:
     std::optional<GameRules> gameRules;
     MatchBoard matchBoard;
     BoardRenderer boardRenderer;
+    double planetSeconds = 0;
     StartingColonyPanel colonyPanel;
     TurnPanel turnPanel;
     std::optional<GameOverPanel> results;

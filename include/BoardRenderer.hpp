@@ -4,6 +4,8 @@
 #include "DiscoveryState.hpp"
 #include "BoardState.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <cmath>
 
 // Doubles preserve local geometry near the board format's coordinate limits.
 struct BoardPoint
@@ -16,6 +18,13 @@ struct BoardPresentation
 {
     std::uint64_t highlightRevision = 0;
     const BoardState* state = nullptr;
+    double seconds = 0; // Cosmetic clock, independent of authoritative revisions.
+    static double advance(double time, float delta)
+    {
+        if (!std::isfinite(delta) || delta <= 0) return time;
+        // Every surface completes an integer number of turns in two minutes.
+        return std::fmod(time + std::min(delta, .25f), 120.0);
+    }
 };
 
 class BoardRenderer

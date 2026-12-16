@@ -20,6 +20,7 @@ public:
     void setPosition(float x, float y);
     void setSize(float width, float height);
     void setColors(ButtonColors colors);
+    SDL_FRect rect() const { return bounds; }
     SDL_FPoint center() const { return {bounds.x + bounds.w/2, bounds.y + bounds.h/2}; }
     void setPrimary(bool value = true) { primary = value; }
     void setSelected(bool value) { selected = value; }

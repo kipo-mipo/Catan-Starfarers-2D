@@ -285,10 +285,15 @@ struct GameBoardIntegrationTest
                         check(game.turnPanel.feedback_.find("Claimed:")!=std::string::npos,"Accepted card choice replaces pending feedback");
                         clickDock(game,game.turnPanel.cardsButton_);
                         check(game.turnPanel.cardsView_ && game.turnPanel.collectionView_,"Public collection opens after claim");
-                        const auto collection=game.turnPanel.friendshipLines(game.lobby);
-                        check(std::any_of(collection.begin(),collection.end(),[](const auto& line){return line.find("Exchange")!=std::string::npos;}),"Owned card names are inspectable");
+                        const auto collection=game.turnPanel.collectionRows(game.lobby);
+                        check(std::any_of(collection.begin(),collection.end(),[](const auto& line){return line.card && line.card->name.find("Exchange")!=std::string_view::npos;}),"Owned card names are inspectable");
                         game.render(); previewImage=SDL_RenderReadPixels(game.renderer,nullptr);
                         check(previewImage && SDL_SavePNG(previewImage,(preview.string()+"-collection.png").c_str()),"Save public card collection screenshot"); SDL_DestroySurface(previewImage);
+                        clickDock(game,game.turnPanel.collectionButton_);
+                        check(!game.turnPanel.collectionView_,"Open local card abilities");
+                        game.render(); previewImage=SDL_RenderReadPixels(game.renderer,nullptr);
+                        check(previewImage && SDL_SavePNG(previewImage,(preview.string()+"-abilities.png").c_str()),"Save abilities");
+                        SDL_DestroySurface(previewImage);
                         click(game,game.closeButton.center().x,game.closeButton.center().y);
                         check(!game.turnPanel.cardsView_,"Return to normal Flight controls");
 

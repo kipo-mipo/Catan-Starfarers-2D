@@ -407,15 +407,22 @@ struct GameBoardIntegrationTest
             clickTool(view,control);
             view.syncControls();
         };
+        const auto savePanel = [&](Game& view, const char* suffix) {
+            if (!preview) return;
+            view.render();
+            auto* frame=SDL_RenderReadPixels(view.renderer,nullptr);
+            check(frame && SDL_SavePNG(frame,(std::string(preview)+suffix+".png").c_str()),"Save popup");
+            SDL_DestroySurface(frame);
+        };
         // Exercise real SDL window conversion in both directions, including compact mode.
-        for (const auto size : {SDL_Point{1024,768}, SDL_Point{1600,900}, SDL_Point{1280,720}})
+        for (const auto size : {SDL_Point{800,600}, SDL_Point{1024,768}, SDL_Point{1600,900}, SDL_Point{1280,720}})
         {
             check(SDL_SetWindowSize(game.window,size.x,size.y),"Resize match");
             SDL_SyncWindow(game.window);
             game.handleEvents();
             game.render();
             const auto& l = game.layout;
-            check(l.compact==(size.x==1024),"Match responds to aspect changes");
+            check(l.compact==(size.x<=1024),"Match responds to aspect changes");
             const auto node=game.lobby.colonyDraft()->plan().sites.front();
             const auto p=game.boardRenderer.toScreen(BoardRenderer::world(node),l.board);
             clickAcrossFrames(game,float(p.x),float(p.y));
@@ -435,6 +442,7 @@ struct GameBoardIntegrationTest
             check(!game.turnPanel.cardsView_,"Resizing invalidates a held panel press");
             clickDock(game,game.turnPanel.cardsButton_);
             check(game.turnPanel.cardsView_,"Translated button opens the collection after resize");
+            if (size.x==800) savePanel(game,"-compact");
             clickTool(game,game.closeButton);
             check(!game.turnPanel.cardsView_,"Collection returns without click-through");
             game.colonyPanel.reset();
@@ -543,10 +551,9 @@ struct GameBoardIntegrationTest
             }
             if (game.lobby.turn()->step()==ProductionStep::Steal)
             {
-                const auto roster=actor.lobby.roster();
-                for (std::size_t i=0;i<roster.size();++i)
-                    if (roster[i].id != actor.lobby.localPlayerId() && actor.lobby.colonyDraft()->players().at(roster[i].id).resourceCount)
-                    { clickDock(actor,actor.turnPanel.targets_[i]); break; }
+                check(actor.turnPanel.targets_.size()==1 && waiting.turnPanel.targets_.empty(),"Only the real opponent is shown");
+                check(actor.turnPanel.targets_.front().player.id==waiting.lobby.localPlayerId(),"Correct steal identity");
+                clickDock(actor,actor.turnPanel.targets_.front().action);
                 pump([&] { return game.lobby.turn()->phase()==TurnPhase::TradeAndBuild && peer.turn()->phase()==TurnPhase::TradeAndBuild; });
             }
             check(game.lobby.turn()->phase()==TurnPhase::TradeAndBuild,"Production finishes in Game UI");
@@ -649,6 +656,7 @@ struct GameBoardIntegrationTest
                 }
                 check(!peer.colonyDraft()->privateHand(1), "Direct trade keeps opponent hand private");
                 openPanel(actor,actor.buildButton);
+                savePanel(actor,"-build");
                 commit(actor, actor.turnPanel.upgrades_[0]); // Buy a booster with Fuel after the trade.
                 check(actor.lobby.colonyDraft()->privateHand(id)->at(1) == mine[1]-1, "Traded Fuel is spendable immediately");
                 openPanel(actor,actor.offerButton);
@@ -782,7 +790,22 @@ struct GameBoardIntegrationTest
             lost.type=SDL_EVENT_WINDOW_RESIZED; actor.turnPanel.handleEvent(lost,actor.lobby);
             held.type=SDL_EVENT_MOUSE_BUTTON_UP; const auto beforeLost=actor.lobby.colonyDraft()->revision(); actor.turnPanel.handleEvent(held,actor.lobby);
             check(actor.lobby.colonyDraft()->revision()==beforeLost && !actor.lobby.placementPending(),"Focus loss and resize cancel purchase press");
+            if (round==1)
+            {
+                openPanel(actor,actor.historyButton);
+                savePanel(actor,"-history");
+                SDL_Event wheel{}; wheel.type=SDL_EVENT_MOUSE_WHEEL; wheel.wheel.y=-1;
+                wheel.wheel.mouse_x=actor.layout.activity.x+30;
+                wheel.wheel.mouse_y=actor.layout.activity.y+10;
+                actor.handleMatchEvent(wheel);
+                check(actor.hud.activityIndex==1 && actor.hud.resourceIndex==0,"Independent public scroll");
+                wheel.wheel.mouse_y=actor.layout.receipts.y+10;
+                actor.handleMatchEvent(wheel);
+                check(actor.hud.activityIndex==1 && actor.hud.resourceIndex==1,"Independent private scroll");
+                savePanel(actor,"-history-trade");
+            }
             openPanel(actor,actor.turnPanel.reportButton_); // Report is preserved separately.
+            if (round==1) savePanel(actor,"-report");
             SDL_Event scroll{}; scroll.type=SDL_EVENT_MOUSE_WHEEL; scroll.wheel.mouse_x=200; scroll.wheel.mouse_y=500; scroll.wheel.y=-20;
             const auto boardOrigin=actor.boardRenderer.toScreen({0,0},actor.layout.board);
             SDL_RenderCoordinatesToWindow(actor.renderer,actor.layout.content.x+200.f,500,&scroll.wheel.mouse_x,&scroll.wheel.mouse_y);
@@ -1114,6 +1137,8 @@ struct GameBoardIntegrationTest
         openPanel(otherGame,otherGame.menuButton); clickTool(otherGame,otherGame.quitButton);
         clickTool(otherGame,otherGame.closeButton);
         check(!otherGame.running,"Quit works across update frames during turns");
+        // Different local frame counts are expected. Compare the same presentation instant.
+        game.planetSeconds=otherGame.planetSeconds=6;
         game.render();
         otherGame.render();
         const auto area = game.layout.board;
@@ -1144,6 +1169,7 @@ struct GameBoardIntegrationTest
         pump([&] { return !game.gameRules && game.lobby.roster().size() == 1; });
         check(game.settingsPanel.placementPreview()->playerCount == 1 && !game.settingsPanel.placementPreview()->valid,
             "Preview refreshes when a player leaves");
+        check(game.planetSeconds==0,"Departure resets presentation time");
         check(!game.matchBoard.data() && game.matchBoard.error().empty() && !game.lobby.colonyDraft(),
               "Departure must release all local match data");
         game.render();

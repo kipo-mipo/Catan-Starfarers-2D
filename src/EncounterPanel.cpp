@@ -1,17 +1,18 @@
 #include "TurnPanel.hpp"
 #include "MatchUI.hpp"
 #include <algorithm>
+#include "SpaceArt.hpp"
 namespace {
-void text(SDL_Renderer* r,float y,const std::string& value) { ui::detail(r,y,value); }
+using namespace ui;
 std::string name(const LanLobby& lobby,int id) { for(const auto& p:lobby.roster()) if(p.id==id) return p.name; return "Player"; }
 }
 void TurnPanel::updateEncounter(const LanLobby& lobby)
 {
     if(encounterOptions_.empty()) {
-        for(int i=0;i<6;++i) encounterOptions_.emplace_back(SDL_FRect{(i%2)*180.f,497.0f+(i/2)*32,172,28},"Choice");
+        for(int i=0;i<6;++i) encounterOptions_.emplace_back(SDL_FRect{(i%2)*306.f,146.f+(i/2)*64,294,54},"Choice");
         for(int i=0;i<5;++i) {
-            encounterMinus_.emplace_back(SDL_FRect{236,490.0f+i*21,55,19},"-");
-            encounterPlus_.emplace_back(SDL_FRect{297,490.0f+i*21,55,19},"+");
+            encounterMinus_.emplace_back(SDL_FRect{402,144.f+i*42,52,36},"-");
+            encounterPlus_.emplace_back(SDL_FRect{538,144.f+i*42,52,36},"+");
         }
     }
     if(encounterRevision_!=lobby.colonyDraft()->revision()) {
@@ -26,11 +27,22 @@ void TurnPanel::updateEncounter(const LanLobby& lobby)
     if(payment) amount=encounterDefinition(e.card).nodes[e.node].amount;
     for(int i=0;i<6;++i) {
         auto& b=encounterOptions_[i]; b.setVisible(own&&!payment&&i<static_cast<int>(choices.size()));
-        if(i<static_cast<int>(choices.size())) b.setText(std::string(encounterSelection_==choices[i].first?"* ":"")+(choices[i].first==-1?std::string("No choice: Continue"):choices[i].second));
+        if (b.isVisible())
+        {
+            const auto& [id,label]=choices[i];
+            b.setSelected(encounterSelection_==id);
+            b.setText(turn.encounterDecision().kind==EncounterChoiceKind::Player && id>0 ? "" : label);
+        }
     }
     for(int i=0;i<5;++i) {
         encounterMinus_[i].setVisible(own&&payment&&encounterPayment_[i]>0);
         encounterPlus_[i].setVisible(own&&payment&&hand&&encounterPayment_[i]<(*hand)[i]&&handSize(encounterPayment_)<amount);
+    }
+    if (own)
+    {
+        const bool combat=std::any_of(e.history.begin(),e.history.end(),[](const auto& entry){return entry.combat.has_value();});
+        const float y=combat ? 426.f : payment ? 366.f : 156.f+64*((choices.size()+1)/2);
+        confirmEncounter_.setPosition(0,y);
     }
     confirmEncounter_.setVisible(own&&(payment?handSize(encounterPayment_)==amount:encounterSelection_.has_value()));
 }
@@ -57,42 +69,55 @@ bool TurnPanel::handleEncounter(const SDL_Event& event,LanLobby& lobby)
 void TurnPanel::renderEncounter(SDL_Renderer* r,const LanLobby& lobby) const
 {
     const auto& turn=*lobby.turn(); const auto& e=turn.encounter(); const auto& def=encounterDefinition(e.card);
-    text(r,420,"Prototype Encounters - Not Official 2019 Card Text");
-    text(r,435,def.title+(def.global?" - GLOBAL EVENT":""));
-    const bool result=!e.choosingInitial()&&e.node==-1;
-    if(result) {
-        const auto& record=e.history.back();
-        const std::string outcome=record.outcome;
-        for(std::size_t i=0;i<outcome.size();i+=50) text(r,451+static_cast<float>(i/50)*13,outcome.substr(i,50));
-    } else {
-        text(r,451,(!e.choosingInitial()&&!e.history.empty()?e.history.back().outcome:def.introduction).substr(0,50));
-        const auto& node=def.nodes[e.choosingInitial()?0:e.node];
-        text(r,466,node.prompt.substr(0,50));
-        if(node.prompt.size()>50) text(r,479,node.prompt.substr(50,50));
-    }
-    const bool own=context(lobby).encounter;
-    if(!own) {
-        text(r,502,turn.winner(*lobby.colonyDraft())?"Match finished - "+name(lobby,turn.winner(*lobby.colonyDraft())).substr(0,20)+" wins.":"Waiting for "+name(lobby,e.decisionPlayer()).substr(0,20)+"...");
-        text(r,519,"Your hand and the board remain available.");
-    }
     const auto kind=turn.encounterDecision().kind;
-    if(own&&kind==EncounterChoiceKind::Resources)
-        for(int i=0;i<5;++i) {
-            text(r,494.0f+i*21,std::string(resourceName(static_cast<ResourceCard>(i)))+": "+std::to_string(encounterPayment_[i]));
-            encounterMinus_[i].render(r); encounterPlus_[i].render(r);
+    text(r,{0,0,370,32},def.title,22,cyan);
+    text(r,{370,0,230,32},def.global ? "Global event" : "Prototype encounter",16,muted,Align::Right);
+    wrap(r,{0,38,600,48},!e.choosingInitial() && !e.history.empty() ? e.history.back().outcome : def.introduction,18,muted);
+    if (e.choosingInitial() || e.node>=0)
+        wrap(r,{0,86,600,50},def.nodes[e.choosingInitial()?0:e.node].prompt,20);
+    if (kind==EncounterChoiceKind::Resources)
+    {
+        for (int i=0;i<5;++i)
+        {
+            const float y=encounterMinus_[i].rect().y;
+            fill(r,{0,y,600,36},panel);
+            art::resource(r,i,{8,y,36,36});
+            text(r,{58,y,318,36},resourceName(static_cast<ResourceCard>(i)),18);
+            text(r,{454,y,84,36},std::to_string(encounterPayment_[i]),22,cyan,Align::Center);
+            encounterMinus_[i].render(r);
+            encounterPlus_[i].render(r);
         }
-    else for(const auto& b:encounterOptions_) b.render(r);
-    // Both rolls remain visible on all clients, including a follow-up equipment decision.
-    const CombatResult* combat=nullptr;
-    for(auto it=e.history.rbegin();it!=e.history.rend();++it) if(it->combat) { combat=&*it->combat; break; }
-    if(combat) {
-        const auto line=[&](int id,const CombatRoll& roll) {
-            return name(lobby,id).substr(0,9)+": "+movementBallName(roll.balls.first)+"+"+movementBallName(roll.balls.second)
-                +" C"+std::to_string(roll.cannons)+" S"+std::to_string(roll.scientist)+" = "+std::to_string(roll.strength());
+    }
+    else
+    {
+        const auto choices=turn.encounterChoices(*lobby.colonyDraft());
+        for (int i=0;i<int(choices.size());++i)
+        {
+            const auto& button=encounterOptions_[i];
+            button.render(r);
+            const auto b=button.rect();
+            const auto id=choices[i].first;
+            if (id<0) continue;
+            const SDL_FRect icon{b.x+10,b.y+5,44,44};
+            if (kind==EncounterChoiceKind::Resource) art::resource(r,id,icon);
+            if (kind==EncounterChoiceKind::UpgradeGain || kind==EncounterChoiceKind::UpgradeLoss)
+                art::icon(r,static_cast<art::Icon>(id),icon);
+            if (kind==EncounterChoiceKind::Player)
+                for (const auto& p : lobby.roster()) if (p.id==id)
+                    ui::identity(r,{b.x+16,b.y,b.w-32,b.h},p.name,{p.color.r,p.color.g,p.color.b,255});
+        }
+    }
+    for (auto it=e.history.rbegin();it!=e.history.rend();++it) if (it->combat)
+    {
+        const auto combatLine=[&](float y,int id,const CombatRoll& roll) {
+            text(r,{0,y,200,28},name(lobby,id),18);
+            text(r,{208,y,390,28},std::string(movementBallName(roll.balls.first))+" + "+movementBallName(roll.balls.second)
+                +"    Cannons "+std::to_string(roll.cannons)+"    Scientist "+std::to_string(roll.scientist)
+                +"    = "+std::to_string(roll.strength()),18,gold);
         };
-        // Keep the complete six-option grid and every payment row unobstructed.
-        text(r,637,line(combat->pilot,combat->active));
-        text(r,651,line(combat->adversary,combat->opposing));
+        combatLine(354,it->combat->pilot,it->combat->active);
+        combatLine(384,it->combat->adversary,it->combat->opposing);
+        break;
     }
     confirmEncounter_.render(r);
 }

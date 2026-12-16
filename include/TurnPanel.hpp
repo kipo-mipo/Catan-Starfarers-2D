@@ -47,17 +47,27 @@ private:
     std::vector<int> selectedHelping_;
     std::vector<Button> cardOptions_, reliefOptions_, helpingOptions_;
     Button cardsButton_{{0, 390, 174, 24}, "Friendship Cards"};
-    Button collectionButton_{{176, 420, 176, 24}, "Card Abilities"};
-    Button confirmCard_{{0, 606, 352, 27}, "Confirm Selected Card"};
-    Button confirmRelief_{{0, 550, 352, 27}, "Confirm Resource"};
-    Button declineRelief_{{0, 590, 352, 27}, "Decline Relief"};
-    Button buyFame_{{0, 475, 352, 27}, "Buy Fame Piece - 1 Goods"};
-    Button confirmHelping_{{0, 606, 352, 27}, "Confirm Helping Hand"};
+    Button collectionButton_{{344,0,336,42}, "Card abilities"};
+    Button ownedButton_{{0,0,336,42}, "Friendship Cards"};
+    Button confirmCard_{{0,420,680,44}, "Confirm selected card"};
+    Button confirmRelief_{{0,162,294,44}, "Confirm resource"};
+    Button declineRelief_{{306,162,294,44}, "Decline relief"};
+    Button buyFame_{{466,87,196,44}, "Buy fame for 1 Goods"};
+    Button confirmHelping_{{0,420,680,44}, "Confirm Helping Hand"};
     bool friendshipPanel(const LanLobby&) const;
+    int friendshipHeight_ = 464;
     void updateFriendship(const LanLobby&);
     bool handleFriendship(const SDL_Event&, LanLobby&);
     void renderFriendship(SDL_Renderer*, const LanLobby&) const;
-    std::vector<std::string> friendshipLines(const LanLobby&) const;
+    struct CollectionRow
+    {
+        int player;
+        const FriendshipCardDefinition* card = nullptr;
+        std::string summary;
+        int medals = 0;
+        bool header = false;
+    };
+    std::vector<CollectionRow> collectionRows(const LanLobby&) const;
     const board::BoardTopology& topology(const LanLobby&) const;
     mutable std::optional<board::BoardTopology> topology_;
     mutable std::uint64_t topologyMatch_ = 0;
@@ -70,7 +80,7 @@ private:
     bool handleEncounter(const SDL_Event&, LanLobby&);
     void renderEncounter(SDL_Renderer*, const LanLobby&) const;
     std::vector<Button> encounterOptions_, encounterMinus_, encounterPlus_;
-    Button confirmEncounter_{{0, 606, 352, 27}, "Confirm Encounter Choice"};
+    Button confirmEncounter_{{0, 426, 600, 44}, "Confirm choice"};
     std::optional<int> encounterSelection_;
     ResourceHand encounterPayment_{};
     std::uint64_t encounterRevision_ = 0;
@@ -78,20 +88,28 @@ private:
     int reportScroll_ = 0;
     std::uint64_t revision_ = 0;
     Button action_{{0, 350, 352, 34}, "Finish Flight"};
-    std::vector<Button> minus_, plus_, targets_;
+    std::vector<Button> minus_, plus_;
+    struct StealRow
+    {
+        LobbyPlayer player;
+        int cards;
+        Button action;
+    };
+    std::vector<StealRow> targets_;
+    void updateTargets(int local, const std::vector<LobbyPlayer>&, const std::map<int,MatchPlayerState>&);
     bool enabled_ = false;
     enum class View { None, Build, Ships, Report, Spaceports, Trade };
     View view_ = View::None;
-    Button shipsButton_{{0,420,172,28},"Build Ship"};
-    Button portsButton_{{180,420,172,28},"Upgrade Spaceport"};
+    Button shipsButton_{{0,0,294,80},"Build Ship"};
+    Button portsButton_{{306,0,294,80},"Upgrade Spaceport"};
     std::uint64_t displayedVersion_ = 0, localResponse_ = 0, reviewVersion_ = 0;
     int reviewing_ = 0;
     bool editingTrade_ = false;
     PlayerTradeTerms draftTerms_{};
-    Button sendOffer_{{0, 605, 112, 29}, "Offer Trade"};
-    Button editOffer_{{118, 605, 116, 29}, "Revise"};
-    Button closeOffer_{{240, 605, 112, 29}, "Cancel Offer"};
-    Button clearTrade_{{118, 605, 116, 29}, "Clear Selection"};
+    Button sendOffer_{{0, 240, 162, 44}, "Offer Trade"};
+    Button editOffer_{{174, 240, 162, 44}, "Revise"};
+    Button closeOffer_{{518, 240, 162, 44}, "Cancel Offer"};
+    Button clearTrade_{{174, 240, 162, 44}, "Clear Selection"};
     std::vector<Button> responses_;
     void editTerms(const LanLobby&);
     void adjustQuantity(const LanLobby&, int index, bool give, bool remove);
@@ -106,7 +124,7 @@ private:
     Button build_{{0, 601, 352, 28}, "Confirm Build Ship"};
     std::string buildRejection(const LanLobby&) const;
     std::vector<Button> offers_, requests_, upgrades_;
-    Button trade_{{194, 449, 158, 26}, "Trade with Supply"};
+    Button trade_{{346, 240, 162, 44}, "Trade with Supply"};
     std::optional<TurnRequest> feedbackRequest_;
     std::uint64_t feedbackRevision_ = 0;
     std::string feedback_;

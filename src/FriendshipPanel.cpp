@@ -1,29 +1,72 @@
 #include "TurnPanel.hpp"
 #include "MatchUI.hpp"
 #include <algorithm>
-namespace {
-void text(SDL_Renderer* r, float y, const std::string& value) { ui::detail(r,y,value); }
-std::string name(const LanLobby& lobby,int id) { for(const auto& p:lobby.roster()) if(p.id==id) return p.name; return "Player"; }
+#include "SpaceArt.hpp"
+
+namespace
+{
+using namespace ui;
+using std::to_string;
+using A = FriendshipAbility;
+
+void cardArt(SDL_Renderer* r, const FriendshipCardDefinition& card, SDL_FRect b)
+{
+    if (card.ability>=A::OreExchange && card.ability<=A::GoodsProduction)
+        art::resource(r,(int(card.ability)-int(A::OreExchange))%5,b);
+    else
+        art::icon(r,card.ability==A::ScientistCannons ? art::Icon::Cannon :
+            card.ability>=A::ScientistBoosters ? art::Icon::Booster :
+            card.ability==A::FameForSale ? art::Icon::Medal : art::Icon::Alliance,b);
 }
+
+std::string usage(const MatchTurnController& turn,int id,A ability)
+{
+    FriendshipUse use;
+    switch (ability)
+    {
+    case A::GoodsExchange: use=FriendshipUse::Goods; break;
+    case A::HelpingHand: use=FriendshipUse::Helping; break;
+    case A::FameForSale: use=FriendshipUse::Fame; break;
+    case A::GalacticRelief: use=FriendshipUse::Relief; break;
+    default: return {};
+    }
+    return turn.used(id,use) ? "Used this turn" : "Unused this turn";
+}
+
+void drawCard(SDL_Renderer* r, SDL_FRect b, const FriendshipCardDefinition& card, std::string_view status)
+{
+    cardArt(r,card,{12,b.y+7,56,56});
+    text(r,{82,b.y+5,306,30},card.name,20);
+    text(r,{390,b.y+5,122,30},card.civilization,16,cyan);
+    text(r,{508,b.y+5,b.w-524,30},status,16,gold,Align::Right);
+    text(r,{82,b.y+34,b.w-100,28},card.description,18,muted);
+}
+}
+
 bool TurnPanel::friendshipPanel(const LanLobby& lobby) const
 { return cardsView_ || lobby.turn()->pendingFriendship(*lobby.colonyDraft()).has_value() || lobby.turn()->step()==ProductionStep::GalacticRelief; }
 void TurnPanel::updateFriendship(const LanLobby& lobby)
 {
     const auto& state=*lobby.colonyDraft(); const auto& turn=*lobby.turn(); const int local=lobby.localPlayerId();
     const auto actions=context(lobby); const auto pending=turn.pendingFriendship(state);
-    const bool relief=turn.step()==ProductionStep::GalacticRelief;
-    cardsButton_.setVisible(!pending && !relief);
     cardsButton_.setSelected(cardsView_);
-    cardsButton_.setText(cardsView_?"Return to Turn":"Friendship Cards");
-    const bool collection=cardsView_ && !pending && !relief;
-    collectionButton_.setVisible(collection); collectionButton_.setText(collectionView_?"Card Abilities":"Card Collection");
+    const bool collection=cardsView_;
+    collectionButton_.setVisible(collection);
+    ownedButton_.setVisible(collection);
+    collectionButton_.setSelected(!collectionView_);
+    ownedButton_.setSelected(collectionView_);
     const auto available=pending?FriendshipCardRules::available(state.boardState(),pending->civilization):std::vector<FriendshipCardId>{};
     if(selectedCard_ && std::find(available.begin(),available.end(),*selectedCard_)==available.end()) selectedCard_.reset();
     for(int i=0;i<5;++i) {
         cardOptions_[i].setVisible(actions.friendshipChoice && i<static_cast<int>(available.size()));
-        if(i<static_cast<int>(available.size())) cardOptions_[i].setText(std::string(selectedCard_==available[i]?"* ":"")+std::string(FriendshipCardRules::definition(available[i])->name));
+        cardOptions_[i].setSelected(i<int(available.size()) && selectedCard_==available[i]);
         reliefOptions_[i].setVisible(actions.relief && turn.supply()[i]>0);
-        reliefOptions_[i].setText(std::string(selectedRelief_==static_cast<ResourceCard>(i)?"*":"")+resourceName(static_cast<ResourceCard>(i)));
+        reliefOptions_[i].setSelected(selectedRelief_==static_cast<ResourceCard>(i));
+    }
+    if (actions.friendshipChoice)
+    {
+        friendshipHeight_=84+76*int(available.size());
+        confirmCard_.setPosition(0,float(friendshipHeight_-44));
     }
     confirmCard_.setVisible(actions.friendshipChoice && selectedCard_.has_value());
     confirmRelief_.setVisible(actions.relief && selectedRelief_ && turn.supply()[static_cast<int>(*selectedRelief_)]>0);
@@ -34,10 +77,20 @@ void TurnPanel::updateFriendship(const LanLobby& lobby)
     std::erase_if(selectedHelping_,[&](int id){return std::find(eligible.begin(),eligible.end(),id)==eligible.end();});
     for(int i=0;i<6;++i) {
         helpingOptions_[i].setVisible(abilities && i<static_cast<int>(eligible.size()));
-        if(i<static_cast<int>(eligible.size())) helpingOptions_[i].setText(std::string(std::find(selectedHelping_.begin(),selectedHelping_.end(),eligible[i])!=selectedHelping_.end()?"* ":"")+name(lobby,eligible[i]).substr(0,20));
+        helpingOptions_[i].setSelected(i<int(eligible.size()) && std::find(selectedHelping_.begin(),selectedHelping_.end(),eligible[i])!=selectedHelping_.end());
     }
     confirmHelping_.setVisible(abilities && !selectedHelping_.empty());
-    cardsScroll_=std::clamp(cardsScroll_,0,std::max(0,static_cast<int>(friendshipLines(lobby).size())-11));
+    if (collection)
+    {
+        const auto& board=state.boardState();
+        const int n=collectionView_ ? int(collectionRows(lobby).size()) : board.tradeStationCount(local);
+        const int visible=collectionView_ ? 5 : 4;
+        cardsScroll_=std::clamp(cardsScroll_,0,std::max(0,n-visible));
+        if (collectionView_) friendshipHeight_=54+82*std::min(visible,n);
+        else if (FriendshipCardRules::count(board,local,A::HelpingHand)) friendshipHeight_=464;
+        else if (FriendshipCardRules::count(board,local,A::FameForSale)) friendshipHeight_=162;
+        else friendshipHeight_=102+86*std::clamp(n,1,visible);
+    }
     if(friendshipPanel(lobby)) {
         for(auto* button:{&reportButton_,&trade_,&build_,&buildPort_,&confirmMove_,&found_,&stop_}) button->setVisible(false);
         for(auto* buttons:{&offers_,&requests_,&upgrades_,&shipTypes_}) for(auto& button:*buttons) button.setVisible(false);
@@ -47,15 +100,26 @@ bool TurnPanel::handleFriendship(const SDL_Event& event,LanLobby& lobby)
 {
 
     if(!friendshipPanel(lobby)) return false;
-    if(collectionButton_.handleEvent(event)) { collectionView_=!collectionView_; cancelPresses(); update(lobby); return true; }
+    const bool abilities=collectionButton_.handleEvent(event);
+    if (abilities || ownedButton_.handleEvent(event))
+    {
+        collectionView_=!abilities;
+        cardsScroll_=0;
+        cancelPresses();
+        update(lobby);
+        return true;
+    }
+    if (cardsView_ && event.type==SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x>=0 && event.wheel.mouse_x<680
+        && event.wheel.mouse_y>=54 && event.wheel.mouse_y<friendshipHeight_)
+        cardsScroll_-=wheelSteps(event);
     const auto& state=*lobby.colonyDraft(); const auto& turn=*lobby.turn();
-    if(const auto pending=turn.pendingFriendship(state)) {
+    if(const auto pending=turn.pendingFriendship(state); !cardsView_ && pending) {
         const auto available=FriendshipCardRules::available(state.boardState(),pending->civilization);
         for(int i=0;i<static_cast<int>(available.size());++i) if(cardOptions_[i].handleEvent(event)) selectedCard_=available[i];
         if(confirmCard_.handleEvent(event) && context(lobby).friendshipChoice && selectedCard_) {
             TurnRequest request{TurnAction::ClaimFriendshipCard}; request.friendshipCard=selectedCard_; submit(request,lobby); return true;
         }
-    } else if(turn.step()==ProductionStep::GalacticRelief) {
+    } else if(!cardsView_ && turn.step()==ProductionStep::GalacticRelief) {
         for(int i=0;i<5;++i) if(reliefOptions_[i].handleEvent(event)) selectedRelief_=static_cast<ResourceCard>(i);
         if(confirmRelief_.handleEvent(event) && context(lobby).relief && selectedRelief_) {
             TurnRequest request{TurnAction::ChooseRelief}; request.reliefResource=selectedRelief_; submit(request,lobby); return true;
@@ -72,76 +136,150 @@ bool TurnPanel::handleFriendship(const SDL_Event& event,LanLobby& lobby)
         if(confirmHelping_.handleEvent(event) && !selectedHelping_.empty()) {
             TurnRequest request{TurnAction::HelpingHand}; request.helpingTargets=selectedHelping_; submit(request,lobby); return true;
         }
-    } else if(event.type==SDL_EVENT_MOUSE_WHEEL && event.wheel.mouse_x>=0 && event.wheel.mouse_x<352 && event.wheel.mouse_y>=450 && event.wheel.mouse_y<650)
-        cardsScroll_-=static_cast<int>(event.wheel.y*(event.wheel.direction==SDL_MOUSEWHEEL_FLIPPED ? -3 : 3));
-    updateFriendship(lobby); return turn.pendingFriendship(state).has_value() || turn.step()==ProductionStep::GalacticRelief;
-}
-std::vector<std::string> TurnPanel::friendshipLines(const LanLobby& lobby) const
-{
-    const auto& state=*lobby.colonyDraft(); const auto& turn=*lobby.turn();
-    std::vector<std::string> lines;
-    for(int id:state.order()) {
-        lines.push_back(name(lobby,id)+" - FRIENDSHIP CARDS");
-        bool any=false;
-        for(const auto& [dock,station]:state.boardState().tradeStations()) if(station.ship.ownerPlayerId==id) {
-            if(!station.friendshipCard) { lines.push_back(station.civilization+": selection pending"); continue; }
-            any=true; const auto& card=*FriendshipCardRules::definition(*station.friendshipCard);
-            lines.push_back(std::string(card.civilization)+": "+std::string(card.name));
-            lines.push_back(std::string(card.description));
-        }
-        if(!any) lines.push_back("No cards claimed yet.");
-        lines.push_back("PERMANENT LIBERATION MEDALS (+1 VP each)");
-        for (const auto& sector : lobby.matchSetup()->sectors) for (const auto& planet : sector.planets)
-            if (const auto* record = state.boardState().liberation(planet.hex); record && record->player == id)
-                lines.push_back(std::string(std::holds_alternative<IcePlanetDisc>(planet.disc.content) ? "Ice " : "Pirates ")
-                    + "(" + std::to_string(planet.hex.q) + "," + std::to_string(planet.hex.r) + ") | turn " + std::to_string(record->turn));
-
-        lines.push_back("Scientist speed +"+std::to_string(FriendshipCardRules::speedBonus(state.boardState(),id))
-            +" | combat +"+std::to_string(FriendshipCardRules::cannonBonus(state.boardState(),id)));
-        const auto status=[&](FriendshipAbility a,FriendshipUse u,const char* label) {
-            if(FriendshipCardRules::count(state.boardState(),id,a)) lines.push_back(std::string(label)+(turn.used(id,u)?": used this turn":": unused this turn"));
-        };
-        status(FriendshipAbility::GoodsExchange,FriendshipUse::Goods,"Goods 1:1");
-        status(FriendshipAbility::FameForSale,FriendshipUse::Fame,"Fame for Sale");
-        status(FriendshipAbility::HelpingHand,FriendshipUse::Helping,"Helping Hand");
     }
-    // Wrap long owner/card labels instead of clipping their identifying text.
-    std::vector<std::string> wrapped;
-    for(const auto& line:lines) for(std::size_t offset=0;offset<line.size();offset+=50) wrapped.push_back(line.substr(offset,50));
-    return wrapped;
+    updateFriendship(lobby);
+    return true;
 }
+
+std::vector<TurnPanel::CollectionRow> TurnPanel::collectionRows(const LanLobby& lobby) const
+{
+    const auto& state=*lobby.colonyDraft();
+    const auto& board=state.boardState();
+    std::vector<CollectionRow> rows;
+    for (int id : state.order())
+    {
+        std::string bonuses;
+        if (int n=FriendshipCardRules::speedBonus(board,id)) bonuses+="Speed +"+to_string(n)+"   ";
+        if (int n=FriendshipCardRules::cannonBonus(board,id)) bonuses+="Combat +"+to_string(n)+"   ";
+        if (int n=board.friendshipVictoryPoints(id)) bonuses+="Markers "+to_string(n)+" VP   ";
+        if (int n=state.players().at(id).fameMedalPieces) bonuses+="Fame pieces "+to_string(n);
+        rows.push_back({id,nullptr,bonuses,board.liberationVictoryPoints(id),true});
+        const auto first=rows.size();
+        for (const auto& [dock,station] : board.tradeStations())
+            if (station.ship.ownerPlayerId==id && station.friendshipCard)
+                rows.push_back({id,FriendshipCardRules::definition(*station.friendshipCard)});
+        if (rows.size()==first) rows.push_back({id,nullptr,"No Friendship Cards yet."});
+        for (const auto& sector : lobby.matchSetup()->sectors) for (const auto& planet : sector.planets)
+            if (const auto* record=board.liberation(planet.hex); record && record->player==id)
+                rows.push_back({id,nullptr,std::string(std::holds_alternative<IcePlanetDisc>(planet.disc.content) ? "Ice" : "Pirates")
+                    +"   ("+to_string(planet.hex.q)+", "+to_string(planet.hex.r)+")   /   Turn "+to_string(record->turn),1});
+    }
+    return rows;
+}
+
 void TurnPanel::renderFriendship(SDL_Renderer* r,const LanLobby& lobby) const
 {
-    const auto& state=*lobby.colonyDraft(); const auto& turn=*lobby.turn(); const int local=lobby.localPlayerId();
-    SDL_SetRenderDrawColor(r,240,240,250,255);
-    if(const auto pending=turn.pendingFriendship(state)) {
-        text(r,425,pending->civilization+" - FRIENDSHIP CARD SELECTION");
-        if(context(lobby).friendshipChoice) text(r,439,"Select one remaining physical card, then confirm.");
-        else text(r,450,"Waiting for "+name(lobby,pending->ownerPlayerId).substr(0,25)+"...");
-        for(const auto& button:cardOptions_) button.render(r);
-        if(selectedCard_) { SDL_SetRenderDrawColor(r,240,240,250,255); text(r,590,std::string(FriendshipCardRules::definition(*selectedCard_)->description)); }
-        confirmCard_.render(r);
-    } else if(turn.step()==ProductionStep::GalacticRelief) {
-        text(r,425,"GALACTIC RELIEF FUND"); text(r,450,"No planetary production: choose 1 supply card.");
-        for(const auto& button:reliefOptions_) button.render(r);
-        confirmRelief_.render(r); declineRelief_.render(r);
-    } else {
-        text(r,425,"FRIENDSHIP CARDS"); collectionButton_.render(r);
-        SDL_SetRenderDrawColor(r,240,240,250,255);
-        if(collectionView_) {
-            const auto lines=friendshipLines(lobby);
-            for(int i=0;i<11 && i+cardsScroll_<static_cast<int>(lines.size());++i) text(r,455.0f+i*15,lines[i+cardsScroll_]);
-            text(r,631,"Scroll to inspect all players' public cards.");
-        } else {
-            const int fame=state.players().at(local).fameMedalPieces;
-            text(r,453,"Fame pieces: "+std::to_string(fame)+" | fame VP: "+std::to_string(fame/2));
-            buyFame_.render(r);
-            if(!buyFame_.isVisible()) text(r,478,turn.fameRejection(state,local).substr(0,50));
-            SDL_SetRenderDrawColor(r,240,240,250,255);
-            text(r,515,turn.used(local,FriendshipUse::Helping)?"Helping Hand already used this turn.":"Helping Hand: choose up to 2 eligible opponents.");
-            if(turn.helpingTargets(state,local).empty() && !turn.used(local,FriendshipUse::Helping)) text(r,540,"No legal Helping Hand action available.");
-            for(const auto& button:helpingOptions_) button.render(r);
-            confirmHelping_.render(r);
+    const auto& state=*lobby.colonyDraft();
+    const auto& turn=*lobby.turn();
+    const auto& board=state.boardState();
+    const int local=lobby.localPlayerId();
+    const auto roster=lobby.roster();
+    const auto player=[&](int id,SDL_FRect b) {
+        for (const auto& p : roster) if (p.id==id)
+            ui::identity(r,b,p.name,{p.color.r,p.color.g,p.color.b,255});
+    };
+    if (const auto pending=turn.pendingFriendship(state); !cardsView_ && pending)
+    {
+        text(r,{0,0,680,30},pending->civilization+"   /   Select a card, then confirm.",18,muted);
+        const auto available=FriendshipCardRules::available(board,pending->civilization);
+        for (int i=0;i<int(available.size());++i)
+        {
+            cardOptions_[i].render(r);
+            drawCard(r,cardOptions_[i].rect(),*FriendshipCardRules::definition(available[i]),
+                selectedCard_==available[i] ? "Selected" : "");
         }
+        confirmCard_.render(r);
+        return;
+    }
+    if (!cardsView_ && turn.step()==ProductionStep::GalacticRelief)
+    {
+        text(r,{0,0,600,32},"No planetary production. Choose one card from the supply.",18,muted);
+        for (int i=0;i<5;++i)
+        {
+            auto b=reliefOptions_[i].rect();
+            if (!reliefOptions_[i].isVisible()) { text(r,b,"Empty",18,muted,Align::Center); continue; }
+            reliefOptions_[i].render(r);
+            art::resource(r,i,{b.x+26,b.y+6,60,60});
+            text(r,{b.x,b.y+64,112,30},resourceName(static_cast<ResourceCard>(i)),18,ink,Align::Center);
+        }
+        confirmRelief_.render(r);
+        declineRelief_.render(r);
+        return;
+    }
+    ownedButton_.render(r);
+    collectionButton_.render(r);
+    if (collectionView_)
+    {
+        const auto rows=collectionRows(lobby);
+        for (int i=0;i<5 && i+cardsScroll_<int(rows.size());++i)
+        {
+            const auto& row=rows[i+cardsScroll_];
+            const float y=58.f+i*82;
+            if (row.header)
+            {
+                fill(r,{0,y,666,74},{26,49,71,255});
+                player(row.player,{14,y+6,380,32});
+                text(r,{44,y+37,600,28},row.summary,16,muted);
+                if (row.medals)
+                {
+                    art::icon(r,art::Icon::Medal,{418,y+4,36,36});
+                    text(r,{462,y+6,200,32},"Liberation medals   "+to_string(row.medals),18,gold);
+                }
+            }
+            else if (row.card)
+            {
+                box(r,{0,y,666,74});
+                drawCard(r,{0,y,666,74},*row.card,usage(turn,row.player,row.card->ability));
+            }
+            else if (row.medals)
+            {
+                art::icon(r,art::Icon::Medal,{12,y+9,54,54});
+                text(r,{82,y+4,564,32},"Permanent liberation medal   +1 VP",20,gold);
+                text(r,{82,y+36,564,30},row.summary,18,muted);
+            }
+            else text(r,{44,y,620,70},row.summary,18,muted);
+        }
+        scrollbar(r,{0,58,680,402},cardsScroll_,5,int(rows.size()));
+        return;
+    }
+
+    const bool fame=FriendshipCardRules::count(board,local,A::FameForSale)>0;
+    const bool helping=FriendshipCardRules::count(board,local,A::HelpingHand)>0;
+    if (fame)
+    {
+        box(r,{0,60,680,96});
+        art::icon(r,art::Icon::Medal,{14,78,58,58});
+        text(r,{84,68,360,32},"Fame for Sale",22);
+        text(r,{84,102,366,38},buyFame_.isVisible() ? "Exchange 1 Goods for a fame piece." : turn.fameRejection(state,local),18,muted);
+        buyFame_.render(r);
+    }
+    if (helping)
+    {
+        const auto ids=turn.helpingTargets(state,local);
+        text(r,{0,168,680,34},"A Helping Hand",22,cyan);
+        text(r,{0,202,680,32},turn.used(local,FriendshipUse::Helping) ? "Used this turn" :
+            ids.empty() ? "No eligible targets right now." : "Choose up to two opponents.",18,muted);
+        for (int i=0;i<int(ids.size());++i)
+        {
+            helpingOptions_[i].render(r);
+            const auto b=helpingOptions_[i].rect();
+            player(ids[i],{b.x+14,b.y,b.w-24,b.h});
+        }
+        confirmHelping_.render(r);
+    }
+    if (!fame && !helping)
+    {
+        text(r,{0,60,680,34},"Your card effects",22,cyan);
+        int n=0;
+        for (const auto& row : collectionRows(lobby)) if (row.player==local && row.card)
+        {
+            const int index=n++-cardsScroll_;
+            if (index<0 || index>=4) continue;
+            const SDL_FRect b{0,102.f+86*index,666,78};
+            box(r,b);
+            drawCard(r,b,*row.card,usage(turn,local,row.card->ability));
+        }
+        scrollbar(r,{0,102,680,336},cardsScroll_,4,n);
+        if (!n) text(r,{0,110,680,60},"No Friendship Cards yet.",18,muted);
     }
 }

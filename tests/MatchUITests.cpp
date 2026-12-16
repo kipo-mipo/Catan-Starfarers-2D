@@ -1,6 +1,8 @@
 #include "MatchLayout.hpp"
 #include "MatchUI.hpp"
 #include "BoardRenderer.hpp"
+#include "SpaceArt.hpp"
+#include <limits>
 #include <cstdlib>
 #include <iostream>
 
@@ -41,12 +43,26 @@ void layout(int w,int h)
     for (int n=2;n<=6;++n)
         for (int i=0;i<n;++i)
             check(inside(l.player(i,n)) && l.player(i,n).w>106,"Public roster fits");
-    const auto screen=l.toScreen({151,610});
+    check(ui::titleSize>=26 && ui::bodySize>=18 && ui::captionSize>=15,"Popup type hierarchy");
+    for (auto size : {SDL_Point{412,48},SDL_Point{540,111},SDL_Point{540,407},
+                      SDL_Point{600,408},SDL_Point{680,464},SDL_Point{680,508}})
+    {
+        auto m=l;
+        m.centerPanel(size.x,size.y);
+        check(inside(m.popup) && m.popup.y+m.popup.h<l.hand.y && m.content.w==size.x && m.content.h==size.y &&
+            m.close.y+m.close.h<m.content.y && m.content.y+m.content.h<=m.popup.y+m.popup.h,
+            "Popup fits and header never covers content or hand");
+    }
+    auto oversized=l;
+    oversized.centerPanel(2*l.width,2*l.height);
+    check(inside(oversized.popup) && oversized.popup.y+oversized.popup.h<l.hand.y,
+        "Oversized requests still reserve margins");
+    const auto screen=l.toScreen({151,310});
     SDL_Event e{};
     e.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
     e.button.x=screen.x; e.button.y=screen.y;
     const auto local=l.toPanel(e);
-    check(local.button.x==151 && local.button.y==610,"Popup inverse hit test");
+    check(local.button.x==151 && local.button.y==310,"Popup inverse hit test");
     for (auto node : {SDL_FPoint{1,l.board.y+1},SDL_FPoint{l.board.w-1,l.hand.y-1}})
     {
         auto b=l.anchor(node);
@@ -58,8 +74,54 @@ void layout(int w,int h)
 }
 }
 
+void planetArt()
+{
+    check(BoardPresentation::advance(4,-1)==4 && BoardPresentation::advance(4,std::numeric_limits<float>::infinity())==4 &&
+        BoardPresentation::advance(4,std::numeric_limits<float>::quiet_NaN())==4 &&
+        BoardPresentation::advance(119.875,999)==.125,"Clock handles invalid frames and wraps");
+    double time=0;
+    for (int i=0;i<60;++i) time=BoardPresentation::advance(time,1.f/60);
+    check(std::abs(time-1)<.00001,"Elapsed seconds determine surface position");
+    auto* surface=SDL_CreateSurface(144,144,SDL_PIXELFORMAT_RGBA32);
+    auto* renderer=SDL_CreateSoftwareRenderer(surface);
+    check(renderer!=nullptr,"Planet test renderer");
+    for (auto color : art::resources)
+    {
+        auto render=[&](double t) {
+            SDL_SetRenderDrawColor(renderer,0,0,0,255);
+            SDL_RenderClear(renderer);
+            art::planet(renderer,{72,72},60,color,17,t);
+            SDL_RenderPresent(renderer);
+            std::vector<int> pixels;
+            for (int y=0;y<144;++y) for (int x=0;x<144;++x)
+            {
+                Uint8 r,g,b,a;
+                SDL_ReadSurfacePixel(surface,x,y,&r,&g,&b,&a);
+                const float distance=std::hypot(x-72.f,y-72.f);
+                if (distance>61.5f) check(!(r||g||b),"No rim, bloom or terrain outside silhouette");
+                if (distance<57) check(r && g && b && std::abs(r*color.g-g*color.r)<700 &&
+                    std::abs(g*color.b-b*color.g)<700,"Solid resource-tinted interior");
+                pixels.push_back((r<<16)|(g<<8)|b);
+            }
+            return pixels;
+        };
+        const auto first=render(0), later=render(6);
+        check(first==render(0) && first==render(120),"Fixed clock repeatable and wrap seamless");
+        int changes=0;
+        for (std::size_t i=0;i<first.size();++i)
+        {
+            check(bool(first[i])==bool(later[i]),"Surface rotation preserves silhouette");
+            if (first[i]!=later[i]) ++changes;
+        }
+        check(changes>2000,"Visible surface motion");
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
+
 int main()
 {
+    planetArt();
     layout(1280,720); layout(1600,900); layout(1024,768); layout(800,600);
     layout(960,540); layout(1920,1080); layout(3440,1440);
     auto* surface=SDL_CreateSurface(400,100,SDL_PIXELFORMAT_RGBA32);

@@ -105,46 +105,53 @@ std::optional<int> GameHUD::handleEvent(const SDL_Event& e, const MatchLayout& l
     }
     if (e.type != SDL_EVENT_MOUSE_WHEEL || choosing) return {};
     const SDL_FPoint p{e.wheel.mouse_x,e.wheel.mouse_y};
-    const int amount = static_cast<int>(e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y);
+    const int amount = wheelSteps(e);
     if (SDL_PointInRectFloat(&p,&l.receipts))
-        resourceIndex = std::clamp(resourceIndex-amount,0,std::max(0,static_cast<int>(observer.resources().size())-1));
+        resourceIndex = std::clamp(resourceIndex-amount,0,std::max(0,static_cast<int>(observer.resources().size())-2));
     if (SDL_PointInRectFloat(&p,&l.activity))
-        activityIndex = std::clamp(activityIndex-amount,0,std::max(0,static_cast<int>(observer.activity().size())-3));
+        activityIndex = std::clamp(activityIndex-amount,0,std::max(0,static_cast<int>(observer.activity().size())-4));
     return {};
 }
 
 void GameHUD::history(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby, const MatchStateObserver& observer) const
 {
     const float x = l.receipts.x;
-    box(r,l.receipts);
-    text(r,{x+10,171,210,18},"HAND HISTORY",14,cyan);
     const auto& updates = observer.resources();
-    if (updates.empty()) text(r,{x+10,195,332,32},"No resource changes yet",16,muted);
-    else
+    const auto& events = observer.activity();
+    text(r,{x,l.receipts.y-36,430,30},"Your hand",headingSize,cyan);
+    text(r,{x+430,l.receipts.y-36,236,30},"Private",captionSize,muted,Align::Right);
+    if (updates.empty()) text(r,l.receipts,"No resource changes yet.",18,muted,Align::Center);
+    for (int i=0; i<2 && i+resourceIndex<int(updates.size()); ++i)
     {
-        const auto& u = updates.at(resourceIndex);
-        text(r,{x+172,171,170,18},"Scroll   "+to_string(resourceIndex+1)+" / "+to_string(updates.size()),14,muted,Align::Right);
-        text(r,{x+10,192,332,20},(u.sourcePlayer ? name(lobby,u.sourcePlayer)+" " : "")+u.cause,16);
-        text(r,{x+10,216,72,23},to_string(u.before)+" > "+to_string(u.after),16,ink);
-        for (int i=0;i<5;++i)
+        const auto& u=updates[i+resourceIndex];
+        const float y=l.receipts.y+i*88;
+        box(r,{x,y,666,82});
+        text(r,{x+16,y+5,464,30},(u.sourcePlayer ? name(lobby,u.sourcePlayer)+" " : "")+u.cause,20);
+        text(r,{x+482,y+5,168,30},"Hand   "+to_string(u.before)+"  to  "+to_string(u.after)+" cards",18,muted,Align::Right);
+        float left=x+12;
+        for (int k=0;k<5;++k) if (const int n=u.delta[k])
         {
-            const float left=x+84+i*52;
-            fill(r,{left,220,4,15},art::resources[i]);
-            text(r,{left+9,216,37,23},u.delta[i] ? (u.delta[i]>0 ? "+" : "")+to_string(u.delta[i]) : "-",
-                16,u.delta[i] ? ink : muted);
+            art::resource(r,k,{left,y+35,42,42});
+            text(r,{left+48,y+35,70,42},(n>0?"+":"")+to_string(n),22,n>0?cyan:SDL_Color{255,156,136,255});
+            left+=118;
         }
     }
-    box(r,l.activity);
-    text(r,{x+10,262,180,18},"PUBLIC ACTIVITY",14,cyan);
-    const auto& events = observer.activity();
-    if (events.size()>3) text(r,{x+182,262,160,18},"Scroll for more",14,muted,Align::Right);
-    if (events.empty()) text(r,{x+10,288,332,22},"Waiting for the first event",16,muted);
-    for (int i=0;i<3 && i+activityIndex<static_cast<int>(events.size());++i)
+    scrollbar(r,l.receipts,resourceIndex,2,int(updates.size()));
+
+    text(r,{x,l.activity.y-36,520,30},"Public activity",headingSize,cyan);
+    text(r,{x+520,l.activity.y-36,146,30},"Newest first",captionSize,muted,Align::Right);
+    if (events.empty()) text(r,l.activity,"Waiting for the first event.",18,muted,Align::Center);
+    const auto roster = lobby.roster();
+    for (int i=0; i<4 && i+activityIndex<int(events.size()); ++i)
     {
-        const auto& e = events[i+activityIndex];
-        text(r,{x+10,281.f+17*i,332,17},name(lobby,e.player)+" "+e.description+
-            (e.partner ? " "+name(lobby,e.partner) : ""),14,i ? muted : ink);
+        const auto& e=events[i+activityIndex];
+        const float y=l.activity.y+i*56;
+        fill(r,{x,y,666,52},panel);
+        for (const auto& p : roster) if (p.id==e.player)
+            ui::identity(r,{x+14,y,206,52},p.name,{p.color.r,p.color.g,p.color.b,255});
+        wrap(r,{x+234,y+4,420,44},e.description+(e.partner ? " "+name(lobby,e.partner) : ""),18);
     }
+    scrollbar(r,l.activity,activityIndex,4,int(events.size()));
 }
 
 void GameHUD::resourceCard(SDL_Renderer* r, SDL_FRect b, int i, int count, bool hover,
@@ -304,8 +311,11 @@ void GameHUD::renderPresentation(SDL_Renderer* r,const MatchLayout& l,const LanL
     const float x=l.board.w/2, y=l.board.y+l.board.h/2;
     const float opacity=std::clamp((p.duration-p.age)*4,0.f,1.f);
     const auto tint=[&](SDL_Color c) { c.a=Uint8(c.a*opacity); return c; };
+    const bool outcome=p.kind==Event::Outcome;
+    const float halfWidth=outcome ? 310.f : 238.f;
+    const float halfHeight=outcome ? 78.f+18.f*(p.record.effects.size()+int(p.record.combat.has_value())) : 137.f;
     const auto label=[&](float offset,const std::string& value,int size,SDL_Color color) {
-        text(r,{x-213,y+offset-20,426,40},value,size,tint(color),Align::Center);
+        text(r,{x-halfWidth+25,y+offset-20,2*halfWidth-50,40},value,size,tint(color),Align::Center);
     };
     const auto circle=[&](float cx,float cy,int radius,SDL_Color c) {
         c=tint(c);
@@ -317,8 +327,8 @@ void GameHUD::renderPresentation(SDL_Renderer* r,const MatchLayout& l,const LanL
         }
     };
     fill(r,l.board,tint({3,10,22,100}));
-    box(r,{x-238,y-137,476,274},tint({10,22,40,248}),tint(line));
-    fill(r,{x-42,y-137,84,3},tint(cyan));
+    box(r,{x-halfWidth,y-halfHeight,2*halfWidth,2*halfHeight},tint({10,22,40,248}),tint(line));
+    fill(r,{x-42,y-halfHeight,84,3},tint(cyan));
     const bool rolling=p.age<.85f;
     const float energy=std::max(0.f,1-p.age/.85f);
     if (p.kind==Event::Dice)
@@ -373,15 +383,15 @@ void GameHUD::renderPresentation(SDL_Renderer* r,const MatchLayout& l,const LanL
     else
     {
         const auto& record=p.record;
-        label(-104,"ENCOUNTER     /     "+encounterDefinition(t.encounter().card).title,18,cyan);
-        wrap(r,{x-202,y-73,404,74},record.outcome,20,tint(ink));
-        float row=12;
+        text(r,{x-286,y-halfHeight+10,572,42},encounterDefinition(t.encounter().card).title,26,tint(cyan),Align::Center);
+        wrap(r,{x-278,y-halfHeight+55,556,72},record.outcome,20,tint(ink));
+        float row=144-halfHeight;
         if (record.combat)
         {
             const auto& c=*record.combat;
             label(row,name(lobby,c.pilot)+"  "+to_string(c.active.strength())+"   vs   "+
                 to_string(c.opposing.strength())+"  "+name(lobby,c.adversary)+(c.won() ? "    Victory" : "    Defeat"),18,gold);
-            row+=27;
+            row+=36;
         }
         for (const auto& effect : record.effects)
         {
@@ -393,9 +403,10 @@ void GameHUD::renderPresentation(SDL_Renderer* r,const MatchLayout& l,const LanL
             change(effect.fame,"fame");
             for (int i=0;i<3;++i) change(effect.equipment[i],upgradeName(static_cast<ShipUpgrade>(i)));
             if (effect.restrictedShip) detail+="    Ship #"+to_string(effect.restrictedShip)+" restricted";
+            fill(r,{x-282,y+row-15,564,30},tint(panel));
             label(row,detail,18,ink);
-            row+=24;
+            row+=36;
         }
     }
-    fill(r,{x-237,y+132,474*(1-p.age/p.duration),3},tint(cyan));
+    fill(r,{x-halfWidth+1,y+halfHeight-5,(2*halfWidth-2)*(1-p.age/p.duration),3},tint(cyan));
 }

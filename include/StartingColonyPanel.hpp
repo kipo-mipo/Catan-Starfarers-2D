@@ -31,8 +31,8 @@ private:
     Button colonyShipButton_{{0, 245, 172, 36}, "Colony Ship"};
     Button tradeShipButton_{{180, 245, 172, 36}, "Trade Ship"};
     std::array<Button, 3> bonusButtons_{{
-        Button{{0, 245, 352, 32}, "Choose Booster"},
-        Button{{0, 282, 352, 32}, "Choose Freight Pod"},
-        Button{{0, 319, 352, 32}, "Choose Cannon"}}};
-    Button skipButton_{{0, 356, 352, 32}, "Skip Bonus"};
+        Button{{332, 50, 174, 44}, "Choose Booster"},
+        Button{{332, 120, 174, 44}, "Choose Freight Pod"},
+        Button{{332, 190, 174, 44}, "Choose Cannon"}}};
+    Button skipButton_{{332, 264, 174, 44}, "Skip Bonus"};
 };
