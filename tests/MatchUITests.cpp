@@ -65,6 +65,12 @@ void layout(int w,int h)
     check(local.button.x==151 && local.button.y==310,"Popup inverse hit test");
     for (auto node : {SDL_FPoint{1,l.board.y+1},SDL_FPoint{l.board.w-1,l.hand.y-1}})
     {
+        for (bool paid : {false,true})
+        {
+            const auto group=l.shipAnchor(node,paid);
+            check(inside(group) && group.y>=l.board.y && group.y+group.h<=l.hand.y &&
+                  !SDL_PointInRectFloat(&node,&group),"Ship actions stay inside viewport at edges");
+        }
         auto b=l.anchor(node);
         check(inside(b) && b.y>=l.board.y && b.y+b.h<=l.hand.y && !SDL_PointInRectFloat(&node,&b),"Edge action follows node without hiding it");
     }
@@ -79,12 +85,37 @@ void planetArt()
     check(BoardPresentation::advance(4,-1)==4 && BoardPresentation::advance(4,std::numeric_limits<float>::infinity())==4 &&
         BoardPresentation::advance(4,std::numeric_limits<float>::quiet_NaN())==4 &&
         BoardPresentation::advance(119.875,999)==.125,"Clock handles invalid frames and wraps");
+    check(std::abs(BoardPresentation::markerRadius(10,0)-8.5f)<.001f &&
+          std::abs(BoardPresentation::markerRadius(10,.8)-12.5f)<.001f &&
+          BoardPresentation::markerRadius(10,0)==BoardPresentation::markerRadius(10,1.6),"Smooth marker cycle");
     double time=0;
     for (int i=0;i<60;++i) time=BoardPresentation::advance(time,1.f/60);
     check(std::abs(time-1)<.00001,"Elapsed seconds determine surface position");
     auto* surface=SDL_CreateSurface(144,144,SDL_PIXELFORMAT_RGBA32);
     auto* renderer=SDL_CreateSoftwareRenderer(surface);
     check(renderer!=nullptr,"Planet test renderer");
+    const auto marker=[&](double seconds) {
+        SDL_SetRenderDrawColor(renderer,0,0,0,255);
+        SDL_RenderClear(renderer);
+        BoardPresentation::marker(renderer,{72,72},10,seconds);
+        SDL_RenderPresent(renderer);
+        std::vector<int> pixels;
+        int left=144,right=0,top=144,bottom=0;
+        for (int y=0;y<144;++y) for (int x=0;x<144;++x)
+        {
+            Uint8 r,g,b,a;
+            SDL_ReadSurfacePixel(surface,x,y,&r,&g,&b,&a);
+            if (r!=97 || g!=221 || b!=163) continue;
+            pixels.push_back(y*144+x);
+            left=std::min(left,x); right=std::max(right,x);
+            top=std::min(top,y); bottom=std::max(bottom,y);
+        }
+        check(!pixels.empty() && std::abs(left+right-144)<=2 && std::abs(top+bottom-144)<=2,
+              "Marker center stays fixed");
+        return pixels;
+    };
+    const auto small=marker(0);
+    check(small!=marker(.8) && small==marker(0),"Fixed-time marker frames repeat");
     for (auto color : art::resources)
     {
         auto render=[&](double t) {

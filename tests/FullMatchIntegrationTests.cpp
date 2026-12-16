@@ -25,7 +25,7 @@ struct GameBoardIntegrationTest
     std::vector<std::unique_ptr<Game>> games;
     Trace trace;
 
-    GameBoardIntegrationTest(int count, const char* directory)
+    GameBoardIntegrationTest(int count, const char* directory, bool mobilePreview=false)
         : config{"Loopback",count,42,734,42,9}, output(directory), trace{config}
     {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
@@ -35,7 +35,7 @@ struct GameBoardIntegrationTest
         for (int i=0; i<count; ++i)
         {
             auto& game = *games.emplace_back(std::make_unique<Game>(static_cast<std::uint16_t>(45930+count)));
-            check(game.init(),"SDL initialization");
+            check(game.init(mobilePreview),"SDL initialization");
             check(game.lobby.setIdentity(names[i],colors[i]),"Set synchronized identity");
         }
     }
@@ -116,6 +116,77 @@ struct GameBoardIntegrationTest
                 && !game->turnPanel.selectedCard_ && !game->turnPanel.encounterSelection_,"Stale UI after match start");
     }
 
+    static void preview(Game& game,bool mobile)
+    {
+        game.mobile=mobile;
+        SDL_SetWindowSize(game.window,mobile ? 900 : 1280,mobile ? 480 : 720);
+        game.handleEvents();
+        game.update(0);
+    }
+    static void tap(Game& game,SDL_FPoint point)
+    {
+        int w,h;
+        SDL_GetWindowSize(game.window,&w,&h);
+        SDL_Event e{};
+        e.tfinger.windowID=SDL_GetWindowID(game.window);
+        SDL_RenderCoordinatesToWindow(game.renderer,point.x,point.y,&e.tfinger.x,&e.tfinger.y);
+        e.tfinger.x/=w; e.tfinger.y/=h;
+        for (auto type : {SDL_EVENT_FINGER_DOWN,SDL_EVENT_FINGER_UP})
+        {
+            e.type=type;
+            check(SDL_PushEvent(&e),"Queue tap");
+        }
+        game.handleEvents();
+        game.update(0);
+    }
+    void tapShip(Game& game,Node node,ShipType type)
+    {
+        game.hud.advancePresentation(5);
+        auto& peer=game.lobby;
+        const auto revision=peer.colonyDraft()->revision();
+        const bool paid=bool(peer.turn());
+        if (paid)
+        {
+            tap(game,game.buildButton.center());
+            tap(game,game.layout.toScreen(game.turnPanel.shipsButton_.center()));
+        }
+        const auto p=game.boardRenderer.toScreen(BoardRenderer::world(node),game.layout.board);
+        tap(game,{float(p.x),float(p.y)});
+        check(game.shipActions && game.shipActions->node==node && game.shipActions->paid==paid &&
+              !game.confirmation && !peer.placementPending() && peer.colonyDraft()->revision()==revision,
+              "Touch selects one launch site without spending");
+        const auto choice=[&]() -> const Button& {
+            return type==ShipType::Colony ? game.shipActions->colony.button : game.shipActions->trade.button;
+        };
+        check(choice().isVisible() && choice().rect().h>=44,"Legal touch action");
+        const auto other=type==ShipType::Colony ? game.shipActions->trade.button : game.shipActions->colony.button;
+        if (!other.isVisible())
+        {
+            tap(game,other.center());
+            check(game.shipActions && !peer.placementPending() && peer.colonyDraft()->revision()==revision,"Disabled action cannot submit");
+        }
+        const auto prefix="mobile-"+std::to_string(config.players);
+        capture(game,prefix+(!paid ? "-launch" : other.isVisible() ? "-build" : "-one-ship"));
+        // A second finger over a button must suppress the pending tap.
+        const auto center=choice().center();
+        const auto finger=[&](SDL_EventType event,SDL_FingerID id,float x) {
+            SDL_TouchFingerEvent e{};
+            e.type=event; e.fingerID=id; e.x=x; e.y=center.y;
+            game.handleFinger(e);
+        };
+        finger(SDL_EVENT_FINGER_DOWN,1,center.x);
+        finger(SDL_EVENT_FINGER_DOWN,2,center.x+60);
+        finger(SDL_EVENT_FINGER_MOTION,2,center.x+65);
+        finger(SDL_EVENT_FINGER_UP,2,center.x+65);
+        finger(SDL_EVENT_FINGER_UP,1,center.x);
+        check(!peer.placementPending() && peer.colonyDraft()->revision()==revision,"Pinch cannot submit");
+        tap(game,game.fitButton.center());
+        check(game.shipActions && game.shipActions->node==node,"Fit keeps actions attached to selected site");
+        tap(game,choice().center());
+        check(!game.shipActions && (peer.placementPending() || peer.colonyDraft()->revision()==revision+1),
+              "Single touch submits requested type and dismisses controls");
+    }
+
     void setup()
     {
         host().begin();
@@ -142,7 +213,14 @@ struct GameBoardIntegrationTest
             {
             case MatchSetupPhase::StartingColonies: ok = peer.requestColony(setupSite(s)); break;
             case MatchSetupPhase::StartingSpaceports: ok = peer.requestStartingSpaceport(setupSite(s)); break;
-            case MatchSetupPhase::StartingShips: ok = peer.requestStartingShip(startingShip(s),setupSite(s)); break;
+            case MatchSetupPhase::StartingShips:
+                if (owner(s.activePlayer()).mobile)
+                {
+                    tapShip(owner(s.activePlayer()),setupSite(s),startingShip(s));
+                    ok=true;
+                }
+                else ok = peer.requestStartingShip(startingShip(s),setupSite(s));
+                break;
             case MatchSetupPhase::StartingMothershipUpgrades:
                 if (auto choice = bonus(s)) ok = peer.requestStartingBonus(*choice);
                 else ok = peer.requestSkipBonus();
@@ -307,27 +385,8 @@ struct GameBoardIntegrationTest
         auto& panel=game.turnPanel;
         auto& peer=game.lobby;
         const auto tick=[&] { host().update(4); converge(++revision); };
-        const auto tap=[&](SDL_FPoint p) {
-            int w,h;
-            SDL_GetWindowSize(game.window,&w,&h);
-            SDL_Event e{};
-            e.tfinger.windowID=SDL_GetWindowID(game.window);
-            SDL_RenderCoordinatesToWindow(game.renderer,p.x,p.y,&e.tfinger.x,&e.tfinger.y);
-            e.tfinger.x/=w; e.tfinger.y/=h;
-            for (auto type : {SDL_EVENT_FINGER_DOWN,SDL_EVENT_FINGER_UP})
-            {
-                e.type=type;
-                check(SDL_PushEvent(&e),"Queue tap");
-            }
-            game.handleEvents();
-            game.update(0);
-        };
-        const auto preview=[&](bool mobile) {
-            game.mobile=mobile;
-            SDL_SetWindowSize(game.window,mobile?900:1280,mobile?480:720);
-            game.handleEvents();
-            game.update(0);
-        };
+        const auto tap=[&](SDL_FPoint p) { GameBoardIntegrationTest::tap(game,p); };
+        const auto preview=[&](bool mobile) { GameBoardIntegrationTest::preview(game,mobile); };
         tick();
         game.hud.advancePresentation(5);
         if (card==7)
@@ -450,7 +509,78 @@ struct GameBoardIntegrationTest
         check(host().turn()->turnNumber()==2 && host().turn()->total(),"Next production roll");
     }
 
-    void stealing()
+    // Choose the first private seed giving the requested Fuel hand, theft and
+    // replacement on this standard library (shuffle implementations vary).
+    static constexpr int fuel = static_cast<int>(ResourceCard::Fuel);
+    ResourceHand keepFuel(ResourceHand hand, int keep)
+    {
+        int remaining=handSize(hand)/2;
+        ResourceHand discard{};
+        for (int i : {fuel,0,2,3,4})
+        {
+            discard[i]=std::min(remaining,hand[i]-(i==fuel ? keep : 0));
+            remaining-=discard[i];
+        }
+        return discard;
+    }
+    void seedTheft(const std::vector<int>& order,int target,int keep,bool replacement)
+    {
+        const auto settings=config.settings();
+        for (unsigned seed=1;seed<100000;++seed)
+        {
+            HostResourceReserve deck(config.players,seed);
+            ResourceHand victim{};
+            for (int id : order)
+            {
+                const auto draw=deck.drawStartingHand();
+                if (id==target) victim=draw;
+            }
+            victim[0]+=settings.startingOre; victim[1]+=settings.startingFuel;
+            victim[2]+=settings.startingCarbon; victim[3]+=settings.startingFood; victim[4]+=settings.startingGoods;
+            if (victim[fuel]<keep) continue;
+            const auto discard=keepFuel(victim,keep);
+            for (int i=0;i<5;++i) victim[i]-=discard[i];
+            if (deck.randomCard(victim)!=ResourceCard::Fuel) continue;
+            int drawn=0;
+            for (size_t i=1;i<order.size();++i)
+            {
+                auto card=deck.draw(1);
+                if (order[i]==target) drawn+=card[fuel];
+            }
+            deck.draw(2);
+            if (order.size()>=5 && order[3]==target) drawn+=deck.draw(2)[fuel];
+            if (drawn!=int(replacement)) continue;
+            trace.config.seed=config.seed; trace.config.privateSeed=seed;
+            std::cout<<"Private fixture seed "<<seed<<" target "<<target<<std::endl;
+#ifdef _WIN32
+            check(_putenv_s("STARFARERS_PRIVATE_SEED",std::to_string(seed).c_str())==0,"Set fixture seed");
+#else
+            check(setenv("STARFARERS_PRIVATE_SEED",std::to_string(seed).c_str(),1)==0,"Set fixture seed");
+#endif
+            return;
+        }
+        throw std::runtime_error("Fuel seed not found");
+    }
+
+    void verifyCards(Game& game,const ResourceHand& expected,const std::string& label)
+    {
+        game.hud.advancePresentation(5);
+        game.hud.clearPointer();
+        check(game.hud.revision==game.lobby.colonyDraft()->revision() && game.hud.hand==expected,"HUD cache at committed revision");
+        capture(game,label);
+        // Compare the actual hand strip with an independent render of the
+        // expected quantities, including the number glyphs and resource icons.
+        SDL_Rect strip{0,int(game.layout.hand.y),game.layout.width,int(game.layout.hand.h)};
+        Frame actual(SDL_RenderReadPixels(game.renderer,&strip),SDL_DestroySurface);
+        SDL_SetRenderDrawBlendMode(game.renderer,SDL_BLENDMODE_BLEND);
+        for (int i=0;i<5;++i)
+            GameHUD::resourceCard(game.renderer,game.layout.card(i),i,expected[i],false,false,game.hud.pulse[i]);
+        Frame reference(SDL_RenderReadPixels(game.renderer,&strip),SDL_DestroySurface);
+        check(actual && reference && actual->pitch==reference->pitch &&
+            std::memcmp(actual->pixels,reference->pixels,actual->pitch*actual->h)==0,"Rendered resource card quantities");
+    }
+
+    void stealing(bool hostSteals=false)
     {
         // Select a real remote pilot so the second click occurs before a host tick.
         std::vector<int> ids(games.size());
@@ -460,9 +590,17 @@ struct GameBoardIntegrationTest
             std::mt19937 rng(config.seed ^ 0x44494345u);
             std::uniform_int_distribution<int> die(1,6);
             const int first=die(rng);
-            if (first+die(rng)==7 && shuffledDraftOrder(ids,config.seed).front()!=1) break;
+            if (first+die(rng)==7 && (shuffledDraftOrder(ids,config.seed).front()==1)==hostSteals) break;
         }
+        const auto order=shuffledDraftOrder(ids,config.seed);
+        const int victimId=order.front()==config.players ? config.players-1 : config.players;
+        const int keep=config.players<=3 ? 5 : 1;
+        const bool replacement=hostSteals || config.players==3 || config.players==5;
+        seedTheft(order,victimId,keep,replacement);
         setup();
+        const auto initial=*host().colonyDraft();
+        MatchStateObserver delayed;
+        delayed.observe(host().matchId(),victimId,initial,&*host().turn());
         const int active=host().turn()->pilot1();
         auto& pilot=owner(active);
         auto& panel=pilot.turnPanel;
@@ -473,7 +611,8 @@ struct GameBoardIntegrationTest
         while (!host().turn()->pendingDiscards().empty())
         {
             auto& peer=owner(actor(*host().turn(),*host().colonyDraft())).lobby;
-            const auto request=decide(*peer.turn(),*peer.colonyDraft(),pilot.matchBoard.data()->topology,*peer.matchSetup());
+            auto request=decide(*peer.turn(),*peer.colonyDraft(),pilot.matchBoard.data()->topology,*peer.matchSetup());
+            if (peer.localPlayerId()==victimId) request.discard=keepFuel(*peer.colonyDraft()->privateHand(victimId),keep);
             check(peer.requestTurnAction(request),"Discard before stealing");
             converge(++revision);
         }
@@ -506,15 +645,58 @@ struct GameBoardIntegrationTest
         check(image && SDL_SavePNG(image.get(),file.string().c_str()),"Save steal menu");
         const auto point=pilot.layout.toScreen(panel.targets_.back().action.center());
         const int target=panel.targets_.back().player.id;
+        check(target==victimId,"Seeded opponent row");
+        auto& victim=owner(target);
+        const auto prior=*host().colonyDraft();
+        const auto pending=*host().turn();
+        const auto prefix="fuel-"+std::to_string(config.players)+(hostSteals?"-host":"");
+        check(prior.privateHand(target)->at(fuel)==keep,"Expected Fuel before first theft");
+        verifyCards(victim,*prior.privateHand(target),prefix+"-before");
         click(pilot,point.x,point.y);
-        check(pilot.lobby.placementPending() && panel.targets_.empty(),"Steal locked while pending");
-        click(pilot,point.x,point.y);
-        check(pilot.lobby.placementPending() && host().colonyDraft()->revision()==revision,"Rapid click cannot bypass pending request");
+        if (!hostSteals)
+        {
+            check(pilot.lobby.placementPending() && panel.targets_.empty(),"Steal locked while pending");
+            click(pilot,point.x,point.y);
+            check(pilot.lobby.placementPending() && host().colonyDraft()->revision()==revision,"Rapid click cannot bypass pending request");
+        }
         converge(++revision);
         check(host().turn()->report().stolenFrom==target && pilot.popup==Game::Popup::None &&
             panel.targets_.empty(),"Single steal committed against displayed ID and popup closed");
         click(pilot,point.x,point.y);
         check(!pilot.lobby.placementPending() && host().colonyDraft()->revision()==revision,"Resolved target is inert");
+
+        const auto& committed=*host().colonyDraft();
+        check(committed.privateReserveDraw(target)[fuel]==int(replacement) && pending.supply()==host().turn()->supply(),"Seeded replacement and unchanged supply");
+        for (int id : order)
+        {
+            auto expected=*prior.privateHand(id);
+            if (id==target) --expected[fuel];
+            if (id==active) ++expected[fuel];
+            auto delta=committed.privateReserveDraw(id);
+            for (int i=0;i<5;++i) expected[i]+=delta[i];
+            delta[fuel]+=(id==active)-(id==target);
+            check(*committed.privateHand(id)==expected && committed.players().at(id).resourceCount==handSize(expected),"Transfer + private awards = authoritative hand");
+            auto& game=owner(id);
+            check(game.hud.hand==expected && game.hud.revision==revision,"HUD follows each recipient");
+            if (id==target || id==active)
+            {
+                verifyCards(game,expected,prefix+(id==target?"-after":"-pilot"));
+                const auto& updates=game.observer.resources();
+                check(!updates.empty() && updates.front().revision==revision && updates.front().delta==delta &&
+                      updates.front().after==handSize(expected),"Private history includes even an exactly replaced theft");
+                check(updates.front().cause.starts_with(id==target ? "Theft -1 Fuel" : "Stole +1 Fuel") &&
+                      updates.front().cause.find("Reserve")!=std::string::npos,"Isolated theft and reserve receipt");
+                const auto size=updates.size();
+                game.observer.observe(host().matchId(),id,committed,&*host().turn());
+                game.observer.observe(host().matchId(),id,prior,&pending);
+                check(updates.size()==size && updates.front().revision==revision,"Duplicate and delayed observations ignored");
+            }
+        }
+        delayed.observe(host().matchId(),target,committed,&*host().turn());
+        check(delayed.resources().front().cause=="Combined observed hand changes.","Skipped discards and theft remain combined");
+        victim.setPopup(Game::Popup::History);
+        capture(victim,prefix+"-history");
+        victim.setPopup(Game::Popup::None);
 
         // Exercise roster replacement independently of the fixed match membership.
         auto players=host().colonyDraft()->players();
@@ -741,6 +923,7 @@ struct GameBoardIntegrationTest
     void run()
     {
         setup();
+        for (auto& game : games) if (game->mobile) preview(*game,false);
         for (auto& game : games)
         {
             const auto& lobby = game->lobby;
@@ -792,6 +975,12 @@ struct GameBoardIntegrationTest
                 check(automatic->action==request.action,"Unexpected forced transition");
                 host().update(4);
             }
+            else if (request.action == Action::BuildShip)
+            {
+                preview(game,true);
+                tapShip(game,request.shipBuild->launchNode,request.shipBuild->type);
+                preview(game,false);
+            }
             else if (request.action == Action::BuildSpaceport)
             {
                 // This includes the winning request in the six-player game.
@@ -811,6 +1000,11 @@ struct GameBoardIntegrationTest
             if (!automatic && &peer != &host()) check(peer.placementPending() && peer.colonyDraft()->revision() == revision
                 && !game.results && !peer.requestTurnAction(request),"Premature acknowledgment or duplicate submission");
             converge(revision+1);
+            if (request.shipBuild)
+            {
+                const auto* ship=host().colonyDraft()->boardState().shipAt(request.shipBuild->launchNode);
+                check(ship && ship->type==request.shipBuild->type && ship->ownerPlayerId==id,"Touch purchased correct type and site");
+            }
             trace.commit(revision+1);
             if (const int winner = host().turn()->winner(*host().colonyDraft()))
             {
@@ -841,7 +1035,12 @@ int main(int argc, char** argv)
 try
 {
     check(argc == 3 || argc == 4,"Expected player count and output directory");
-    GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2]);
+    if (argc==4 && std::string_view(argv[3])=="steal" && std::stoi(argv[1])==2)
+    {
+        GameBoardIntegrationTest hostPilot(2,argv[2]);
+        hostPilot.stealing(true);
+    }
+    GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2],argc==3 && std::stoi(argv[1])==2);
     try { if (argc == 3) test.run(); else if (std::string_view(argv[3])=="cargo") test.encounterUI(7); else if (std::string_view(argv[3])=="storm") test.encounterUI(8); else if (std::string_view(argv[3])=="steal") test.stealing(); else test.broadcast(); }
     catch (...)
     {

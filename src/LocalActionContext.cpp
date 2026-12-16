@@ -89,3 +89,21 @@ std::string LocalActionContext::message(const std::string& name, int local) cons
     if (local == decisionPlayer) return "YOUR TURN - " + activity + ".";
     return "Waiting for " + name + " to " + activity + "...";
 }
+
+std::string LocalActionContext::shipRejection(const StartingColonyDraft& state, int local, ShipType type, board::VertexCoord node)
+{
+    if (state.phase() == MatchSetupPhase::StartingShips)
+    {
+        if (auto reason = shipStockRejection(type, state.boardState(), local); !reason.empty()) return reason;
+        return state.shipRejection(local, type, node);
+    }
+    const auto* hand = state.privateHand(local);
+    if (!hand) return "Waiting for hand.";
+    return state.constructionRejection(local, {type,node}, *hand);
+}
+
+bool LocalActionContext::canLaunch(const StartingColonyDraft& state, int local, board::VertexCoord node)
+{
+    return shipRejection(state,local,ShipType::Colony,node).empty()
+        || shipRejection(state,local,ShipType::Trade,node).empty();
+}

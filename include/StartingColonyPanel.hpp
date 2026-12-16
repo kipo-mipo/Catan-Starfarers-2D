@@ -15,7 +15,7 @@ public:
     void renderControls(SDL_Renderer*, const LanLobby&) const;
     void update(const LanLobby& lobby);
     void reset();
-    void render(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport, bool showInspection = true) const;
+    void render(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport, bool showInspection = true, double seconds = 0, bool inspectSettlements = false) const;
     const BoardNodePicker& picker() const { return picker_; }
 private:
     friend struct GameBoardIntegrationTest;
@@ -27,9 +27,6 @@ private:
     Button placeButton_{{0, 365, 352, 44}, "Place Colony"};
     std::optional<board::VertexCoord> submitted_;
     std::uint64_t submittedRevision_ = 0;
-    ShipType shipType_ = ShipType::Colony;
-    Button colonyShipButton_{{0, 245, 172, 36}, "Colony Ship"};
-    Button tradeShipButton_{{180, 245, 172, 36}, "Trade Ship"};
     std::array<Button, 3> bonusButtons_{{
         Button{{332, 50, 174, 44}, "Choose Booster"},
         Button{{332, 120, 174, 44}, "Choose Freight Pod"},

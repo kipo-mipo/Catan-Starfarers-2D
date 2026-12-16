@@ -212,6 +212,9 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
         const auto beforeTheft = state;
         const auto pending = turn;
         auto deck = reserve.remaining();
+        auto prediction = reserve;
+        const auto stolen = static_cast<int>(prediction.randomCard(*state.privateHand(target)));
+        const auto supply = reserve.supply();
         check(turn.apply(TurnAction::Steal, turn.pilot1(), target, {}, state, reserve, topology, setup, error), "Host random theft");
         check(turn.phase() == TurnPhase::TradeAndBuild && turn.report().stolenFrom == target, "Seven complete");
         for (int id : state.order())
@@ -230,7 +233,15 @@ void progression(const board::BoardDefinition& board, const ResolvedMatchSetup& 
             if (pilot) { takeNext(pilot); takeNext(pilot); }
         for (int id : state.order())
             check(state.privateReserveDraw(id) == expected.at(id), "Seven awards in circular order before pilots");
-        check(deck == reserve.remaining(), "Each entitlement consumed exactly once");
+        check(deck == reserve.remaining() && supply == reserve.supply(), "Only entitlements consume cards");
+        for (int id : state.order())
+        {
+            auto hand = *beforeTheft.privateHand(id);
+            hand[stolen] += (id==turn.pilot1()) - (id==target);
+            for (int i=0;i<5;++i) hand[i]+=expected.at(id)[i];
+            check(hand==*state.privateHand(id) && handSize(hand)==state.players().at(id).resourceCount,
+                "First private theft transfers exactly one selected card before draws");
+        }
         std::istringstream seven(wire(turn));
         const auto resolved = MatchTurnController::read(seven, state);
         check(resolved.extends(pending, state, beforeTheft) && resolved.extends(repeated, state, state2),

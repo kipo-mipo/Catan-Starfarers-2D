@@ -30,13 +30,14 @@ const board::BoardTopology& TurnPanel::topology(const LanLobby& lobby) const
 }
 void TurnPanel::reset()
 {
-    for (auto* button : {&action_,&trade_,&confirmMove_,&found_,&build_,&buildPort_,&sendOffer_,
+    for (auto* button : {&action_,&trade_,&confirmMove_,&found_,&buildPort_,&sendOffer_,
                          &confirmCard_,&confirmRelief_,&confirmHelping_,&confirmEncounter_})
         button->setPrimary();
     action_.setVisible(false);
     stackedShips_.clear(); encounterOptions_.clear(); encounterMinus_.clear(); encounterPlus_.clear();
     encounterSelection_.reset(); encounterPayment_ = {}; encounterRevision_ = 0;
     cardsView_ = false; collectionView_ = true; cardsScroll_ = 0;
+    pendingCard_.reset(); inspectingBoard_ = false;
     selectedCard_.reset(); selectedRelief_.reset(); selectedHelping_.clear();
     cardOptions_.clear(); reliefOptions_.clear(); helpingOptions_.clear();
     for(int i=0;i<5;++i) {
@@ -50,9 +51,7 @@ void TurnPanel::reset()
     flightMatch_ = 0; flightTurn_ = flightPilot_ = 0; inFlight_ = false;
     topology_.reset(); topologyMatch_ = 0;
     view_ = View::None;
-    portPicker_.reset(); shipPicker_.reset(); shipType_ = ShipType::Colony; shipTypes_.clear();
-    for (int i = 0; i < 2; ++i)
-        shipTypes_.emplace_back(SDL_FRect{i * 180.f, 482, 172, 28}, shipName(static_cast<ShipType>(i)));
+    portPicker_.reset(); shipPicker_.reset();
     feedbackRequest_.reset(); feedback_.clear(); feedbackRevision_ = 0;
     offers_.clear(); requests_.clear(); upgrades_.clear();
     for (int i = 0; i < 3; ++i)
@@ -115,7 +114,8 @@ void TurnPanel::update(const LanLobby& lobby)
         (actions.encounter || actions.discard || actions.steal || actions.friendshipChoice || actions.relief))
         cardsView_ = false;
     updatePlayerTrade(lobby, actions);
-    if (!selectingShips(lobby)) shipPicker_.reset();
+    // Keep a tentative site across a rejected request at the same revision.
+    if (view_!=View::Ships || revision_!=lobby.colonyDraft()->revision()) shipPicker_.reset();
     if (!selectingSpaceports(lobby)) portPicker_.reset();
     updateFlight(lobby);
     if (revision_ != lobby.colonyDraft()->revision())
@@ -146,14 +146,7 @@ void TurnPanel::update(const LanLobby& lobby)
     for (int i = 0; i < 3; ++i) upgrades_[i].setVisible(view_ == View::Build && canBuy(lobby, static_cast<ShipUpgrade>(i)));
     shipsButton_.setVisible(actions.tradeAndBuild && view_==View::Build);
     portsButton_.setVisible(actions.tradeAndBuild && view_==View::Build);
-    for (int i = 0; i < 2; ++i)
-    {
-        shipTypes_[i].setSelected(i == static_cast<int>(shipType_));
-        shipTypes_[i].setVisible(actions.tradeAndBuild && view_ == View::Ships);
-    }
     buildPort_.setVisible(selectingSpaceports(lobby) && portRejection(lobby).empty());
-    build_.setVisible(view_ == View::Ships && buildRejection(lobby).empty());
-    build_.setText(lobby.placementPending() ? "Waiting for host..." : "Confirm Build Ship");
     if (feedbackRequest_ && !lobby.placementPending())
     {
         if (!lobby.placementError().empty()) feedback_ = "Rejected: " + lobby.placementError();
@@ -214,7 +207,7 @@ void TurnPanel::update(const LanLobby& lobby)
     updateFriendship(lobby);
     updateEncounter(lobby);
     // A concrete confirmation takes visual precedence over ending the phase.
-    action_.setPrimary(!trade_.isVisible() && !build_.isVisible() && !buildPort_.isVisible()
+    action_.setPrimary(!trade_.isVisible() && !selectingShips(lobby) && !buildPort_.isVisible()
         && !confirmMove_.isVisible() && !found_.isVisible() && !sendOffer_.isVisible() && !showingResponses(lobby));
 }
 void TurnPanel::handleEvent(const SDL_Event& event, LanLobby& lobby)
@@ -328,7 +321,6 @@ ResourceHand TurnPanel::emphasizedResources(const LanLobby& lobby) const
     if (actions.encounter) return encounterPayment_;
     if (actions.relief && selectedRelief_) result[static_cast<int>(*selectedRelief_)] = 1;
     if (friendshipPanel(lobby)) return result;
-    if (actions.tradeAndBuild && view_ == View::Ships) return shipConstructionCost(shipType_);
     if (actions.tradeAndBuild && view_ == View::Spaceports) return spaceportCost;
     if (drafting())
         return lobby.turn()->pendingTrade() && lobby.turn()->pendingTrade()->active != lobby.localPlayerId()
@@ -414,7 +406,7 @@ void TurnPanel::cancelPresses()
     for (auto* button : {&clearTrade_, &shipsButton_, &portsButton_, &sendOffer_, &editOffer_, &closeOffer_}) button->handleEvent(lost);
     for (auto& button : responses_) button.handleEvent(lost);
     action_.handleEvent(lost); trade_.handleEvent(lost);
-    build_.handleEvent(lost); buildPort_.handleEvent(lost);
+    buildPort_.handleEvent(lost);
     confirmMove_.handleEvent(lost);
     found_.handleEvent(lost); stop_.handleEvent(lost);
     reportButton_.handleEvent(lost);
@@ -423,7 +415,7 @@ void TurnPanel::cancelPresses()
     shipPicker_.clearHover(); portPicker_.clearHover();
     pressedFlightNode_.reset();
     for (auto& row : targets_) row.action.handleEvent(lost);
-    for (auto* buttons : {&minus_, &plus_, &offers_, &requests_, &upgrades_, &shipTypes_})
+    for (auto* buttons : {&minus_, &plus_, &offers_, &requests_, &upgrades_})
         for (auto& button : *buttons) button.handleEvent(lost);
 }
 bool TurnPanel::canTransact(const LanLobby& lobby) const
@@ -518,15 +510,17 @@ bool TurnPanel::selectingShips(const LanLobby& lobby) const
 {
     return !cardsView_ && context(lobby).tradeAndBuild && view_ == View::Ships;
 }
-std::string TurnPanel::buildRejection(const LanLobby& lobby) const
+std::string TurnPanel::shipHint(const LanLobby& lobby) const
 {
-    if (lobby.placementPending()) return "Waiting for host...";
-    if (!canTransact(lobby)) return "Wait for your Trade & Build opportunity.";
-    const auto& state = *lobby.colonyDraft(); const int local = lobby.localPlayerId();
-    if (const auto stock = shipStockRejection(shipType_, state.boardState(), local); !stock.empty()) return stock;
-    if (state.constructionSites(local).empty()) return "No open launch sites at your spaceports.";
-    if (!shipPicker_.selected()) return "Select a highlighted launch site.";
-    return state.constructionRejection(local, {shipType_, *shipPicker_.selected()}, *state.privateHand(local));
+    const auto& state = *lobby.colonyDraft();
+    const int local = lobby.localPlayerId();
+    const auto sites = state.constructionSites(local);
+    if (sites.empty()) return "No open launch sites at your spaceports.";
+    for (auto site : sites)
+        if (LocalActionContext::canLaunch(state,local,site)) return "Select a highlighted launch site";
+    const auto colony = LocalActionContext::shipRejection(state,local,ShipType::Colony,sites.front());
+    const auto trade = LocalActionContext::shipRejection(state,local,ShipType::Trade,sites.front());
+    return colony==trade ? colony : colony+"   /   "+trade;
 }
 void TurnPanel::handleBoardEvent(const SDL_Event& event, const LanLobby& lobby, const board::BoardTopology& topology,
     const BoardRenderer& camera, SDL_FRect viewport)
@@ -536,27 +530,26 @@ void TurnPanel::handleBoardEvent(const SDL_Event& event, const LanLobby& lobby, 
     if (selectingSpaceports(lobby)) portPicker_.handleEvent(event, topology, camera, viewport);
     if (selectingShips(lobby) && !lobby.placementPending()) shipPicker_.handleEvent(event,topology,camera,viewport);
 }
-void TurnPanel::renderConstructionSites(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport) const
+void TurnPanel::renderConstructionSites(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport, double seconds) const
 {
-    if (choosingShip(lobby)) { highlightShips(renderer,lobby,camera,viewport); return; }
-    if (selectingFlight(lobby)) { renderRoute(renderer, lobby, camera, viewport); return; }
+    if (choosingShip(lobby)) { highlightShips(renderer,lobby,camera,viewport,seconds); return; }
+    if (selectingFlight(lobby)) { renderRoute(renderer, lobby, camera, viewport,seconds); return; }
     const bool ports = selectingSpaceports(lobby);
     if (!ports && !selectingShips(lobby)) return;
     ui::Clip clip(renderer,viewport);
-    const auto mark = [&](board::VertexCoord node, float radius, SDL_Color color) {
-        const auto p = camera.toScreen(BoardRenderer::world(node),viewport);
-        const SDL_FRect rect{static_cast<float>(p.x)-radius,static_cast<float>(p.y)-radius,2*radius,2*radius};
-        SDL_SetRenderDrawColor(renderer,color.r,color.g,color.b,color.a); SDL_RenderRect(renderer,&rect);
-    };
     const auto& state = *lobby.colonyDraft();
+    const auto& picker = ports ? portPicker_ : shipPicker_;
+    const int local = lobby.localPlayerId();
+    const auto point = [&](board::VertexCoord node) { return camera.toScreen(BoardRenderer::world(node),viewport); };
     if (ports)
     {
         for (const auto& [node, settlement] : state.boardState().settlements())
-            if (spaceportPurchaseRejection({node}, lobby.localPlayerId(), state.boardState(), spaceportCost).empty())
-                mark(node,11,{97,221,163,255});
+            if (node != picker.selected() && spaceportPurchaseRejection({node},local,state.boardState(),*state.privateHand(local)).empty())
+                BoardPresentation::marker(renderer,point(node),12,seconds);
     }
-    else for (auto node : state.constructionSites(lobby.localPlayerId())) mark(node,9,{97,221,163,255});
-    const auto& picker = ports ? portPicker_ : shipPicker_;
-    if (picker.hovered()) mark(*picker.hovered(),12,{255,255,255,255});
-    if (picker.selected()) mark(*picker.selected(),14,{255,210,65,255});
+    else for (auto node : state.constructionSites(local))
+        if (node != picker.selected() && LocalActionContext::canLaunch(state,local,node))
+            BoardPresentation::marker(renderer,point(node),9,seconds);
+    if (picker.hovered()) BoardPresentation::outline(renderer,point(*picker.hovered()),12,ui::ink);
+    if (picker.selected()) BoardPresentation::outline(renderer,point(*picker.selected()),15,ui::gold);
 }

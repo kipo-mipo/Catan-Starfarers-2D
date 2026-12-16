@@ -19,6 +19,10 @@ struct BoardPresentation
     std::uint64_t highlightRevision = 0;
     const BoardState* state = nullptr;
     double seconds = 0; // Cosmetic clock, independent of authoritative revisions.
+    int inspectingPlayer = 0;
+    static float markerRadius(float base, double seconds);
+    static void marker(SDL_Renderer*, BoardPoint, float base, double seconds);
+    static void outline(SDL_Renderer*, BoardPoint, float radius, SDL_Color);
     static double advance(double time, float delta)
     {
         if (!std::isfinite(delta) || delta <= 0) return time;

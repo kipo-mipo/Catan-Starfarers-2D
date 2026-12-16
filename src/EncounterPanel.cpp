@@ -192,18 +192,18 @@ void TurnPanel::encounterShipsAt(board::VertexCoord node,const StartingColonyDra
     }
 }
 
-void TurnPanel::highlightShips(SDL_Renderer* r,const LanLobby& lobby,const BoardRenderer& camera,SDL_FRect viewport) const
+void TurnPanel::highlightShips(SDL_Renderer* r,const LanLobby& lobby,const BoardRenderer& camera,SDL_FRect viewport, double seconds) const
 {
     if (!context(lobby).encounter) return;
     ui::Clip clip(r,viewport);
     const auto& state=*lobby.colonyDraft();
+    const auto* selected=encounterSelection_ ? state.boardState().findShip(*encounterSelection_) : nullptr;
     for (const auto& [id,label] : lobby.turn()->encounterChoices(state))
     {
         const auto* ship=state.boardState().findShip(id);
         if (!ship) continue;
         const auto p=camera.toScreen(BoardRenderer::world(ship->position),viewport);
-        const bool selected=encounterSelection_==id;
-        for (float d=14;d<(selected?18:16);++d)
-            ui::border(r,{float(p.x)-d,float(p.y)-d,2*d,2*d},selected?ui::gold:ui::cyan);
+        if (selected && selected->position==ship->position) BoardPresentation::outline(r,p,17,ui::gold);
+        else BoardPresentation::marker(r,p,15,seconds);
     }
 }

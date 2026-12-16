@@ -219,6 +219,20 @@ struct GameBoardIntegrationTest
                 };
                 const auto node = sites[turn];
                 const auto point = actor.boardRenderer.toScreen(BoardRenderer::world(node), actor.layout.board);
+                if (preview && turn==0)
+                {
+                    for (double seconds : {0.,.8})
+                    {
+                        actor.planetSeconds=seconds;
+                        actor.render();
+                        auto* image=SDL_RenderReadPixels(actor.renderer,nullptr);
+                        const auto suffix=seconds==0 ? "-markers-min.png" : "-markers-max.png";
+                        check(image && SDL_SavePNG(image,(std::string(preview)+suffix).c_str()),"Capture legal marker phase");
+                        SDL_DestroySurface(image);
+                        check(BoardNodePicker::pick(actor.matchBoard.data()->topology,actor.boardRenderer,actor.layout.board,point)==node
+                              && actor.lobby.colonyDraft()->completedPlacements()==0,"Fixed pick center and unchanged state");
+                    }
+                }
                 clickActor(point);
                 check(actor.colonyPanel.picker().selected() == node, "Actual node click selects stable coordinate");
                 check(actor.lobby.colonyDraft()->completedPlacements() == turn, "Selecting does not place");
@@ -332,22 +346,50 @@ struct GameBoardIntegrationTest
                 Game& actor = id == game.lobby.localPlayerId() ? game : otherGame;
                 const auto node = actor.lobby.colonyDraft()->legalLaunchSites(id).front();
                 const auto revision = actor.lobby.colonyDraft()->revision();
-                clickView(actor, dockPoint(actor,turn == 0 ? actor.colonyPanel.colonyShipButton_ : actor.colonyPanel.tradeShipButton_));
                 clickView(actor, actor.boardRenderer.toScreen(BoardRenderer::world(node), actor.layout.board));
                 check(actor.colonyPanel.picker().selected() == node && actor.lobby.colonyDraft()->revision() == revision,
-                    "Ship node and type selection do not auto-deploy");
-                actor.render();
+                    "Ship node selection does not auto-deploy");
+                check(actor.shipActions && !actor.confirmation && actor.shipActions->node==node &&
+                    actor.shipActions->colony.button.isVisible() && actor.shipActions->trade.button.isVisible(),
+                    "Two contextual actions replace the starting confirmation");
+                check(!(id==game.lobby.localPlayerId()?otherGame:game).shipActions,"Waiting player cannot deploy");
+                const auto mouse=[&](SDL_EventType type,SDL_FPoint p) {
+                    SDL_Event event{}; event.type=type; event.button.button=SDL_BUTTON_LEFT;
+                    event.button.x=p.x; event.button.y=p.y;
+                    actor.handleMatchEvent(event);
+                };
+                mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,actor.shipActions->colony.button.center());
+                mouse(SDL_EVENT_MOUSE_BUTTON_UP,actor.shipActions->trade.button.center());
+                check(!actor.lobby.placementPending() && actor.lobby.colonyDraft()->revision()==revision,
+                      "Press and release on different ship types cancel");
+                const auto start=actor.shipActions->trade.button.center();
+                mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,start);
+                actor.boardRenderer.transform({0,0},{-2000,0},1,actor.layout.board);
+                actor.syncConfirmation();
+                check(!actor.shipActions,"Off-screen actions disappear");
+                actor.boardRenderer.fit(actor.matchBoard.data()->topology,actor.layout.board);
+                actor.syncConfirmation();
+                mouse(SDL_EVENT_MOUSE_BUTTON_UP,start);
+                check(actor.shipActions && !actor.lobby.placementPending() && actor.lobby.colonyDraft()->revision()==revision,
+                      "Returning to the node cannot restore a canceled press");
                 if (preview && turn == 0)
                 {
+                    actor.boardRenderer.transform(actor.target,{560,380},2,actor.layout.board);
+                    actor.render();
+                    check(actor.shipActions && actor.shipActions->bounds.y+actor.shipActions->bounds.h<actor.target.y,
+                          "Ship choices follow camera above the node");
                     SDL_Surface* frame = SDL_RenderReadPixels(actor.renderer, nullptr);
                     check(frame && SDL_SavePNG(frame, (std::string(preview) + "-ship-selection.png").c_str()), "Save ship selection UI");
                     SDL_DestroySurface(frame);
                 }
-                clickView(actor, dockPoint(actor,actor.colonyPanel.placeButton_));
+                const auto action=dockPoint(actor,turn==0 ? actor.shipActions->colony.button : actor.shipActions->trade.button);
+                clickView(actor,action);
+                check(!actor.shipActions,"Both actions disappear on submission");
                 if (actor.lobby.state() == LanLobby::State::Joined)
                     check(actor.lobby.placementPending() && actor.lobby.colonyDraft()->boardState().shipCount(id) == 0,
                         "Client ship stays absent pending host approval");
-                clickView(actor, dockPoint(actor,actor.colonyPanel.placeButton_));
+                clickView(actor,action);
+                actor.boardRenderer.fit(actor.matchBoard.data()->topology,actor.layout.board);
                 pump([&] { return game.lobby.colonyDraft()->revision() == revision + 1 && peer.colonyDraft()->revision() == revision + 1; });
                 check(!actor.colonyPanel.picker().selected(), "Accepted ship clears selection");
                 const auto* ship = actor.lobby.colonyDraft()->boardState().shipAt(node);
@@ -574,7 +616,7 @@ struct GameBoardIntegrationTest
             }
             check(game.lobby.turn()->phase()==TurnPhase::TradeAndBuild,"Production finishes in Game UI");
             check(!waiting.turnPanel.action_.isVisible() && !waiting.turnPanel.trade_.isVisible()
-                && !waiting.turnPanel.build_.isVisible(), "Waiting player has no Trade & Build actions");
+                && !waiting.shipActions, "Waiting player has no Trade & Build actions");
             const int id = actor.lobby.localPlayerId();
             const auto report = actor.lobby.turn()->report();
             if (round == 1)
@@ -701,8 +743,7 @@ struct GameBoardIntegrationTest
                 std::cerr<<"Ship selection failed in round "<<round<<" popup "<<int(actor.popup)<<" view "<<int(actor.turnPanel.view_)<<" pending "<<actor.lobby.placementPending()<<"\n";
             check(actor.turnPanel.selectingShips(actor.lobby),"Build Ship activates board selection");
             const auto beforeSelect=actor.lobby.colonyDraft()->revision();
-            clickDock(actor,actor.turnPanel.build_);
-            check(actor.lobby.colonyDraft()->revision()==beforeSelect,"No-node confirmation disabled");
+            check(!actor.shipActions && actor.lobby.colonyDraft()->revision()==beforeSelect,"No-node confirmation disabled");
             const auto launchSites=actor.lobby.colonyDraft()->constructionSites(id);
             if (!launchSites.empty())
             {
@@ -729,7 +770,7 @@ struct GameBoardIntegrationTest
                 check(actor.lobby.colonyDraft()->revision()==beforeSelect,"Selecting construction node alone never purchases");
                 for (auto type : {ShipType::Trade,ShipType::Colony})
                 {
-                    clickDock(actor,actor.turnPanel.shipTypes_[static_cast<int>(type)]);
+                    const auto hand=*actor.lobby.colonyDraft()->privateHand(id);
                     const auto before=actor.lobby.colonyDraft()->revision();
                     const bool allowed=actor.lobby.colonyDraft()->constructionRejection(id,{type,node},*actor.lobby.colonyDraft()->privateHand(id)).empty();
                     if (preview && uiShips==0)
@@ -737,13 +778,21 @@ struct GameBoardIntegrationTest
                         actor.render(); auto* frame=SDL_RenderReadPixels(actor.renderer,nullptr);
                         check(frame && SDL_SavePNG(frame,(std::string(preview)+"-ships.png").c_str()),"Save ship selection UI"); SDL_DestroySurface(frame);
                     }
-                    check(actor.turnPanel.build_.isVisible()==allowed,"Only affordable construction gets an anchor");
-                    if(allowed) clickDock(actor,actor.turnPanel.build_);
+                    const auto* action=actor.shipActions ? (type==ShipType::Colony ? &actor.shipActions->colony : &actor.shipActions->trade) : nullptr;
+                    check((action && action->button.isVisible())==allowed,"Only affordable construction gets an action");
+                    if (!action) continue;
+                    const auto center=action->button.center();
+                    if (actor.shipActions->trade.button.isVisible()!=actor.shipActions->colony.button.isVisible())
+                        savePanel(actor,"-one-ship");
+                    clickAcrossFrames(actor,center.x,center.y);
                     if (!allowed) { check(actor.lobby.colonyDraft()->revision()==before && !actor.lobby.placementPending(),"Illegal or unaffordable ship confirmation disabled"); continue; }
-                    if(actor.lobby.state()==LanLobby::State::Joined) clickDock(actor,actor.turnPanel.build_);
+                    check(!actor.shipActions,"No extra build confirmation or pending choices");
+                    if(actor.lobby.state()==LanLobby::State::Joined) clickAcrossFrames(actor,center.x,center.y);
                     pump([&] { return game.lobby.colonyDraft()->revision()==before+1 && peer.colonyDraft()->revision()==before+1; });
                     check(actor.lobby.colonyDraft()->boardState().shipAt(node)->type==type,"Selected ship type rendered from authoritative board");
-                    clickDock(actor,actor.turnPanel.build_);
+                    const auto cost=shipConstructionCost(type);
+                    for (int i=0;i<5;++i) check(actor.lobby.colonyDraft()->privateHand(id)->at(i)==hand[i]-cost[i],"Exact construction cost paid once");
+                    clickAcrossFrames(actor,center.x,center.y);
                     check(actor.lobby.colonyDraft()->revision()==before+1 && !actor.lobby.placementPending(),"Accepted build clears selection");
                     ++uiShips; frozenPieces=actor.lobby.colonyDraft()->boardState();
                     if(preview)
@@ -837,7 +886,7 @@ struct GameBoardIntegrationTest
             }
             clickDock(actor,actor.turnPanel.action_);
             pump([&] { return game.lobby.turn()->phase()==TurnPhase::Flight && peer.turn()->phase()==TurnPhase::Flight; });
-            check(!actor.turnPanel.trade_.isVisible() && !actor.turnPanel.build_.isVisible()
+            check(!actor.turnPanel.trade_.isVisible() && !actor.shipActions
                 && !waiting.turnPanel.action_.isVisible() && !waiting.turnPanel.confirmMove_.isVisible()
                 && !waiting.turnPanel.found_.isVisible(), "Phase transition hides old actions on both Game instances");
             game.lobby.update(.3f);
@@ -1276,7 +1325,8 @@ struct GameBoardIntegrationTest
                 const auto launch=peer.colonyDraft()->launchGeometry().at(node).front();
                 const auto p=actor.boardRenderer.toScreen(BoardRenderer::world(launch),actor.layout.board);
                 clickAcrossFrames(actor,static_cast<float>(p.x),static_cast<float>(p.y));
-                clickDock(actor,actor.turnPanel.build_);
+                check(actor.shipActions && actor.shipActions->colony.button.isVisible(),"Colony ship available at new spaceport");
+                clickDock(actor,actor.shipActions->colony.button);
                 pump([&]{return game.lobby.colonyDraft()->revision()==revision+2 && peer.colonyDraft()->revision()==revision+2;});
                 check(peer.colonyDraft()->boardState().shipAt(launch) && game.lobby.colonyDraft()->boardState()==peer.colonyDraft()->boardState(),
                     "Immediate ship purchase at paid Spaceport");

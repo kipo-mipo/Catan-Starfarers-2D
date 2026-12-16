@@ -50,16 +50,36 @@ private:
     Button doneButton{{80,418,480,52},"Done"};
     double menuSeconds=0;
     void layoutMatch();
-    enum class Popup { None, Menu, History, Report, Cards, Build, Trade, Decision };
+    enum class Popup { None, Menu, History, Report, Production, Cards, Build, Trade, Decision };
     Popup popup = Popup::None;
     void setPopup(Popup);
+    // A single confirmation or a pair of typed actions share one projected target.
     Button* confirmation = nullptr;
+    struct ShipAction
+    {
+        ShipType type;
+        Button button{{},""};
+        std::string rejection;
+    };
+    struct ShipActions
+    {
+        board::VertexCoord node;
+        bool paid;
+        std::uint64_t revision;
+        SDL_FRect bounds{};
+        ShipAction colony{ShipType::Colony}, trade{ShipType::Trade};
+    };
+    std::optional<ShipActions> shipActions;
+    void syncShipActions();
+    void renderShipActions() const;
+    void chooseShip(ShipType);
     SDL_FPoint target{};
     void syncConfirmation();
     void confirmSelection();
     void syncControls();
     void renderControls();
     Button menuButton{{},"Menu"}, historyButton{{},"History"}, closeButton{{},"Close"};
+    Button viewBoard{{},"View Board"}, returnToCards{{},"Return to Card Selection"}, productionButton{{},"Production"};
     Button buildButton{{},"Build / Upgrade"}, offerButton{{},"Trade"};
     std::uint64_t inputRevision = 0;
     void handleMatchEvent(const SDL_Event&);

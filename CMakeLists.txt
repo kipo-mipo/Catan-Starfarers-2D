@@ -9,6 +9,11 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Use the static MSVC runtime for Release, including SDL and all game libraries.
+if(WIN32 AND MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>$<$<NOT:$<CONFIG:Release>>:DLL>")
+endif()
+
 # Keep SDL inside the project and build it with us.
 if(ANDROID)
     set(SDL_SHARED ON CACHE BOOL "" FORCE)
@@ -62,6 +67,7 @@ target_link_libraries(MatchUI PUBLIC SDL3::SDL3)
 
 add_library(GameUI STATIC
     src/Game.cpp src/GameAssets.cpp src/PointerInput.cpp src/GameHUD.cpp src/Menu.cpp
+    src/BoardActions.cpp
     src/GameOverPanel.cpp
     src/Button.cpp
     src/Slider.cpp
@@ -97,6 +103,17 @@ target_link_libraries(GameUI PUBLIC MatchUI
     BoardCore
 )
 set_property(TARGET MyGame PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+if(WIN32 AND MSVC AND NOT BUILD_SHARED_LIBS)
+    add_custom_target(package_windows
+        COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dgame=$<TARGET_FILE:MyGame>"
+                "-Dassets=${game_assets};assets/fonts/OFL.txt"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PackageWindows.cmake"
+        DEPENDS MyGame
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        VERBATIM
+    )
+endif()
 
 # Helpful compiler warnings.
 if(MSVC)

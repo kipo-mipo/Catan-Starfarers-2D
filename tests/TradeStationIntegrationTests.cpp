@@ -274,13 +274,75 @@ struct GameBoardIntegrationTest
                         check(!waiting.turnPanel.context(waiting.lobby).friendshipChoice,"Waiting player cannot claim");
                         check(!game.turnPanel.action_.isVisible(),"Cannot finish Flight before choosing");
                         const auto choiceRevision=game.lobby.colonyDraft()->revision();
+                        game.turnPanel.selectedCard_=static_cast<FriendshipCardId>(99);
+                        game.update(0);
+                        check(!game.turnPanel.selectedCard_ && !game.turnPanel.confirmCard_.isVisible(),"Unavailable card invalidated");
                         clickDock(game,game.turnPanel.cardOptions_[0]);
                         check(game.lobby.colonyDraft()->revision()==choiceRevision && game.turnPanel.confirmCard_.isVisible(),"Selection is local until confirmed");
                         game.render(); auto* previewImage=SDL_RenderReadPixels(game.renderer,nullptr);
                         check(previewImage && SDL_SavePNG(previewImage,(preview.string()+"-friendship.png").c_str()),"Save card choice screenshot"); SDL_DestroySurface(previewImage);
+                        const auto chosen=game.turnPanel.selectedCard_;
+                        const auto finger=[&](SDL_EventType type,SDL_FPoint p,SDL_FingerID id=1) {
+                            SDL_TouchFingerEvent e{};
+                            e.type=type; e.fingerID=id; e.x=p.x; e.y=p.y;
+                            game.handleFinger(e);
+                        };
+                        for (bool mobile : {false,true})
+                        {
+                            game.mobile=mobile;
+                            SDL_SetWindowSize(game.window,mobile?900:1280,mobile?480:720);
+                            game.handleEvents();
+                            game.update(0);
+                            const auto press=[&](const Button& button) {
+                                const auto p=button.center();
+                                if (!mobile) click(game,p.x,p.y);
+                                else { finger(SDL_EVENT_FINGER_DOWN,p); finger(SDL_EVENT_FINGER_UP,p); }
+                                game.update(.016f);
+                            };
+                            const auto save=[&](const char* suffix) {
+                                game.render();
+                                auto* frame=SDL_RenderReadPixels(game.renderer,nullptr);
+                                const auto file=preview.string()+(mobile?"-mobile":"")+suffix+".png";
+                                check(frame && SDL_SavePNG(frame,file.c_str()),"Save inspection screenshot");
+                                SDL_DestroySurface(frame);
+                            };
+                            save("-friendship");
+                            press(game.viewBoard);
+                            game.update(.25f);
+                            check(game.popup==Game::Popup::None && game.returnToCards.isVisible() &&
+                                game.turnPanel.inspectingBoard_ && !game.turnPanel.selectingFlight(game.lobby) &&
+                                !game.buildButton.isVisible() && !game.offerButton.isVisible() && !game.confirmation &&
+                                game.lobby.turn()->pendingFriendship(*game.lobby.colonyDraft()),"Inspection preserves mandatory choice");
+                            save("-inspection");
+                            const auto before=game.boardRenderer.toScreen({},game.layout.board);
+                            finger(SDL_EVENT_FINGER_DOWN,{200,180});
+                            finger(SDL_EVENT_FINGER_MOTION,{240,190});
+                            check(game.boardRenderer.toScreen({},game.layout.board).x>before.x,"Pan while inspecting");
+                            finger(SDL_EVENT_FINGER_DOWN,{400,190},2);
+                            finger(SDL_EVENT_FINGER_MOTION,{520,190},2);
+                            finger(SDL_EVENT_FINGER_UP,{520,190},2);
+                            finger(SDL_EVENT_FINGER_UP,{240,190});
+                            check(!game.boardRenderer.fitted(),"Pinch while inspecting");
+                            press(game.fitButton);
+                            check(game.boardRenderer.fitted(),"Fit while inspecting");
+                            press(game.productionButton);
+                            check(game.popup==Game::Popup::Production,"Open local production overview");
+                            save("-production");
+                            press(game.closeButton);
+                            press(game.returnToCards);
+                            check(game.popup==Game::Popup::Decision && !game.turnPanel.inspectingBoard_ &&
+                                game.turnPanel.selectedCard_==chosen && game.turnPanel.confirmCard_.isVisible() &&
+                                game.lobby.colonyDraft()->revision()==choiceRevision && !game.lobby.placementPending(),
+                                "Inspection restores selection without sending actions");
+                        }
+                        game.mobile=false;
+                        SDL_SetWindowSize(game.window,1280,720);
+                        game.handleEvents(); game.update(0);
                         clickDock(game,game.turnPanel.confirmCard_);
                         pump([&]{return host.lobby.colonyDraft()->revision()==choiceRevision+1 && client.lobby.colonyDraft()->revision()==choiceRevision+1;});
                         check(host.lobby.colonyDraft()->boardState()==client.lobby.colonyDraft()->boardState(),"Physical card claim synchronized");
+                        check(!game.turnPanel.pendingCard_ && !game.turnPanel.selectedCard_ && !game.turnPanel.inspectingBoard_,
+                              "Claim clears all inspection state");
                         check(!game.lobby.turn()->pendingFriendship(*game.lobby.colonyDraft()),"Card choice releases Flight");
                         check(game.turnPanel.feedback_.find("Claimed:")!=std::string::npos,"Accepted card choice replaces pending feedback");
                         clickDock(game,game.turnPanel.cardsButton_);

@@ -1,5 +1,19 @@
 # Catan Starfarers 2D
 
+## Portable Windows Release
+
+From the project root in PowerShell or Command Prompt, run this with CMake
+and the Visual Studio C++ build tools installed and SDL3 in `external/SDL`.
+
+```bat
+cmd /c "cmake -S . -B build && cmake --build build --config Release --target package_windows --parallel 8"
+```
+
+Each run replaces `dist/Windows/`. Copy the entire folder to another Windows PC
+of the same architecture and launch `MyGame.exe`. Keep `assets/` beside it.
+SDL3 and the MSVC runtime are linked statically, so the other PC needs neither
+Visual Studio nor the source tree.
+
 ## Playing and testing the interface
 
 Choose **Edit profile** for your name and color. **Play LAN Multiplayer** starts

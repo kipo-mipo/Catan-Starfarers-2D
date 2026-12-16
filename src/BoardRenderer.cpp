@@ -107,6 +107,24 @@ BoardPoint BoardRenderer::toWorld(BoardPoint p, SDL_FRect viewport) const
             center_.y + (p.y - viewport.y - viewport.h / 2) / scale_};
 }
 
+float BoardPresentation::markerRadius(float base, double seconds)
+{
+    // 75 complete cycles per two-minute clock wrap.
+    return base * static_cast<float>(1.05 - .20 * std::cos(seconds * 6.283185307179586 / 1.6));
+}
+
+void BoardPresentation::outline(SDL_Renderer* renderer, BoardPoint center, float radius, SDL_Color tint)
+{
+    color(renderer, tint);
+    ring(renderer, point(center), radius);
+    ring(renderer, point(center), radius + 1);
+}
+
+void BoardPresentation::marker(SDL_Renderer* renderer, BoardPoint center, float base, double seconds)
+{
+    outline(renderer, center, markerRadius(base, seconds), {97,221,163,255});
+}
+
 void BoardRenderer::reset()
 {
     center_ = {};
@@ -275,6 +293,18 @@ void BoardRenderer::render(SDL_Renderer* renderer, const board::BoardDefinition&
                 const auto* liberated = presentation.state ? presentation.state->liberation(planet.hex) : nullptr;
                 const bool ice = !liberated && std::holds_alternative<IcePlanetDisc>(planet.disc.content);
                 const bool pirate = !liberated && std::holds_alternative<PirateBaseDisc>(planet.disc.content);
+                if (presentation.inspectingPlayer && presentation.state && !ice && !pirate)
+                {
+                    for (auto node : board::corners(planet.hex))
+                    {
+                        const auto& settlements = presentation.state->settlements();
+                        const auto settlement = settlements.find(node);
+                        if (settlement==settlements.end() || settlement->second.ownerPlayerId!=presentation.inspectingPlayer) continue;
+                        color(renderer,ui::gold);
+                        ring(renderer,position,radius+2);
+                        break;
+                    }
+                }
                 if (ice || pirate)
                 {
                     circle(renderer, position, radius * 0.8f, ice ? SDL_Color{115, 200, 235, 255} : SDL_Color{105, 25, 40, 255});

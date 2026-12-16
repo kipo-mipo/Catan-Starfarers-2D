@@ -136,12 +136,13 @@ void GameHUD::history(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lob
         box(r,{x,y,666,82});
         text(r,{x+16,y+5,464,30},(u.sourcePlayer ? name(lobby,u.sourcePlayer)+" " : "")+u.cause,20);
         text(r,{x+482,y+5,168,30},"Hand   "+to_string(u.before)+"  to  "+to_string(u.after)+" cards",18,muted,Align::Right);
-        float left=x+12;
+        text(r,{x+16,y+35,62,42},u.delta == ResourceHand{} ? "Net 0" : "Net",18,muted);
+        float left=x+80;
         for (int k=0;k<5;++k) if (const int n=u.delta[k])
         {
             art::resource(r,k,{left,y+35,42,42});
             text(r,{left+48,y+35,70,42},(n>0?"+":"")+to_string(n),22,n>0?cyan:SDL_Color{255,156,136,255});
-            left+=118;
+            left+=110;
         }
     }
     scrollbar(r,l.receipts,resourceIndex,l.receiptRows,int(updates.size()));
@@ -208,7 +209,7 @@ void GameHUD::resourceCard(SDL_Renderer* r, SDL_FRect b, int i, int count, bool 
 }
 
 void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby,
-    const MatchStateObserver& observer, const LocalActionContext& actions, const ResourceHand& emphasized, bool drafting) const
+    const MatchStateObserver& observer, const LocalActionContext& actions, const ResourceHand& emphasized, bool drafting, SDL_FRect anchor) const
 {
     const auto& state = *lobby.colonyDraft();
     const auto roster = lobby.roster();
@@ -216,10 +217,14 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
     heading(r,l,lobby,actions);
     if (completed > 0)
     {
-        const SDL_FRect notice{(l.board.w-400)/2,l.board.y+8,400,32};
+        SDL_FRect notice{(l.board.w-400)/2,l.board.y+8,400,32};
+        if (SDL_HasRectIntersectionFloat(&notice,&anchor)) notice.y=l.hand.y-notice.h-8;
         box(r,notice,panel,cyan);
         text(r,{notice.x+12,notice.y,notice.w-24,notice.h},tradeNotice,18,cyan,Align::Center);
     }
+    // Keep the previous hand only for pulse timing. Draw from the same
+    // committed recipient snapshot as the roster and supply.
+    const auto* currentHand = state.privateHand(lobby.localPlayerId());
     fill(r,l.hand,navy);
     for (int i=0;i<5;++i)
     {
@@ -227,7 +232,7 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
         const SDL_Color accent=art::resources[i];
         const bool hover=pointer && SDL_PointInRectFloat(&*pointer,&b);
         const bool selected=emphasized[i]!=0;
-        resourceCard(r,b,i,hand ? (*hand)[i] : -1,hover,selected,pulse[i],drafting ? emphasized[i] : 0,
+        resourceCard(r,b,i,currentHand ? (*currentHand)[i] : -1,hover,selected,pulse[i],drafting ? emphasized[i] : 0,
             l.mobile && lobby.turn() ? lobby.turn()->supply()[i] : -1);
         if (hover)
         {

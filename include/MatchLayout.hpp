@@ -134,6 +134,14 @@ struct MatchLayout
         }
         return button;
     }
+    SDL_FRect shipAnchor(SDL_FPoint node, bool paid) const
+    {
+        const float w=paid ? 394.f : 338.f;
+        const float h=paid ? 90.f : 66.f;
+        const float above=node.y-22-h;
+        return {std::clamp(node.x-w/2,board.x+5,board.x+board.w-w-5),
+                above<board.y+5 ? node.y+22 : above,w,h};
+    }
     SDL_FRect card(int index) const { return slot(hand, index, 5); }
     SDL_FRect player(int index, int count) const { return slot(players, index, count); }
     SDL_FPoint toScreen(SDL_FPoint p) const { return {content.x + p.x, content.y + p.y-scroll}; }

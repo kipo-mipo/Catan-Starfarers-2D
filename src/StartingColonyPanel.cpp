@@ -4,24 +4,7 @@
 #include "SpaceArt.hpp"
 #include "LocalActionContext.hpp"
 #include <algorithm>
-#include <array>
-#include <cmath>
 
-namespace
-{
-void ring(SDL_Renderer* renderer, BoardPoint center, float radius, SDL_Color color)
-{
-    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-    std::array<SDL_FPoint, 25> points;
-    for (int i = 0; i <= 24; ++i)
-    {
-        const double angle = i * 6.283185307179586 / 24;
-        points[i] = {static_cast<float>(center.x + radius * std::cos(angle)),
-                     static_cast<float>(center.y + radius * std::sin(angle))};
-    }
-    SDL_RenderLines(renderer, points.data(), static_cast<int>(points.size()));
-}
-}
 std::string StartingColonyPanel::selectionRejection(const LanLobby& lobby) const
 {
     if (!lobby.colonyDraft()) return "Setup is unavailable.";
@@ -33,7 +16,6 @@ std::string StartingColonyPanel::selectionRejection(const LanLobby& lobby) const
     {
     case MatchSetupPhase::StartingColonies: return draft.rejection(id, *picker_.selected());
     case MatchSetupPhase::StartingSpaceports: return draft.spaceportRejection(id, *picker_.selected());
-    case MatchSetupPhase::StartingShips: return draft.shipRejection(id, shipType_, *picker_.selected());
     default: return "Board selection is for inspection only.";
     }
 }
@@ -65,6 +47,7 @@ void StartingColonyPanel::update(const LanLobby& lobby)
     if (revision_ != draft.revision())
     {
         cancelPresses();
+        if (draft.phase()==MatchSetupPhase::StartingShips) picker_.clearSelection();
         revision_ = draft.revision();
     }
     if (submitted_)
@@ -78,11 +61,7 @@ void StartingColonyPanel::update(const LanLobby& lobby)
     placeButton_.setVisible(actions.setupPlacement && canConfirm(lobby));
     placeButton_.setText(lobby.placementPending() ? "Waiting for host..."
         : draft.phase() == MatchSetupPhase::StartingSpaceports ? "Upgrade to Spaceport"
-        : draft.phase() == MatchSetupPhase::StartingShips ? "Deploy Starting Ship" : "Place Colony");
-    colonyShipButton_.setSelected(shipType_ == ShipType::Colony);
-    tradeShipButton_.setSelected(shipType_ == ShipType::Trade);
-    colonyShipButton_.setVisible(actions.setupShips && shipStockRejection(ShipType::Colony, draft.boardState(), lobby.localPlayerId()).empty());
-    tradeShipButton_.setVisible(actions.setupShips && shipStockRejection(ShipType::Trade, draft.boardState(), lobby.localPlayerId()).empty());
+        : "Place Colony");
     for (int type = 0; type < 3; ++type)
     {
         bonusButtons_[type].setText("Choose");
@@ -93,7 +72,7 @@ void StartingColonyPanel::update(const LanLobby& lobby)
 }
 void StartingColonyPanel::reset()
 {
-    picker_.reset(); submitted_.reset(); shipType_ = ShipType::Colony;
+    picker_.reset(); submitted_.reset();
     placeButton_.setPrimary();
     revision_ = 0;
     cancelPresses();
@@ -102,7 +81,7 @@ void StartingColonyPanel::cancelPresses()
 {
     picker_.clearHover();
     SDL_Event lost{}; lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
-    placeButton_.handleEvent(lost); colonyShipButton_.handleEvent(lost); tradeShipButton_.handleEvent(lost);
+    placeButton_.handleEvent(lost);
     for (auto& button : bonusButtons_) button.handleEvent(lost);
     skipButton_.handleEvent(lost);
 }
@@ -127,7 +106,7 @@ void StartingColonyPanel::renderControls(SDL_Renderer* r, const LanLobby& lobby)
 }
 
 void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
-    const BoardRenderer& camera, SDL_FRect viewport, bool showInspection) const
+    const BoardRenderer& camera, SDL_FRect viewport, bool showInspection, double seconds, bool inspectSettlements) const
 {
     if (!lobby.colonyDraft()) return;
     const auto& draft = *lobby.colonyDraft();
@@ -137,9 +116,13 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
     const int local = lobby.localPlayerId();
     ui::Clip clip(renderer,viewport);
     const auto point = [&](board::VertexCoord node) { return camera.toScreen(BoardRenderer::world(node), viewport); };
-    if (draft.phase()==MatchSetupPhase::StartingColonies)
+    const bool active = showInspection && !lobby.placementPending() && draft.activePlayer()==local;
+    const auto mark = [&](board::VertexCoord node, float radius) {
+        if (node != picker_.selected()) BoardPresentation::marker(renderer,point(node),radius,seconds);
+    };
+    if (active && draft.phase()==MatchSetupPhase::StartingColonies)
         for (auto node : draft.plan().sites)
-            if (!draft.boardState().occupied(node)) ring(renderer,point(node),6,ui::cyan);
+            if (draft.rejection(local,node).empty()) mark(node,6);
     for (const auto& [node, settlement] : draft.boardState().settlements())
     {
         const auto owner = std::find_if(roster.begin(), roster.end(), [&](const auto& p) { return p.id == settlement.ownerPlayerId; });
@@ -148,8 +131,9 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
         art::piece(renderer,{static_cast<float>(p.x),static_cast<float>(p.y)},
             {owner->color.r,owner->color.g,owner->color.b,255},settlement.type==SettlementType::Spaceport
                 ? art::Piece::Spaceport : art::Piece::Colony);
-        if (ports && draft.spaceportRejection(lobby.localPlayerId(), node).empty())
-            ring(renderer, p, 11, {97, 221, 163, 255});
+        if (active && ports && draft.spaceportRejection(local,node).empty()) mark(node,12);
+        if (inspectSettlements && settlement.ownerPlayerId==local)
+            BoardPresentation::outline(renderer,p,16,{owner->color.r,owner->color.g,owner->color.b,255});
     }
     // Permanent station slots are camera-space decorations, never graph nodes.
     for (const auto& [dock, station] : draft.boardState().tradeStations())
@@ -168,8 +152,9 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
         SDL_RenderLine(renderer, x - radius * 2, y, x + radius * 2, y);
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255); SDL_RenderRect(renderer, &body);
     }
-    if (ships && draft.activePlayer() == local)
-        for (auto node : draft.legalLaunchSites(local)) ring(renderer, point(node), 9, {97, 221, 163, 255});
+    if (active && ships)
+        for (auto node : draft.legalLaunchSites(local))
+            if (LocalActionContext::canLaunch(draft,local,node)) mark(node,9);
     for (const auto& [id, ship] : draft.boardState().ships())
     {
         const auto owner = std::find_if(roster.begin(), roster.end(), [&](const auto& p) { return p.id == ship.ownerPlayerId; });
@@ -179,7 +164,7 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
             {owner->color.r,owner->color.g,owner->color.b,255},ship.type==ShipType::Colony
                 ? art::Piece::ColonyShip : art::Piece::TradeShip);
     }
-    if (showInspection && picker_.hovered()) ring(renderer, point(*picker_.hovered()), 10, {255, 255, 255, 255});
+    if (showInspection && picker_.hovered()) BoardPresentation::outline(renderer, point(*picker_.hovered()), 10, {255, 255, 255, 255});
     if (showInspection && picker_.selected())
     {
         if (canConfirm(lobby))
@@ -187,9 +172,9 @@ void StartingColonyPanel::render(SDL_Renderer* renderer, const LanLobby& lobby,
             const auto p=point(*picker_.selected());
             for (const auto& player : roster) if (player.id==local)
                 art::piece(renderer,{float(p.x),float(p.y)},{player.color.r,player.color.g,player.color.b,180},
-                    ports ? art::Piece::Spaceport : ships ? (shipType_==ShipType::Trade ? art::Piece::TradeShip : art::Piece::ColonyShip) : art::Piece::Colony);
+                    ports ? art::Piece::Spaceport : art::Piece::Colony);
         }
-        ring(renderer, point(*picker_.selected()), 13, {255, 210, 65, 255});
-        ring(renderer, point(*picker_.selected()), 15, {255, 210, 65, 255});
+        BoardPresentation::outline(renderer, point(*picker_.selected()), 13, {255, 210, 65, 255});
+        BoardPresentation::outline(renderer, point(*picker_.selected()), 15, {255, 210, 65, 255});
     }
 }

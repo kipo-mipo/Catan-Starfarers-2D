@@ -874,6 +874,43 @@ int main(int argc, char** argv)
                 return out.str();
             };
             {
+                // Hold back only HAND at the first seven. The public roll,
+                // transfer, awards and recipient hand must publish atomically.
+                std::uint32_t seed=0;
+                for (;;++seed)
+                {
+                    std::mt19937 dice(seed ^ 0x44494345u);
+                    std::uniform_int_distribution<int> die(1,6);
+                    if (die(dice)+die(dice)==7) break;
+                }
+                auto theft=ready;
+                auto deck=reserve;
+                MatchTurnController seven(theft,seed,deck.supply());
+                TestHost host(port);
+                LanLobby recipient(port,"catalog-deliberately-absent.json");
+                recipient.begin();
+                host.output=boardMessage(board)+state(false,0)+publicReady+handMessage(*ready.privateHand(2));
+                const board::BoardTopology topology(board);
+                check(seven.apply(TurnAction::Roll,2,0,{},theft,deck,topology,setup,error) &&
+                      seven.step()==ProductionStep::Steal,"First seven goes directly to theft with three starting cards");
+                host.output+=completeMessage(theft,seven,true);
+                pump(recipient,host,[&] { return recipient.turn() && recipient.turn()->step()==ProductionStep::Steal; });
+                check(seven.apply(TurnAction::Steal,2,1,{},theft,deck,topology,setup,error),"Resolve first seven");
+                host.output+=completeMessage(theft,seven,false);
+                settle(recipient,host);
+                check(recipient.turn()->step()==ProductionStep::Steal && *recipient.colonyDraft()->privateHand(2)==ownHand,
+                      "Delayed theft HAND cannot publish a partial transfer");
+                host.output+=handMessage(*theft.privateHand(2),2,int(theft.revision()),1,theft.players().at(2).resourceCount,theft.privateReserveDraw(2));
+                pump(recipient,host,[&] { return recipient.colonyDraft()->revision()==theft.revision(); });
+                host.output+=completeMessage(theft,seven,true);
+                settle(recipient,host);
+                check(recipient.state()==LanLobby::State::Joined && recipient.colonyDraft()->revision()==theft.revision()
+                      && *recipient.colonyDraft()->privateHand(2)==*theft.privateHand(2)
+                      && recipient.colonyDraft()->privateReserveDraw(2)==theft.privateReserveDraw(2)
+                      && !recipient.colonyDraft()->privateHand(1),"Duplicate completed theft preserves only recipient's cards");
+                recipient.leave();
+            }
+            {
                 // Use a separate action sequence for the racing request. Later
                 // setup fixtures exercise their own connection's first action.
                 LanLobby racingClient(port, "catalog-deliberately-absent.json");

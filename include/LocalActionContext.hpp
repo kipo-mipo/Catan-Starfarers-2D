@@ -17,6 +17,8 @@ struct LocalActionContext
     bool discardComplete = false;
     std::string message(const std::string& playerName, int localPlayer) const;
 
+    static std::string shipRejection(const StartingColonyDraft&, int local, ShipType, board::VertexCoord);
+    static bool canLaunch(const StartingColonyDraft&, int local, board::VertexCoord);
     static LocalActionContext query(const StartingColonyDraft&, const MatchTurnController*,
         int localPlayer, bool pending, const board::BoardTopology* = nullptr, std::optional<SectorContentsView> = std::nullopt);
 };

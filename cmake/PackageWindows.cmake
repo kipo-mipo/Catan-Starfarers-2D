@@ -1,0 +1,12 @@
+if(NOT config STREQUAL "Release")
+    message(FATAL_ERROR "Build package_windows with --config Release.")
+endif()
+
+set(output "${CMAKE_CURRENT_LIST_DIR}/../dist/Windows")
+message(STATUS "Refreshing dist/Windows")
+file(REMOVE_RECURSE "${output}")
+file(COPY "${game}" DESTINATION "${output}")
+foreach(asset IN LISTS assets)
+    get_filename_component(folder "${asset}" DIRECTORY)
+    file(COPY "${asset}" DESTINATION "${output}/${folder}")
+endforeach()

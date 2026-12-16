@@ -21,7 +21,7 @@ public:
     bool selectingShips(const LanLobby&) const;
     bool selectingFlight(const LanLobby&) const;
     void handleBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);
-    void renderConstructionSites(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
+    void renderConstructionSites(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect, double seconds) const;
 private:
     friend struct GameBoardIntegrationTest;
     friend class Game;
@@ -42,7 +42,10 @@ private:
     Button found_{{0, 598, 352, 29}, "Establish Colony"};
     bool cardsView_ = false, collectionView_ = true;
     int cardsScroll_ = 0;
+    std::optional<FriendshipCardEntitlement> pendingCard_;
+    bool inspectingBoard_ = false, compactCards_ = false;
     std::optional<FriendshipCardId> selectedCard_;
+    void renderProductionOverview(SDL_Renderer*, const LanLobby&) const;
     std::optional<ResourceCard> selectedRelief_;
     std::vector<int> selectedHelping_;
     std::vector<Button> cardOptions_, reliefOptions_, helpingOptions_;
@@ -75,13 +78,13 @@ private:
     std::string moveRejection(const LanLobby&) const;
     void updateFlight(const LanLobby&);
     void handleFlightBoardEvent(const SDL_Event&, const LanLobby&, const board::BoardTopology&, const BoardRenderer&, SDL_FRect);
-    void renderRoute(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
+    void renderRoute(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect, double seconds) const;
     bool choosingShip(const LanLobby&) const;
     std::optional<board::VertexCoord> encounterPress_;
     std::vector<std::pair<int,Button>> stackedShips_;
     void encounterShipsAt(board::VertexCoord, const StartingColonyDraft&, const LanLobby&, SDL_FRect);
     void pickEncounterShip(const SDL_Event&, const LanLobby&, const BoardRenderer&, SDL_FRect);
-    void highlightShips(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect) const;
+    void highlightShips(SDL_Renderer*, const LanLobby&, const BoardRenderer&, SDL_FRect, double seconds) const;
     void updateEncounter(const LanLobby&);
     bool handleEncounter(const SDL_Event&, LanLobby&);
     void renderEncounter(SDL_Renderer*, const LanLobby&) const;
@@ -125,10 +128,7 @@ private:
     BoardNodePicker shipPicker_, portPicker_;
     Button buildPort_{{0, 601, 352, 28}, "Confirm Spaceport Upgrade"};
     std::string portRejection(const LanLobby&) const;
-    ShipType shipType_ = ShipType::Colony;
-    std::vector<Button> shipTypes_;
-    Button build_{{0, 601, 352, 28}, "Confirm Build Ship"};
-    std::string buildRejection(const LanLobby&) const;
+    std::string shipHint(const LanLobby&) const;
     std::vector<Button> offers_, requests_, upgrades_;
     Button trade_{{346, 240, 162, 44}, "Trade with Supply"};
     std::optional<TurnRequest> feedbackRequest_;

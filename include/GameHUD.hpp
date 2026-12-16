@@ -13,7 +13,7 @@ public:
     void update(float seconds, const LanLobby&, const MatchStateObserver&);
     std::optional<int> handleEvent(const SDL_Event&, const MatchLayout&, const MatchStateObserver&);
     void render(SDL_Renderer*, const MatchLayout&, const LanLobby&, const MatchStateObserver&,
-                const LocalActionContext&, const ResourceHand& emphasized, bool drafting = false) const;
+                const LocalActionContext&, const ResourceHand& emphasized, bool drafting = false, SDL_FRect anchor = {}) const;
     static void resourceCard(SDL_Renderer*, SDL_FRect, int index, int count, bool hover,
         bool selected, float pulse = 0, int giving = 0, int supply = -1);
     std::uint64_t highlightRevision() const { return highlight > 0 ? revision : 0; }

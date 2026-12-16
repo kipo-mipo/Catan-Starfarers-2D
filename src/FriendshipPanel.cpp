@@ -49,6 +49,15 @@ void TurnPanel::updateFriendship(const LanLobby& lobby)
 {
     const auto& state=*lobby.colonyDraft(); const auto& turn=*lobby.turn(); const int local=lobby.localPlayerId();
     const auto actions=context(lobby); const auto pending=turn.pendingFriendship(state);
+    // Game resets this panel on every match transition. Within a match,
+    // tie the local choice and inspection to the actual station entitlement.
+    if (pending != pendingCard_)
+    {
+        pendingCard_ = pending;
+        inspectingBoard_ = false;
+        selectedCard_.reset();
+    }
+    if (!actions.friendshipChoice) inspectingBoard_ = false;
     cardsButton_.setSelected(cardsView_);
     const bool collection=cardsView_;
     collectionButton_.setVisible(collection);
@@ -65,8 +74,9 @@ void TurnPanel::updateFriendship(const LanLobby& lobby)
     }
     if (actions.friendshipChoice)
     {
-        friendshipHeight_=84+76*int(available.size());
-        confirmCard_.setPosition(0,float(friendshipHeight_-44));
+        friendshipHeight_=(compactCards_ ? 52 : 84)+76*int(available.size());
+        for (int i=0; i<5; ++i) cardOptions_[i].setPosition(0,(compactCards_ ? 52.f : 38.f)+76*i);
+        confirmCard_.setBounds(compactCards_ ? SDL_FRect{424,0,256,44} : SDL_FRect{0,float(friendshipHeight_-44),680,44});
     }
     confirmCard_.setVisible(actions.friendshipChoice && selectedCard_.has_value());
     confirmRelief_.setVisible(actions.relief && selectedRelief_ && turn.supply()[static_cast<int>(*selectedRelief_)]>0);
@@ -92,8 +102,8 @@ void TurnPanel::updateFriendship(const LanLobby& lobby)
         else friendshipHeight_=102+86*std::clamp(n,1,visible);
     }
     if(friendshipPanel(lobby)) {
-        for(auto* button:{&reportButton_,&trade_,&build_,&buildPort_,&confirmMove_,&found_,&stop_}) button->setVisible(false);
-        for(auto* buttons:{&offers_,&requests_,&upgrades_,&shipTypes_}) for(auto& button:*buttons) button.setVisible(false);
+        for(auto* button:{&reportButton_,&trade_,&buildPort_,&confirmMove_,&found_,&stop_}) button->setVisible(false);
+        for(auto* buttons:{&offers_,&requests_,&upgrades_}) for(auto& button:*buttons) button.setVisible(false);
     }
 }
 bool TurnPanel::handleFriendship(const SDL_Event& event,LanLobby& lobby)
@@ -113,10 +123,12 @@ bool TurnPanel::handleFriendship(const SDL_Event& event,LanLobby& lobby)
         && event.wheel.mouse_y>=54 && event.wheel.mouse_y<friendshipHeight_)
         cardsScroll_-=wheelSteps(event);
     const auto& state=*lobby.colonyDraft(); const auto& turn=*lobby.turn();
+    if (inspectingBoard_ && !cardsView_) return true;
     if(const auto pending=turn.pendingFriendship(state); !cardsView_ && pending) {
         const auto available=FriendshipCardRules::available(state.boardState(),pending->civilization);
         for(int i=0;i<static_cast<int>(available.size());++i) if(cardOptions_[i].handleEvent(event)) selectedCard_=available[i];
-        if(confirmCard_.handleEvent(event) && context(lobby).friendshipChoice && selectedCard_) {
+        if(confirmCard_.handleEvent(event) && context(lobby).friendshipChoice && selectedCard_
+            && std::find(available.begin(),available.end(),*selectedCard_)!=available.end()) {
             TurnRequest request{TurnAction::ClaimFriendshipCard}; request.friendshipCard=selectedCard_; submit(request,lobby); return true;
         }
     } else if(!cardsView_ && turn.step()==ProductionStep::GalacticRelief) {
@@ -180,7 +192,7 @@ void TurnPanel::renderFriendship(SDL_Renderer* r,const LanLobby& lobby) const
     };
     if (const auto pending=turn.pendingFriendship(state); !cardsView_ && pending)
     {
-        text(r,{0,0,680,30},pending->civilization+"   /   Select a card, then confirm.",18,muted);
+        text(r,{0,0,compactCards_?416.f:680.f,compactCards_?44.f:30.f},pending->civilization+"   /   Select a card, then confirm.",18,muted);
         const auto available=FriendshipCardRules::available(board,pending->civilization);
         for (int i=0;i<int(available.size());++i)
         {
@@ -281,5 +293,35 @@ void TurnPanel::renderFriendship(SDL_Renderer* r,const LanLobby& lobby) const
         }
         scrollbar(r,{0,102,680,336},cardsScroll_,4,n);
         if (!n) text(r,{0,110,680,60},"No Friendship Cards yet.",18,muted);
+    }
+}
+
+void TurnPanel::renderProductionOverview(SDL_Renderer* r, const LanLobby& lobby) const
+{
+    using namespace ui;
+    const int local = lobby.localPlayerId();
+    const auto& board = lobby.colonyDraft()->boardState();
+    // Use only the public view. Include this turn's new settlements, cards
+    // and liberations when looking ahead to the next production roll.
+    std::array<ResourceHand,13> claims{};
+    for (int roll=2; roll<=12; ++roll)
+    {
+        const auto report = calculateProduction(topology(lobby),*lobby.matchSetup(),board,roll,lobby.turn()->turnNumber()+1);
+        if (report.claims.contains(local)) claims[roll] = report.claims.at(local);
+    }
+    text(r,{4,0,670,28},"Possible cards per roll, including Green Folk bonuses, before supply limits",18,muted);
+    for (int roll=2; roll<=12; ++roll)
+        text(r,{150.f+48*(roll-2),32,46,30},std::to_string(roll),18,cyan,Align::Center);
+    for (int i=0; i<5; ++i)
+    {
+        const float y=64.f+i*44;
+        fill(r,{0,y,680,42},panel);
+        art::resource(r,i,{5,y+1,40,40});
+        text(r,{52,y,98,42},resourceName(static_cast<ResourceCard>(i)),18);
+        for (int roll=2; roll<=12; ++roll)
+        {
+            const int n=claims[roll][i];
+            text(r,{150.f+48*(roll-2),y,46,42},n ? std::to_string(n) : "-",20,n ? gold : line,Align::Center);
+        }
     }
 }

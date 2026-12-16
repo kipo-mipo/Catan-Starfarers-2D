@@ -102,7 +102,7 @@ void TurnPanel::handleFlightBoardEvent(const SDL_Event& event, const LanLobby& l
         selectedDock_=it->second.stationDock;
     }
 }
-void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport) const
+void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const BoardRenderer& camera, SDL_FRect viewport, double seconds) const
 {
     const auto* ship = lobby.colonyDraft()->boardState().findShip(selectedShip_);
     if (!ship) return;
@@ -115,7 +115,12 @@ void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const
     };
     mark(ship->position,17,ui::gold);
     if (context(lobby).movement)
-        for (const auto& [node,move] : routes_) mark(node,move.stationDock ? 8.f : 4.f,move.stationDock ? ui::gold : ui::cyan);
+        for (const auto& [node,move] : routes_)
+        {
+            if (!route_.empty() && node==route_.back()) continue;
+            if (move.stationDock) mark(node,8,ui::gold);
+            else BoardPresentation::marker(renderer,point(node),5,seconds);
+        }
     auto from = ship->position; int step = 0;
     for (auto node : route_)
     {
@@ -129,5 +134,5 @@ void TurnPanel::renderRoute(SDL_Renderer* renderer, const LanLobby& lobby, const
         ui::text(renderer,badge,label,14,ui::gold,ui::Align::Center);
         from = node;
     }
-    if (!route_.empty()) mark(route_.back(), 12, moveRejection(lobby).empty() ? SDL_Color{100,255,160,255} : SDL_Color{255,100,100,255});
+    if (!route_.empty()) mark(route_.back(), 12, moveRejection(lobby).empty() ? ui::gold : SDL_Color{255,100,100,255});
 }

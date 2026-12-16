@@ -1,5 +1,6 @@
 # CMake build output
 /build/
+/dist/Windows/
 
 # VS Code local cache
 .vscode/.cmake/

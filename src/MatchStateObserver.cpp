@@ -1,6 +1,45 @@
 #include "MatchStateObserver.hpp"
 #include <algorithm>
 
+namespace
+{
+// Production receipts persist for the turn. Only call on the exact revision
+// that resolves a pending theft. Keep the result in the local history.
+bool describeSeven(ResourceUpdate& update, int local, const StartingColonyDraft& state,
+                   const MatchTurnController& turn, const ResourceHand& before)
+{
+    update.cause = "Seven / combined hand changes.";
+    const auto draw = state.privateReserveDraw(local);
+    const auto& awards = turn.report().reserveCards;
+    if (handSize(draw) != (awards.contains(local) ? awards.at(local) : 0)) return false;
+
+    const int transfer = (local==turn.pilot1()) - (local==turn.report().stolenFrom);
+    if (!transfer)
+    {
+        if (draw==update.delta) update.cause = "Seven / reserve draw.";
+        return false;
+    }
+
+    // Remove the validated draw from the net change. Exactly one unit of
+    // one resource must remain, with the correct sign for this recipient.
+    std::optional<int> resource;
+    for (int i=0; i<5; ++i)
+    {
+        const int change = update.delta[i] - draw[i];
+        if (!change) continue;
+        if (resource || change!=transfer || (change<0 && !before[i])) return false;
+        resource=i;
+    }
+    if (!resource) return false;
+
+    update.cause = std::string(transfer<0 ? "Theft -1 " : "Stole +1 ") + resourceName(static_cast<ResourceCard>(*resource));
+    if (handSize(draw)) update.cause += "   /   Reserve";
+    for (int i=0; i<5; ++i) if (draw[i])
+        update.cause += " +" + std::to_string(draw[i]) + " " + resourceName(static_cast<ResourceCard>(i));
+    return true;
+}
+}
+
 void MatchStateObserver::reset() { *this = {}; }
 void MatchStateObserver::add(int player, std::string description, int partner)
 {
@@ -28,6 +67,7 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
             update.before = handSize(*hand_); update.after = handSize(*hand); update.revision = state.revision();
             for (int i = 0; i < 5; ++i) update.delta[i] = (*hand)[i] - (*hand_)[i];
             update.cause = consecutive ? "Your hand changed." : "Combined observed hand changes.";
+            bool theftReceipt = false;
             if (consecutive && turn && turn_)
             {
                 if (turn_->phase() == TurnPhase::AwaitingProductionRoll && turn->total())
@@ -44,8 +84,9 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
                 }
                 else if (turn_->pendingDiscards().contains(local) && !turn->pendingDiscards().contains(local))
                     update.cause = turn->report().reserveCards.contains(local) ? "Discard / private reserve resolution." : "Required discard completed.";
-                else if (!turn_->report().stolenFrom && turn->report().stolenFrom == local)
-                    update.cause = "Random theft / private reserve resolution.";
+                else if (turn_->step() == ProductionStep::Steal && turn->report().stolenFrom
+                    && turn->turnNumber() == turn_->turnNumber() && turn->report().completedRevision == state.revision())
+                    theftReceipt = describeSeven(update,local,state,*turn,*hand_);
                 else if (turn_->phase() == TurnPhase::TradeAndBuild && turn->transactionCount() == turn_->transactionCount() + 1)
                 {
                     if (board.spaceportCount(local) > board_.spaceportCount(local)) update.cause = "Spaceport construction.";
@@ -54,7 +95,7 @@ void MatchStateObserver::observe(std::uint64_t match, int local, const StartingC
                     else update.cause = "Supply trade completed.";
                 }
             }
-            if (update.delta != ResourceHand{})
+            if (theftReceipt || update.delta != ResourceHand{})
             {
                 resources_.push_front(std::move(update));
                 if (resources_.size() > 8) resources_.pop_back();
