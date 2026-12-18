@@ -7,9 +7,12 @@
 #define NOMINMAX
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <cerrno>
@@ -70,9 +73,52 @@ bool option(Socket s, int name)
 sockaddr_in address(std::uint16_t port, unsigned long ip = INADDR_ANY)
 {
     sockaddr_in result{};
+#ifdef __APPLE__
+    result.sin_len = sizeof(result);
+#endif
     result.sin_family = AF_INET;
     result.sin_port = htons(port);
     result.sin_addr.s_addr = htonl(ip);
+    return result;
+}
+
+std::vector<std::string> localAddresses()
+{
+    std::vector<std::string> result;
+    auto add = [&](const sockaddr* addr) {
+        if (!addr || addr->sa_family != AF_INET) return;
+        const auto ip = reinterpret_cast<const sockaddr_in*>(addr)->sin_addr;
+        const auto first = ntohl(ip.s_addr) >> 24;
+        char text[INET_ADDRSTRLEN]{};
+        if (first && first != 127 && first < 224 && inet_ntop(AF_INET, &ip, text, sizeof(text))
+            && std::find(result.begin(), result.end(), text) == result.end())
+            result.emplace_back(text);
+    };
+#ifdef _WIN32
+    ULONG bytes = 15000;
+    std::vector<unsigned char> buffer(bytes);
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+        const auto status = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST |
+            GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr, adapters, &bytes);
+        if (status == ERROR_BUFFER_OVERFLOW) { buffer.resize(bytes); continue; }
+        if (status != NO_ERROR) break;
+        for (auto* a = adapters; a; a = a->Next)
+            if (a->OperStatus == IfOperStatusUp)
+                for (auto* u = a->FirstUnicastAddress; u; u = u->Next)
+                    add(u->Address.lpSockaddr);
+        break;
+    }
+#else
+    ifaddrs* interfaces = nullptr;
+    if (getifaddrs(&interfaces) == 0)
+    {
+        for (auto* i = interfaces; i; i = i->ifa_next)
+            if (i->ifa_flags & IFF_UP) add(i->ifa_addr);
+        freeifaddrs(interfaces);
+    }
+#endif
     return result;
 }
 bool openSocket(SocketOwner& socket, int type)
@@ -281,12 +327,17 @@ struct LanLobby::Impl
     LobbyPlayer localIdentity;
     bool identityDirty = false;
     std::uint16_t gamePort = 0;
+    std::vector<std::string> addresses;
+    bool direct = false;
     Clock::time_point deadline{}, nextQuery{}, nextHeartbeat{};
 
     void clear()
     {
         clearDraft();
         discovery.reset(); advertisement.reset(); listener.reset();
+        direct = false;
+        gamePort = 0;
+        addresses.clear();
         server = Peer{}; peers.clear();
         playerMask = 0; localId = 0; started = false;
         settings = GameSettings{};
@@ -324,7 +375,7 @@ struct LanLobby::Impl
     }
     void host()
     {
-        if (!openSocket(listener, SOCK_STREAM) || !openSocket(advertisement, SOCK_DGRAM)
+        if (!networkReady || !openSocket(listener, SOCK_STREAM) || !openSocket(advertisement, SOCK_DGRAM)
             || !option(advertisement.value, SO_REUSEADDR))
         {
             fail("Could not create a LAN lobby."); return;
@@ -343,16 +394,25 @@ struct LanLobby::Impl
             fail("Could not read the lobby address."); return;
         }
         gamePort = ntohs(tcp.sin_port);
+        addresses = localAddresses();
+        nextHeartbeat = Clock::now();
         state = State::Hosting; localId = 1; playerMask = 1;
         identities[0] = localIdentity;
         identities[0].id = 1;
         message = "Hosting a LAN lobby. Waiting for players...";
+    }
+    void connectionFailed()
+    {
+        if (direct) fail("Could not join. Check the host address, port and Wi-Fi, then retry.");
+        else search();
     }
     void connectTo(sockaddr_in endpoint)
     {
         clearDraft();
         cachedPlacement.reset();
         advertisement.reset(); listener.reset(); peers.clear();
+        gamePort = 0;
+        addresses.clear();
         playerMask = 0; localId = 0;
         identities = {};
         selectedBoard.reset(); pendingBoard.reset();
@@ -362,9 +422,9 @@ struct LanLobby::Impl
         matchRevision = pendingMatchRevision = 0;
         matchPayload.clear(); viewPayload.clear(); pendingViewPayload.clear(); setupError.clear();
         server = Peer{};
-        if (!openSocket(server.socket, SOCK_STREAM)) { search(); return; }
+        if (!openSocket(server.socket, SOCK_STREAM)) { connectionFailed(); return; }
         const int result = connect(server.socket.value, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint));
-        if (result != 0 && !pending()) { search(); return; }
+        if (result != 0 && !pending()) { connectionFailed(); return; }
         state = State::Connecting;
         message = "Connecting to the LAN host...";
         deadline = Clock::now() + 15s;
@@ -372,7 +432,7 @@ struct LanLobby::Impl
     void discover()
     {
         const auto now = Clock::now();
-        if (now >= nextQuery && (state == State::Searching || (state == State::Hosting && playerMask == 1)))
+        if (discovery.value != invalidSocket && now >= nextQuery && (state == State::Searching || (state == State::Hosting && playerMask == 1)))
         {
             const std::string query = "CSF23 DISCOVER";
             for (auto ip : std::array<unsigned long, 2>{INADDR_BROADCAST, INADDR_LOOPBACK})
@@ -383,7 +443,7 @@ struct LanLobby::Impl
             }
             nextQuery = now + 300ms;
         }
-        for (int i = 0; i < 32; ++i)
+        for (int i = 0; discovery.value != invalidSocket && i < 32; ++i)
         {
             char buffer[128]; sockaddr_in from{}; AddressSize size = sizeof(from);
             const int count = recvfrom(discovery.value, buffer, sizeof(buffer), 0,
@@ -719,24 +779,25 @@ struct LanLobby::Impl
             FD_SET(server.socket.value, &writable); FD_SET(server.socket.value, &errors);
             timeval timeout{};
             const int ready = select(static_cast<int>(server.socket.value + 1), nullptr, &writable, &errors, &timeout);
-            if (ready < 0 || FD_ISSET(server.socket.value, &errors)) { search(); return; }
+            if (ready < 0 || FD_ISSET(server.socket.value, &errors)) { connectionFailed(); return; }
             if (!FD_ISSET(server.socket.value, &writable))
             {
-                if (Clock::now() >= deadline) search();
+                if (Clock::now() >= deadline) connectionFailed();
                 return;
             }
             int error = 0; AddressSize size = sizeof(error);
             if (getsockopt(server.socket.value, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) != 0 || error != 0)
-            { search(); return; }
-            server.output = "CSF23 JOIN" + identityText(localIdentity) + "\n";
+            { connectionFailed(); return; }
+            server.lastReceived = Clock::now();
+            server.output = std::string(protocol) + " JOIN" + identityText(localIdentity) + "\n";
             identityDirty = false;
             // id -1 means TCP connected, awaiting the first authoritative snapshot.
             server.id = -1;
         }
         if (!flush(server) || !receive(server, 2 * maxBoardBytes + MatchSetupSerializer::maxBytes + 64 * 1024 + 4096) || Clock::now() - server.lastReceived >= 5s)
         {
-            if (state == State::Connecting) search();
-            else fail("The host disconnected. Use Auto Host / Join to reconnect.");
+            if (state == State::Connecting) connectionFailed();
+            else fail("The host disconnected. Join again when the lobby is available.");
             return;
         }
         std::string line;
@@ -1035,7 +1096,7 @@ struct LanLobby::Impl
             state = State::Joined;
             message = started ? "Match started." : "Connected. Waiting for the host to start.";
         }
-        if (state == State::Connecting && Clock::now() >= deadline) { search(); return; }
+        if (state == State::Connecting && Clock::now() >= deadline) { connectionFailed(); return; }
         if (state == State::Joined && identityDirty)
         {
             if (!started) server.output += "CSF23 IDENTITY" + identityText(localIdentity) + "\n";
@@ -1051,7 +1112,47 @@ struct LanLobby::Impl
 LanLobby::LanLobby(std::uint16_t port, std::filesystem::path catalogPath, CatalogReader reader)
     : impl(std::make_unique<Impl>(port, std::move(catalogPath), reader)) {}
 LanLobby::~LanLobby() = default;
-void LanLobby::begin() { impl->search(); }
+void LanLobby::begin()
+{
+#ifdef STARFARERS_DIRECT_ONLY
+    impl->fail("Use Join LAN Game to connect to a host.");
+#else
+    impl->search();
+#endif
+}
+void LanLobby::hostGame()
+{
+#ifdef STARFARERS_DIRECT_ONLY
+    impl->fail("Hosting is unavailable on this device.");
+#else
+    impl->clear();
+    impl->host();
+#endif
+}
+std::uint16_t LanLobby::listeningPort() const { return impl->gamePort; }
+const std::vector<std::string>& LanLobby::hostAddresses() const { return impl->addresses; }
+
+void LanLobby::joinDirect(const std::string& ipv4, const std::string& port)
+{
+    impl->clear();
+    if (!impl->networkReady) { impl->fail("Network initialization failed."); return; }
+    std::uint16_t number = 0;
+    const auto [end, error] = std::from_chars(port.data(), port.data()+port.size(), number);
+    if (error != std::errc{} || end != port.data()+port.size() || !number || port.size()>5)
+    {
+        impl->fail("Enter a TCP port from 1 to 65535.");
+        return;
+    }
+    auto endpoint = address(number);
+    if (ipv4.find('\0') != std::string::npos || inet_pton(AF_INET, ipv4.c_str(), &endpoint.sin_addr) != 1
+        || (ntohl(endpoint.sin_addr.s_addr) >> 24) == 0 || (ntohl(endpoint.sin_addr.s_addr) >> 24) >= 224)
+    {
+        impl->fail("Enter the host IPv4 address, for example 192.168.1.12.");
+        return;
+    }
+    impl->direct = true;
+    impl->connectTo(endpoint);
+}
 void LanLobby::leave()
 {
     impl->clear(); impl->state = State::Idle;
@@ -1065,7 +1166,7 @@ void LanLobby::update(float elapsedSeconds)
 {
     impl->lastTick=Clock::now();
     if (impl->state == State::Idle || impl->state == State::Error) return;
-    impl->discover();
+    if (impl->state == State::Searching || impl->state == State::Hosting) impl->discover();
     if (impl->state == State::Searching && Clock::now() >= impl->deadline) impl->host();
     if (impl->state == State::Hosting)
     {

@@ -41,6 +41,34 @@ int main(int argc, char** argv)
     selected.hexes.front().name = std::string(180000, 'x');
     // A separate discovery port prevents tests from joining a running game.
     constexpr std::uint16_t port = 45874;
+    {
+        LanLobby client(port);
+        for (const auto* invalid : {"","localhost","127.1","1.2.3.256","127.0.0.1:80",
+                                    "0.0.0.0","224.0.0.1","255.255.255.255","::1","1.2.3.4 "})
+        {
+            client.joinDirect(invalid,"1234");
+            check(client.state()==LanLobby::State::Error,"Reject invalid IPv4");
+        }
+        for (const auto* invalid : {"","0","-1","+1","1a","65536"," 42","9999999999"})
+        {
+            client.joinDirect("127.0.0.1",invalid);
+            check(client.state()==LanLobby::State::Error,"Reject invalid TCP port");
+        }
+        LanLobby closed(port);
+        closed.hostGame();
+        const auto tcp=closed.listeningPort();
+        check(tcp!=0 && closed.state()==LanLobby::State::Hosting,"Report bound TCP port");
+        closed.leave();
+        check(!closed.listeningPort() && closed.hostAddresses().empty(),"Clear stale addresses");
+        client.joinDirect("127.0.0.1",std::to_string(tcp));
+        pump({&client},[&] {
+            check(client.state()!=LanLobby::State::Searching && client.state()!=LanLobby::State::Hosting,
+                  "Failed direct join must never enter discovery or host");
+            return client.state()==LanLobby::State::Error;
+        },"Closed TCP port must fail",18s);
+        client.update(30);
+        check(client.state()==LanLobby::State::Error && client.roster().empty(),"Wait for explicit retry");
+    }
     const auto catalogPath = std::filesystem::path(argv[1]).parent_path() / "sectors/starfarers_sector_catalog.json";
     LanLobby host(port, catalogPath);
     check(host.setIdentity("Kiera \"Star\" \\ Captain", {10, 180, 255}), "Allow names with spaces, quotes and backslashes");

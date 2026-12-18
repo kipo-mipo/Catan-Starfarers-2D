@@ -28,7 +28,7 @@ add_subdirectory(external/SDL EXCLUDE_FROM_ALL)
 add_library(LanLobby src/LanLobby.cpp)
 target_include_directories(LanLobby PUBLIC include)
 if(WIN32)
-    target_link_libraries(LanLobby PRIVATE ws2_32)
+    target_link_libraries(LanLobby PRIVATE ws2_32 iphlpapi)
 endif()
 
 # The generated list is compiled into mobile builds. SDL reads the same relative
@@ -47,11 +47,28 @@ if(ANDROID)
         configure_file("${path}" "android-assets/${path}" COPYONLY)
     endforeach()
 elseif(IOS)
-    add_executable(MyGame MACOSX_BUNDLE src/main.cpp ${game_assets})
-    foreach(path IN LISTS game_assets)
+    set(STARFARERS_BUNDLE_ID "org.example.Starfarers2D" CACHE STRING "Unique iOS app identifier")
+    set(STARFARERS_TEAM "" CACHE STRING "Optional Apple development team ID")
+    target_compile_definitions(LanLobby PRIVATE STARFARERS_DIRECT_ONLY)
+    set(ios_assets ${game_assets} assets/fonts/OFL.txt external/json/LICENSE.MIT external/SDL/LICENSE.txt)
+    add_executable(MyGame MACOSX_BUNDLE src/main.cpp ${ios_assets} ios/Assets.xcassets)
+    set_source_files_properties(ios/Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    foreach(path IN LISTS ios_assets)
         get_filename_component(folder "${path}" DIRECTORY)
         set_source_files_properties("${path}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/${folder}")
     endforeach()
+    # Static SDL3 supplies the platform frameworks (UIKit, Metal, etc.) transitively.
+    set_target_properties(MyGame PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in"
+        XCODE_GENERATE_SCHEME YES
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${STARFARERS_BUNDLE_ID}"
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1"
+        XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
+        XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
+    )
+    if(STARFARERS_TEAM)
+        set_property(TARGET MyGame PROPERTY XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${STARFARERS_TEAM}")
+    endif()
 else()
     add_executable(MyGame src/main.cpp)
 endif()
@@ -67,7 +84,7 @@ target_link_libraries(MatchUI PUBLIC SDL3::SDL3)
 
 add_library(GameUI STATIC
     src/Game.cpp src/GameAssets.cpp src/PointerInput.cpp src/GameHUD.cpp src/Menu.cpp
-    src/BoardActions.cpp
+    src/BoardActions.cpp src/JoinPanel.cpp
     src/GameOverPanel.cpp
     src/Button.cpp
     src/Slider.cpp
@@ -204,6 +221,16 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    # Run the bundle reader against a flat application resource root, from an unrelated cwd.
+    add_executable(BundleAssetsTests tests/BundleAssetsTests.cpp src/GameAssets.cpp)
+    target_compile_definitions(BundleAssetsTests PRIVATE STARFARERS_BUNDLE_TEST)
+    target_include_directories(BundleAssetsTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(BundleAssetsTests PRIVATE MatchSetup SDL3::SDL3)
+    set_target_properties(BundleAssetsTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bundle/$<CONFIG>")
+    foreach(path IN LISTS game_assets)
+        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/bundle/$<CONFIG>/${path}" INPUT "${CMAKE_CURRENT_SOURCE_DIR}/${path}")
+    endforeach()
+    add_test(NAME BundleAssetsTests COMMAND BundleAssetsTests)
     add_executable(MatchUITests tests/MatchUITests.cpp)
     target_link_libraries(MatchUITests PRIVATE GameUI)
     add_test(NAME MatchUITests COMMAND MatchUITests)
@@ -327,6 +354,10 @@ if(BUILD_TESTING)
     add_test(NAME LobbyIdentityTests COMMAND LobbyIdentityTests)
     add_executable(FullMatchIntegrationTests tests/FullMatchIntegrationTests.cpp)
     target_link_libraries(FullMatchIntegrationTests PRIVATE GameUI)
+    add_test(NAME DirectLAN COMMAND FullMatchIntegrationTests 2 "${CMAKE_CURRENT_BINARY_DIR}" direct)
+    set_tests_properties(DirectLAN PROPERTIES TIMEOUT 180 LABELS "lan;sdl;touch;full-match"
+        RESOURCE_LOCK playerPort2 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
     foreach(card IN ITEMS cargo storm)
         add_test(NAME EncounterLAN${card} COMMAND FullMatchIntegrationTests 2 "${CMAKE_CURRENT_BINARY_DIR}" ${card})
         set_tests_properties(EncounterLAN${card} PROPERTIES TIMEOUT 90 LABELS "lan;sdl;touch"

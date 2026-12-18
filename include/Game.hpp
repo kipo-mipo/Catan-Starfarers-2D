@@ -16,6 +16,7 @@
 #include "GameOverPanel.hpp"
 #include "GameHUD.hpp"
 #include "PointerInput.hpp"
+#include "JoinPanel.hpp"
 
 #include <atomic>
 #include <optional>
@@ -42,7 +43,14 @@ private:
     void render();
     void renderMatch();
     void renderLobby();
-    enum class MenuView { Home, Profile, Controls };
+    enum class MenuView { Home, Profile, Controls, Join };
+    JoinPanel joinPanel;
+    Button hostButton{{80,556,420,54},"Host LAN Game"};
+    Button nextAddress{{882,34,120,56},"Next IP"};
+    Button copyAddress{{1016,34,204,56},"Copy Address"};
+    std::size_t addressIndex=0;
+    std::string hostEndpoint() const;
+    void renderMobileLobby();
     MenuView menuView=MenuView::Home;
     Button profileButton{{80,316,420,60},""};
     Button editLobbyProfile{{410,102,160,46},"Edit profile"};

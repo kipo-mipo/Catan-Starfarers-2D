@@ -20,7 +20,14 @@ Choose **Edit profile** for your name and color. **Play LAN Multiplayer** starts
 the existing discovery and hosting flow. **Controls** explains the mouse and
 touch gestures. The host selects a board and configures the match.
 
-Use `build/Debug/MyGame.exe --mobile-preview` for the compact landscape HUD.
+For an iPhone client, select **Host LAN Game** on Windows. Use **Next IP**
+if needed and **Copy Address** to share the displayed IPv4 address and TCP
+port. Enter them separately in **Join LAN Game** on the phone. See the
+[iPhone build and device checklist](docs/ios-build.md) for CMake presets,
+signing, permissions, troubleshooting and update instructions.
+
+Use `build/Debug/MyGame.exe --mobile-preview` for the compact landscape HUD
+and direct join flow. Use 127.0.0.1 for a host on the same PC.
 The [milestone guide](docs/ui-mobile-milestone-4.md) covers encounter selection,
 automatic Flight completion, touch input and reproducible screenshots.
 The [mobile roadmap](docs/mobile-integration-roadmap.md) describes packaging,

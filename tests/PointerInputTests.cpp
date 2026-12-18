@@ -38,10 +38,30 @@ int main()
     send(SDL_EVENT_FINGER_DOWN,1,100,100);
     send(SDL_EVENT_FINGER_CANCELED,1,100,100);
     check(send(SDL_EVENT_FINGER_UP,1,100,100).kind==Kind::None);
+    send(SDL_EVENT_FINGER_DOWN,1,100,100,Hit::Control);
+    send(SDL_EVENT_FINGER_DOWN,2,130,130,Hit::Board);
+    check(send(SDL_EVENT_FINGER_UP,2,130,130).kind==Kind::None);
+    check(send(SDL_EVENT_FINGER_UP,1,100,100).kind==Kind::None);
+    send(SDL_EVENT_FINGER_DOWN,1,30,40,Hit::Control);
+    send(SDL_EVENT_FINGER_MOTION,1,70,40,Hit::Control);
+    check(send(SDL_EVENT_FINGER_UP,1,30,40,Hit::Control).kind==Kind::None);
     const auto safe=MatchLayout::safeOutput({40,12,800,360},900,400,2700,1200);
     check(safe.x==120 && safe.y==36 && safe.w==2400 && safe.h==1080);
     const auto inset=MatchLayout::safeOutput({7,11,502,304},520,330,780,495);
     check(inset.x==11 && inset.y==17 && inset.x+inset.w<=763 && inset.y+inset.h<=472);
+    // Landscape point sizes, asymmetric camera insets in both orientations and Retina scale.
+    struct Screen { int w,h,left,right,bottom,density; };
+    for (auto s : {Screen{667,375,0,0,0,2},Screen{812,375,44,44,21,3},
+                   Screen{844,390,47,47,21,3},Screen{852,393,59,24,21,3},Screen{932,430,24,59,21,3}})
+    {
+        const auto pixels=MatchLayout::safeOutput({s.left,0,s.w-s.left-s.right,s.h-s.bottom},
+            s.w,s.h,s.w*s.density,s.h*s.density);
+        const auto layout=MatchLayout::touch(pixels.w,pixels.h,float(s.density));
+        check(layout.mobile && layout.board.h>0 && layout.board.y+layout.board.h==layout.hand.y);
+        for (auto b : {layout.menu,layout.finish,layout.trade,layout.fit,layout.card(4),layout.player(5,6),
+                       layout.anchor({0,layout.board.y}),layout.shipAnchor({layout.board.w,layout.hand.y-1},true)})
+            check(b.x>=0 && b.y>=0 && b.x+b.w<=layout.width && b.y+b.h<=layout.height);
+    }
     for (auto [w,h] : {SDL_Point{800,360},SDL_Point{1024,768},SDL_Point{2532,1170},SDL_Point{390,844},SDL_Point{1280,720}})
     {
         auto layout=MatchLayout::touch(w,h,w>2000?3.f:1.f);

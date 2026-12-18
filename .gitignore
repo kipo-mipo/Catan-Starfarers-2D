@@ -1,6 +1,13 @@
 # CMake build output
 /build/
 /dist/Windows/
+*.xcodeproj/
+*.xcuserstate
+*.mobileprovision
+*.p12
+*.p8
+*.cer
+CMakeUserPresets.json
 
 # VS Code local cache
 .vscode/.cmake/

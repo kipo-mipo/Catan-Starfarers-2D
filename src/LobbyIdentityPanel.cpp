@@ -10,7 +10,6 @@
 
 namespace
 {
-constexpr SDL_FRect nameBounds{80, 188, 480, 46};
 constexpr float wheelX = 170, wheelY = 318, radius = 65;
 constexpr float tau = 2 * std::numbers::pi_v<float>;
 
@@ -27,11 +26,6 @@ PlayerColor hsv(float hue, float saturation, float value)
     return {static_cast<Uint8>(std::round((channels[0] + m) * 255)),
             static_cast<Uint8>(std::round((channels[1] + m) * 255)),
             static_cast<Uint8>(std::round((channels[2] + m) * 255))};
-}
-bool insideName(float x, float y)
-{
-    return x >= nameBounds.x && x < nameBounds.x + nameBounds.w
-        && y >= nameBounds.y && y < nameBounds.y + nameBounds.h;
 }
 }
 
@@ -107,7 +101,8 @@ bool LobbyIdentityPanel::handleEvent(const SDL_Event& event, SDL_Window* window)
         if (event.button.button == SDL_BUTTON_LEFT)
         {
             const bool wasFocused = nameFocused;
-            focusName(insideName(event.button.x, event.button.y), window);
+            const SDL_FPoint p{event.button.x,event.button.y};
+            focusName(SDL_PointInRectFloat(&p,&nameBounds), window);
             if (nameFocused && wasFocused)
             {
                 cursor=0;
@@ -173,13 +168,13 @@ void LobbyIdentityPanel::render(SDL_Renderer* renderer) const
 {
     SDL_Color previous;
     SDL_GetRenderDrawColor(renderer, &previous.r, &previous.g, &previous.b, &previous.a);
-    ui::text(renderer,{80,150,480,32},"Display name    /    24 ASCII characters",17,ui::muted);
+    ui::text(renderer,{80,nameBounds.y-38,480,32},"Display name    /    24 ASCII characters",17,ui::muted);
     ui::box(renderer,nameBounds,ui::panel,nameFocused?ui::cyan:ui::line);
     if (nameFocused && selectAll)
-        ui::fill(renderer,{90,195,float(ui::textWidth(draftName,20)),32},{39,91,126,255});
-    ui::text(renderer,{90,188,460,46},name(),20);
+        ui::fill(renderer,{90,nameBounds.y+nameBounds.h/2-16,float(ui::textWidth(draftName,20)),32},{39,91,126,255});
+    ui::text(renderer,{90,nameBounds.y,460,nameBounds.h},name(),20);
     if (nameFocused && !selectAll && (SDL_GetTicks()/500)%2==0)
-        ui::fill(renderer,{90.f+ui::textWidth(draftName.substr(0,cursor),20),199,2,24},ui::cyan);
+        ui::fill(renderer,{90.f+ui::textWidth(draftName.substr(0,cursor),20),nameBounds.y+nameBounds.h/2-12,2,24},ui::cyan);
     const auto tint=color();
     art::piece(renderer,{293,284},{tint.r,tint.g,tint.b,255},art::Piece::ColonyShip);
     ui::text(renderer,{322,264,228,40},"Piece color",21);

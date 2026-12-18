@@ -40,6 +40,11 @@ public:
     LanLobby& operator=(const LanLobby&) = delete;
 
     void begin();
+    void hostGame(); // Listen immediately, without election.
+    void joinDirect(const std::string& ipv4, const std::string& port);
+    static constexpr const char* protocol = "CSF23";
+    std::uint16_t listeningPort() const;
+    const std::vector<std::string>& hostAddresses() const;
     void leave();
     void update();
     void update(float elapsedSeconds); // Nonblocking; call once per frame.

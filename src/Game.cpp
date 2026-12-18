@@ -2,7 +2,7 @@
 #include "MatchUI.hpp"
 #include "SpaceArt.hpp"
 
-#include <iostream>
+#include <exception>
 #include <algorithm>
 
 bool Game::init(bool preview)
@@ -12,12 +12,27 @@ bool Game::init(bool preview)
     mobile=true;
 #endif
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
+#if defined(SDL_PLATFORM_IOS)
+    SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
-        std::cerr << "SDL_Init failed: " << SDL_GetError() << '\n';
+        SDL_Log("SDL_Init failed: %s",SDL_GetError());
         return false;
     }
 
+#if defined(SDL_PLATFORM_IOS)
+    try
+    {
+        assets::verifyBundle();
+        SDL_Log("Board manifest and sector catalog loaded from %s",SDL_GetBasePath());
+    }
+    catch (const std::exception& error)
+    {
+        SDL_Log("Cannot load bundled game assets: %s",error.what());
+        return false;
+    }
+#endif
     window = SDL_CreateWindow(
         "Catan Starfarers 2D",
         preview?900:1280,
@@ -27,7 +42,7 @@ bool Game::init(bool preview)
 
     if (!window)
     {
-        std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << '\n';
+        SDL_Log("SDL_CreateWindow failed: %s",SDL_GetError());
         return false;
     }
 
@@ -35,14 +50,14 @@ bool Game::init(bool preview)
 
     if (!renderer)
     {
-        std::cerr << "SDL_CreateRenderer failed: " << SDL_GetError() << '\n';
+        SDL_Log("SDL_CreateRenderer failed: %s",SDL_GetError());
         return false;
     }
 
     SDL_SetRenderLogicalPresentation(renderer, 1280, 720, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     if (!ui::initialize(renderer))
     {
-        std::cerr << "Cannot initialize embedded HUD font: " << SDL_GetError() << '\n';
+        SDL_Log("Cannot initialize embedded HUD font: %s",SDL_GetError());
         return false;
     }
     if (!art::initialize(renderer)) SDL_Log("Starfield fallback: %s",SDL_GetError());
@@ -50,7 +65,21 @@ bool Game::init(bool preview)
     autoButton.setPrimary(true);
     startButton.setPrimary(true);
     doneButton.setPrimary(true);
-    if (!SDL_AddEventWatch(lifecycle,this)) return false;
+    if (mobile)
+    {
+        autoButton.setText("Join LAN Game");
+        autoButton.setBounds({60,278,420,68});
+        controlsButton.setBounds({60,362,420,60});
+        profileButton.setBounds({60,202,420,60});
+        editLobbyProfile.setBounds({524,316,376,66});
+        identityPanel.useCompactLayout();
+    }
+    if (!SDL_AddEventWatch(lifecycle,this))
+    {
+        SDL_Log("Cannot watch lifecycle events: %s",SDL_GetError());
+        return false;
+    }
+    layoutMatch();
     running = true;
     return true;
 }
@@ -77,7 +106,7 @@ void Game::run()
             break;
         }
 
-        if (background.load()) { SDL_Delay(30); continue; }
+        if (background.load() || interrupted.load()) { SDL_Delay(30); continue; }
         update(resetClock?0.f:std::clamp(deltaTime,0.f,.25f));
         resetClock=false;
         render();
@@ -104,12 +133,14 @@ void Game::cancelInput()
 {
     pointerInput.cancel();
     cancelMatchInput();
+    joinPanel.cancel(window);
     identityPanel.cancelInteraction(window);
     settingsPanel.cancelInteraction();
     boardSelectionPanel.cancelInteraction();
     SDL_Event lost{};
     lost.type=SDL_EVENT_WINDOW_FOCUS_LOST;
-    for (auto* b:{&editLobbyProfile,&autoButton,&startButton,&settingsButton,&controlsButton,&profileButton,&doneButton}) b->handleEvent(lost);
+    for (auto* b:{&editLobbyProfile,&autoButton,&startButton,&settingsButton,&controlsButton,&profileButton,
+                  &doneButton,&hostButton,&copyAddress,&nextAddress}) b->handleEvent(lost);
     if (results) results->handleEvent(lost);
 }
 
@@ -148,15 +179,17 @@ void Game::layoutMatch()
     const auto pixels=MatchLayout::safeOutput(safe,ww,wh,w,h);
     const auto next=mobile ? MatchLayout::touch(pixels.w,pixels.h,SDL_GetWindowDisplayScale(window))
                            : MatchLayout::calculate(pixels.w,pixels.h);
-    if (playing==matchCanvas && layout.mobile==mobile && SDL_RectsEqual(&pixels,&safePixels)
+    const bool compactMenu=mobile && !results && !playing;
+    const int cw=playing?next.width:compactMenu?960:1280, ch=playing?next.height:compactMenu?520:720;
+    if (playing==matchCanvas && canvas.w==cw && canvas.h==ch && layout.mobile==mobile && SDL_RectsEqual(&pixels,&safePixels)
         && layout.width==next.width && layout.height==next.height) return;
     safePixels=pixels;
+    quitButton.setVisible(!mobile);
     matchCanvas=playing;
     pointerInput.cancel();
     cancelMatchInput();
     turnPanel.stackedShips_.clear();
     layout=next;
-    const int cw=playing?layout.width:1280, ch=playing?layout.height:720;
     const float scale=std::min(float(pixels.w)/cw,float(pixels.h)/ch);
     canvas={0,0,cw,ch};
     if (pixels.w==w && pixels.h==h)
@@ -175,6 +208,7 @@ void Game::layoutMatch()
         SDL_SetRenderViewport(renderer,&canvas);
     }
     identityPanel.updateKeyboard(window,renderer);
+    joinPanel.updateKeyboard(window);
     if (playing)
     {
         fitButton.setBounds(layout.fit);
@@ -236,6 +270,7 @@ void Game::syncControls()
     if (popup == Popup::Menu)
     {
         layout.centerPanel(412,mobile && t?112:48);
+        if (mobile) layout.leave.w=412;
         if (mobile && t)
         {
             const float x=float(layout.content.x), y=layout.content.y+64.f;
@@ -503,19 +538,23 @@ void Game::handleEvents()
             running = false;
         }
 
-        if (event.type==SDL_EVENT_RENDER_DEVICE_LOST) { running=false; break; }
+        if (event.type==SDL_EVENT_RENDER_DEVICE_LOST) { SDL_Log("Renderer device lost"); running=false; break; }
         if (event.type==SDL_EVENT_RENDER_DEVICE_RESET)
         {
             cancelInput();
             art::invalidate(renderer);
             ui::invalidate(renderer);
-            if (!ui::initialize(renderer)) { running=false; break; }
+            if (!ui::initialize(renderer)) { SDL_Log("Font reset failed: %s",SDL_GetError()); running=false; break; }
             art::initialize(renderer);
             safePixels={};
             layoutMatch();
         }
         if (background.load() || interrupted.load()) continue;
-        if (event.type==SDL_EVENT_WINDOW_FOCUS_LOST || event.type==SDL_EVENT_FINGER_CANCELED) cancelInput();
+        if (event.type==SDL_EVENT_WINDOW_FOCUS_LOST || event.type==SDL_EVENT_FINGER_CANCELED)
+        {
+            cancelInput();
+            if (event.type==SDL_EVENT_WINDOW_FOCUS_LOST) resetClock=true;
+        }
         if (event.type==SDL_EVENT_WINDOW_RESIZED || event.type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
             event.type==SDL_EVENT_WINDOW_SAFE_AREA_CHANGED || event.type==SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED)
         {
@@ -625,6 +664,11 @@ void Game::dispatch(SDL_Event event)
     }
     if (gameRules) return; // Leaving, before the next update.
     const bool home=state==LanLobby::State::Idle || state==LanLobby::State::Error;
+    if (menuView==MenuView::Join)
+    {
+        if (joinPanel.handleEvent(event,window,lobby)) menuView=MenuView::Home;
+        return;
+    }
     if (menuView!=MenuView::Home)
     {
         if (menuView==MenuView::Profile)
@@ -644,7 +688,12 @@ void Game::dispatch(SDL_Event event)
         if (profileButton.handleEvent(event)) menuView=MenuView::Profile;
         if (controlsButton.handleEvent(event)) menuView=MenuView::Controls;
         if (quitButton.handleEvent(event)) running=false;
-        if (autoButton.handleEvent(event)) lobby.begin();
+        if (autoButton.handleEvent(event))
+        {
+            if (mobile) menuView=MenuView::Join;
+            else lobby.begin();
+        }
+        if (!mobile && hostButton.handleEvent(event)) lobby.hostGame();
     }
     else
     {
@@ -653,6 +702,16 @@ void Game::dispatch(SDL_Event event)
             cancelInput();
             menuView=MenuView::Profile;
             return;
+        }
+        if (canEditSettings && !lobby.hostAddresses().empty())
+        {
+            if (lobby.hostAddresses().size()>1 && nextAddress.handleEvent(event))
+            {
+                addressIndex=(addressIndex+1)%lobby.hostAddresses().size();
+                copyAddress.setText("Copy Address");
+            }
+            if (copyAddress.handleEvent(event))
+                copyAddress.setText(SDL_SetClipboardText(hostEndpoint().c_str()) ? "Copied" : "Copy failed");
         }
         boardSelectionPanel.handleEvent(event,lobby);
         // Feed disabled/hidden buttons too, so a press cannot survive a state change.
@@ -665,7 +724,19 @@ void Game::dispatch(SDL_Event event)
 void Game::update(float deltaTime)
 {
     menuSeconds=BoardPresentation::advance(menuSeconds,deltaTime);
+    const auto previousState=lobby.state();
     lobby.update(deltaTime);
+    if (previousState!=lobby.state())
+    {
+        cancelInput();
+        if (menuView==MenuView::Join && lobby.state()==LanLobby::State::Joined) menuView=MenuView::Home;
+        if (mobile && lobby.state()==LanLobby::State::Error) menuView=MenuView::Join;
+    }
+    if (lobby.state()!=LanLobby::State::Hosting)
+    {
+        addressIndex=0;
+        copyAddress.setText("Copy Address");
+    }
     boardSelectionPanel.update(lobby);
     if (lobby.matchStarted() && (!gameRules || initializedMatchId != lobby.matchId()))
     {
@@ -750,7 +821,8 @@ void Game::update(float deltaTime)
     }
     else if (!gameRules)
     {
-        leaveButton.setBounds({60,570,510,60}); quitButton.setBounds({298,486,202,54});
+        leaveButton.setBounds(mobile?SDL_FRect{524,398,376,66}:SDL_FRect{60,570,510,60});
+        quitButton.setBounds({298,486,202,54});
     }
 }
 
@@ -1025,6 +1097,7 @@ void Game::shutdown()
     colonyPanel.reset();
     turnPanel.reset();
     gameRules.reset();
+    joinPanel.cancel(window);
     identityPanel.cancelInteraction(window);
 
     SDL_DestroyRenderer(renderer);

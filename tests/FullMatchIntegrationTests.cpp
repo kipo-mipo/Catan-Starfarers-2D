@@ -25,7 +25,7 @@ struct GameBoardIntegrationTest
     std::vector<std::unique_ptr<Game>> games;
     Trace trace;
 
-    GameBoardIntegrationTest(int count, const char* directory, bool mobilePreview=false)
+    GameBoardIntegrationTest(int count, const char* directory, bool mobilePreview=false, bool direct=false)
         : config{"Loopback",count,42,734,42,9}, output(directory), trace{config}
     {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
@@ -35,7 +35,7 @@ struct GameBoardIntegrationTest
         for (int i=0; i<count; ++i)
         {
             auto& game = *games.emplace_back(std::make_unique<Game>(static_cast<std::uint16_t>(45930+count)));
-            check(game.init(mobilePreview),"SDL initialization");
+            check(game.init(mobilePreview || (direct && i>0)),"SDL initialization");
             check(game.lobby.setIdentity(names[i],colors[i]),"Set synchronized identity");
         }
     }
@@ -187,15 +187,85 @@ struct GameBoardIntegrationTest
               "Single touch submits requested type and dismisses controls");
     }
 
-    void setup()
+    void joinByTouch()
     {
-        host().begin();
-        pump([&] { return host().state() == LanLobby::State::Hosting; });
-        check(host().setBoard(board::BoardSerializer::load("assets/boards/classic.json")),"Select Classic");
-        for (std::size_t i=1; i<games.size(); ++i)
+        auto& desktop=*games.front();
+        auto& phone=*games.back();
+        click(desktop,150,578);
+        check(host().state()==LanLobby::State::Hosting && host().listeningPort(),"Explicit host");
+        for (const auto& address:host().hostAddresses())
+            check(!address.empty() && !address.starts_with("127.") && address!="0.0.0.0","Report adapter IPv4");
+        capture(desktop,"direct-host");
+        SDL_SetWindowSize(phone.window,844,390);
+        phone.handleEvents();
+        phone.update(0);
+        check(phone.mobile && !phone.quitButton.isVisible(),"Touch menu without quit");
+        capture(phone,"direct-home");
+        tap(phone,phone.profileButton.center());
+        tap(phone,{148,130});
+        check(SDL_TextInputActive(phone.window),"Profile keyboard");
+        SDL_Event reset{};
+        reset.type=SDL_EVENT_RENDER_DEVICE_RESET;
+        SDL_PushEvent(&reset);
+        phone.handleEvents();
+        check(phone.running && !SDL_TextInputActive(phone.window),"Renderer reset cancels input");
+        capture(phone,"direct-profile");
+        tap(phone,phone.doneButton.center());
+        tap(phone,phone.autoButton.center());
+        check(phone.menuView==Game::MenuView::Join && phone.lobby.state()==LanLobby::State::Idle,
+              "Open form without network traffic");
+        tap(phone,{460,224});
+        check(phone.menuView==Game::MenuView::Home,"Back dismisses join");
+        tap(phone,phone.autoButton.center());
+        tap(phone,{140,130});
+        check(SDL_TextInputActive(phone.window),"Address keyboard");
+        SDL_Event loss{};
+        loss.type=SDL_EVENT_WINDOW_FOCUS_LOST;
+        SDL_PushEvent(&loss);
+        phone.handleEvents();
+        check(!SDL_TextInputActive(phone.window),"Interruption closes keyboard");
+        auto type=[&](const std::string& value) {
+            SDL_Event e{};
+            e.type=SDL_EVENT_TEXT_INPUT;
+            e.text.text=value.c_str();
+            phone.dispatch(e);
+        };
+        tap(phone,{140,130});
+        type("127.0.0.1");
+        tap(phone,{620,128});
+        tap(phone,{210,220});
+        check(phone.lobby.state()==LanLobby::State::Error,"Missing port must offer retry");
+        capture(phone,"direct-error");
+        tap(phone,{460,130});
+        type(std::to_string(host().listeningPort()));
+        tap(phone,{620,128});
+        check(!SDL_TextInputActive(phone.window),"Done dismisses numeric keyboard");
+        tap(phone,{210,220});
+        pump([&]{ return phone.lobby.state()==LanLobby::State::Joined; });
+        check(phone.lobby.roster()==host().roster() && phone.lobby.selectedBoard()==host().selectedBoard(),
+              "Direct join synchronizes roster and board");
+        capture(phone,"direct-lobby");
+        tap(phone,phone.leaveButton.center());
+        pump([&]{ return host().roster().size()==1; });
+        tap(phone,phone.autoButton.center());
+        capture(phone,"direct-join");
+        tap(phone,{210,220});
+        pump([&]{ return phone.lobby.state()==LanLobby::State::Joined; });
+    }
+
+    void setup(bool direct=false)
+    {
+        if (direct) joinByTouch();
+        else
         {
-            games[i]->lobby.begin();
-            pump([&] { return games[i]->lobby.state() == LanLobby::State::Joined; });
+            host().begin();
+            pump([&] { return host().state() == LanLobby::State::Hosting; });
+            check(host().setBoard(board::BoardSerializer::load("assets/boards/classic.json")),"Select Classic");
+            for (std::size_t i=1; i<games.size(); ++i)
+            {
+                games[i]->lobby.begin();
+                pump([&] { return games[i]->lobby.state() == LanLobby::State::Joined; });
+            }
         }
         if (games.size()==6 && config.seed==42 && config.scenario=="Loopback")
         {
@@ -920,10 +990,11 @@ struct GameBoardIntegrationTest
         }
     }
 
-    void run()
+    void run(bool direct=false)
     {
-        setup();
-        for (auto& game : games) if (game->mobile) preview(*game,false);
+        setup(direct);
+        for (auto& game : games)
+            if (!direct && game->mobile) preview(*game,false);
         for (auto& game : games)
         {
             const auto& lobby = game->lobby;
@@ -977,9 +1048,10 @@ struct GameBoardIntegrationTest
             }
             else if (request.action == Action::BuildShip)
             {
-                preview(game,true);
+                const bool alreadyMobile=game.mobile;
+                if (!alreadyMobile) preview(game,true);
                 tapShip(game,request.shipBuild->launchNode,request.shipBuild->type);
-                preview(game,false);
+                if (!alreadyMobile) preview(game,false);
             }
             else if (request.action == Action::BuildSpaceport)
             {
@@ -1027,6 +1099,13 @@ struct GameBoardIntegrationTest
         if (games.size() == 2) check(actions.contains(Action::ClaimFriendshipCard),"Missing LAN station and claim");
         if (games.size() == 6) check(host().turn()->turnNumber() >= 7 && actions.contains(Action::CounterPlayerTrade)
             && actions.contains(Action::BuildSpaceport),"Expected full extension rotation, counter and Spaceport");
+        if (direct)
+        {
+            auto& phone=*games.back();
+            check(phone.mobile && !phone.quitButton.isVisible(),"Direct client stayed compact through victory");
+            capture(phone,"direct-victory");
+            preview(phone,false); // Compare both final frames at the same desktop resolution.
+        }
         inspect();
     }
 };
@@ -1040,8 +1119,9 @@ try
         GameBoardIntegrationTest hostPilot(2,argv[2]);
         hostPilot.stealing(true);
     }
-    GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2],argc==3 && std::stoi(argv[1])==2);
-    try { if (argc == 3) test.run(); else if (std::string_view(argv[3])=="cargo") test.encounterUI(7); else if (std::string_view(argv[3])=="storm") test.encounterUI(8); else if (std::string_view(argv[3])=="steal") test.stealing(); else test.broadcast(); }
+    const bool direct=argc==4 && std::string_view(argv[3])=="direct";
+    GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2],argc==3 && std::stoi(argv[1])==2,direct);
+    try { if (argc == 3 || direct) test.run(direct); else if (std::string_view(argv[3])=="cargo") test.encounterUI(7); else if (std::string_view(argv[3])=="storm") test.encounterUI(8); else if (std::string_view(argv[3])=="steal") test.stealing(); else test.broadcast(); }
     catch (...)
     {
         if (test.host().colonyDraft()) test.trace.report(*test.host().colonyDraft(),test.host().turn() ? &*test.host().turn() : nullptr);

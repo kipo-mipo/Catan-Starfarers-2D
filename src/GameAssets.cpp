@@ -20,10 +20,13 @@ fs::path resolve(const fs::path& path)
     if (path.is_absolute()) return path;
 #if defined(SDL_PLATFORM_ANDROID)
     return path; // SDL_IOFromFile searches APK assets by relative name.
+#elif defined(SDL_PLATFORM_IOS) || defined(STARFARERS_BUNDLE_TEST)
+    // SDL returns NSBundle.resourcePath on iOS. Never probe outside the bundle.
+    const auto* base=SDL_GetBasePath();
+    if (!base) throw std::runtime_error(SDL_GetError());
+    return utf8Path(base)/path;
 #else
-#if !defined(SDL_PLATFORM_IOS)
     if (fs::is_directory("assets/boards") || fs::is_regular_file(path)) return path;
-#endif
     const auto* base=SDL_GetBasePath();
     if (!base) return path;
     fs::path root=utf8Path(base);
@@ -41,7 +44,7 @@ std::string read(const fs::path& path,Sint64 limit)
     const auto name=resolve(path).generic_u8string();
     std::unique_ptr<SDL_IOStream,decltype(&SDL_CloseIO)> file(
         SDL_IOFromFile(reinterpret_cast<const char*>(name.c_str()),"rb"),SDL_CloseIO);
-    if (!file) throw std::runtime_error(SDL_GetError());
+    if (!file) throw std::runtime_error(path.generic_string()+": "+SDL_GetError());
     const auto length=SDL_GetIOSize(file.get());
     if (length<0 || length>limit) throw std::runtime_error("Invalid asset size");
     std::string data(static_cast<std::size_t>(length),'\0');
@@ -53,7 +56,7 @@ std::string read(const fs::path& path,Sint64 limit)
 
 std::vector<fs::path> boards()
 {
-#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS) || defined(STARFARERS_BUNDLE_TEST)
     return {
 #include "packaged_boards.inc"
     };
@@ -77,6 +80,14 @@ board::BoardDefinition boardFile(const fs::path& path)
 SectorCatalog catalog(const fs::path& path)
 {
     return SectorCatalogLoader::fromJson(read(path,1024*1024));
+}
+void verifyBundle()
+{
+    const auto files=boards();
+    if (files.empty()) throw std::runtime_error("Empty packaged board manifest");
+    for (const auto& file:files) boardFile(file);
+    if (catalog("assets/sectors/starfarers_sector_catalog.json").sectors.empty())
+        throw std::runtime_error("Empty sector catalog");
 }
 fs::path userDirectory()
 {

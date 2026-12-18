@@ -9,6 +9,7 @@
 class LobbyIdentityPanel
 {
 public:
+    void useCompactLayout() { nameBounds.y=104; nameBounds.h=56; }
     bool handleEvent(const SDL_Event& event, SDL_Window* window);
     void cancelInteraction(SDL_Window* window);
     void updateKeyboard(SDL_Window*,SDL_Renderer*) const;
@@ -17,6 +18,7 @@ public:
     PlayerColor color() const;
 
 private:
+    SDL_FRect nameBounds{80,188,480,46};
     void focusName(bool focused, SDL_Window* window);
     void insertText(const char* text);
     void pickColor(float x, float y);

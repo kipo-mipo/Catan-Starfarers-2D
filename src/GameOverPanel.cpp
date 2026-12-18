@@ -14,10 +14,22 @@ void fill(SDL_Renderer* r, SDL_FRect rect, SDL_Color c)
 
 void label(SDL_Renderer* r, float x, float y, const std::string& text, SDL_Color c, float scale = 2)
 {
-    SDL_SetRenderScale(r,scale,scale);
+    float sx, sy;
+    SDL_GetRenderScale(r,&sx,&sy);
+    // The viewport origin is in scaled units, including the phone's safe insets.
+    const bool inset=SDL_RenderViewportSet(r);
+    SDL_FRect viewport{};
+    if (inset) SDL_GetRenderViewportFloat(r,&viewport);
+    SDL_SetRenderScale(r,sx*scale,sy*scale);
+    if (inset)
+    {
+        const SDL_FRect scaled{viewport.x/scale,viewport.y/scale,viewport.w/scale,viewport.h/scale};
+        SDL_SetRenderViewportFloat(r,&scaled);
+    }
     SDL_SetRenderDrawColor(r,c.r,c.g,c.b,c.a);
     SDL_RenderDebugText(r,x/scale,y/scale,text.c_str());
-    SDL_SetRenderScale(r,1,1);
+    SDL_SetRenderScale(r,sx,sy);
+    if (inset) SDL_SetRenderViewportFloat(r,&viewport);
 }
 
 void chip(SDL_Renderer* r, float x, float y, PlayerColor c)
@@ -79,7 +91,7 @@ void GameOverPanel::render(SDL_Renderer* r) const
         chip(r,222,20,first.player.color);
         label(r,260,22,title,white);
         right(r,1234,22,first.points.total(),gold);
-        label(r,44,58,"Final board   /   Middle drag to pan   /   Wheel to zoom   /   Hover to inspect",muted,1.5f);
+        label(r,44,58,"Final board   /   Drag to pan   /   Pinch or wheel to zoom   /   Tap to inspect",muted,1.5f);
         return;
     }
 

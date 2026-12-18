@@ -3,6 +3,39 @@
 #include "SpaceArt.hpp"
 #include <cmath>
 
+std::string Game::hostEndpoint() const
+{
+    const auto& addresses=lobby.hostAddresses();
+    const auto ip=addresses.empty() ? "No active IPv4 address" : addresses[addressIndex%addresses.size()];
+    return ip+":"+std::to_string(lobby.listeningPort());
+}
+
+void Game::renderMobileLobby()
+{
+    using namespace ui;
+    const auto players=lobby.roster();
+    box(renderer,{36,32,452,456},navy,line);
+    text(renderer,{60,48,400,44},"Players    /    "+std::to_string(players.size())+" of 6",26,cyan);
+    for (int i=0;i<int(players.size());++i)
+    {
+        const auto& p=players[i];
+        const float y=102.f+i*62;
+        box(renderer,{56,y,412,56},panel,line);
+        art::piece(renderer,{86,y+28},{p.color.r,p.color.g,p.color.b,255},art::Piece::ColonyShip);
+        text(renderer,{116,y,262,56},p.name,22);
+        if (p.id==1) text(renderer,{398,y,66,56},"HOST",18,gold);
+        if (p.id==lobby.localPlayerId()) text(renderer,{398,y,66,56},"YOU",18,cyan);
+    }
+    box(renderer,{524,32,376,256},navy,line);
+    text(renderer,{548,48,328,42},"Connected to host",28,cyan);
+    const auto& board=lobby.selectedBoard();
+    text(renderer,{548,104,328,36},board?board->name:"Waiting for a board",24);
+    text(renderer,{548,148,328,36},std::to_string(lobby.settings().victoryPointsToWin)+" VP to win",22);
+    wrap(renderer,{548,202,328,66},"Waiting for the host to start the match.",21,muted);
+    editLobbyProfile.render(renderer);
+    leaveButton.render(renderer);
+}
+
 void Game::renderLobby()
 {
     using namespace ui;
@@ -12,16 +45,18 @@ void Game::renderLobby()
     art::stars(r,{-24+20*float(std::sin(menuSeconds*.05236)),0,1328,720});
     const auto state=lobby.state();
     const bool home=state==LanLobby::State::Idle || state==LanLobby::State::Error;
-    art::planet(r,{1160,726},415,{74,132,213,255},2381,menuSeconds);
-    art::planet(r,{794,152},58,{239,163,101,255},791,menuSeconds);
+    art::planet(r,mobile?SDL_FPoint{900,560}:SDL_FPoint{1160,726},mobile?286.f:415.f,{74,132,213,255},2381,menuSeconds);
+    art::planet(r,mobile?SDL_FPoint{656,78}:SDL_FPoint{794,152},58,{239,163,101,255},791,menuSeconds);
+    if (menuView==MenuView::Join) { joinPanel.render(r,lobby); return; }
     if (home || menuView!=MenuView::Home)
     {
-        art::freighter(r,{918,323+5*float(std::sin(menuSeconds*.5236))});
+        art::freighter(r,{mobile?766.f:918.f,(mobile?236:323)+5*float(std::sin(menuSeconds*.5236))});
         if (menuView!=MenuView::Home)
         {
-            box(r,{52,78,536,420},navy,line);
             const bool profile=menuView==MenuView::Profile;
-            text(r,{80,96,480,46},profile?"Player profile":"Controls",32);
+            const bool compactProfile=mobile && profile;
+            box(r,compactProfile?SDL_FRect{52,16,536,482}:SDL_FRect{52,78,536,420},navy,line);
+            text(r,{80,compactProfile?24.f:96.f,480,46},profile?"Player profile":"Controls",32);
             if (profile) identityPanel.render(r);
             else
             {
@@ -37,26 +72,36 @@ void Game::renderLobby()
             doneButton.render(r);
             return;
         }
-        fill(r,{82,120,46,4},cyan);
-        text(r,{80,142,500,46},"CATAN",36,cyan);
-        text(r,{76,181,620,100},"STARFARERS 2D",84);
+        const float x=mobile?60.f:80.f, y=mobile?32.f:120.f;
+        fill(r,{x+2,y,46,4},cyan);
+        text(r,{x,y+22,500,46},"CATAN",36,cyan);
+        text(r,{x-4,y+61,mobile?500.f:620.f,100},"STARFARERS 2D",mobile?68:84);
         profileButton.render(r);
         const auto color=identityPanel.color();
-        art::piece(r,{112,346},{color.r,color.g,color.b,255},art::Piece::ColonyShip);
-        text(r,{144,316,206,60},identityPanel.name(),21);
-        text(r,{352,316,128,60},"Edit profile",18,cyan,Align::Right);
+        const auto profile=profileButton.rect();
+        art::piece(r,{x+32,profile.y+30},{color.r,color.g,color.b,255},art::Piece::ColonyShip);
+        text(r,{x+64,profile.y,206,60},identityPanel.name(),21);
+        text(r,{x+272,profile.y,128,60},"Edit profile",18,cyan,Align::Right);
         autoButton.render(r);
         controlsButton.render(r);
         quitButton.render(r);
+        if (!mobile) hostButton.render(r);
         if (state==LanLobby::State::Error)
-            wrap(r,{80,560,560,100},"Connection error   /   "+lobby.status(),19,gold);
+            wrap(r,{x,mobile?432.f:616.f,560,90},"Connection error   /   "+lobby.status(),19,gold);
         return;
     }
+    if (mobile) { renderMobileLobby(); return; }
     fill(r,{0,0,1280,720},{5,13,27,173});
     const bool host=state==LanLobby::State::Hosting;
     const bool joined=state==LanLobby::State::Joined;
     text(r,{60,34,500,56},"LAN lobby",40);
-    text(r,{620,34,600,56},host?"Hosting":joined?"Connected to host":lobby.status(),22,cyan,Align::Right);
+    if (host)
+    {
+        text(r,{312,34,554,56},std::string("Hosting   /   ")+LanLobby::protocol+"   /   TCP "+hostEndpoint(),22,cyan,Align::Right);
+        if (lobby.hostAddresses().size()>1) nextAddress.render(r);
+        if (!lobby.hostAddresses().empty()) copyAddress.render(r);
+    }
+    else text(r,{620,34,600,56},joined?"Connected to host":lobby.status(),22,cyan,Align::Right);
     const auto players=lobby.roster();
     text(r,{60,109,510,38},"Players    /    "+to_string(players.size())+" of 6",22,cyan);
     for (int i=0;i<6;++i)
