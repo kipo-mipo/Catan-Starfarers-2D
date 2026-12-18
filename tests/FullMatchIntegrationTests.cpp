@@ -227,7 +227,8 @@ struct GameBoardIntegrationTest
         notify(SDL_EVENT_DID_ENTER_BACKGROUND);
         notify(SDL_EVENT_DID_ENTER_FOREGROUND);
         phone.update(0);
-        check(phone.lobby.state()==LanLobby::State::Idle && !phone.lobby.listeningPort(),"Background closes mobile host");
+        check(phone.lobby.state()==LanLobby::State::Hosting && phone.lobby.listeningPort(),"Background retains mobile host");
+        tap(phone,phone.leaveButton.center());
         tap(phone,phone.profileButton.center());
         tap(phone,{148,130});
         check(SDL_TextInputActive(phone.window),"Profile keyboard");
@@ -280,6 +281,56 @@ struct GameBoardIntegrationTest
         pump([&]{ return phone.lobby.state()==LanLobby::State::Joined; });
     }
 
+    void interruptPhone(bool manual = false)
+    {
+        auto& desktop = *games.front();
+        auto& phone = *games.back();
+        const auto match = host().matchId();
+        const auto revision = host().colonyDraft()->revision();
+        const auto before = wire(*host().colonyDraft());
+        const auto ownerId = phone.lobby.localPlayerId();
+        SDL_Event event{};
+        event.type = SDL_EVENT_DID_ENTER_BACKGROUND;
+        Game::lifecycle(&phone,&event);
+        phone.handleEvents();
+        check(phone.background && phone.lobby.rejoining(),"Mobile suspension discards TCP stream");
+        const auto deadline = Clock::now()+5s;
+        while (host().connected(ownerId) && Clock::now()<deadline)
+        {
+            desktop.update(0);
+            std::this_thread::sleep_for(2ms);
+        }
+        check(host().pausedFor()==ownerId && !host().connected(ownerId),"Pause identifies suspended player");
+        if (!host().turn()) check(!host().skipPlayerTurn(),"Starting placement cannot be skipped");
+        if (host().turn() && host().turn()->requiresPresence(ownerId,*host().colonyDraft(),
+            desktop.matchBoard.data()->topology,*host().matchSetup()))
+            check(!host().skipPlayerTurn(),"Unsafe choice cannot be skipped");
+        check(!host().requestTurnAction(Action::FinishFlight) && !host().requestSkipBonus(),"No input while paused");
+        if (manual)
+        {
+            capture(desktop,"reconnect-pause");
+            tap(desktop,desktop.waitButton.center());
+            check(host().waiting(),"Host waits from pause dialog");
+        }
+        desktop.update(10);
+        check(wire(*host().colonyDraft())==before, "Paused clock cannot advance");
+        event.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+        Game::lifecycle(&phone,&event);
+        phone.handleEvents();
+        if (manual)
+        {
+            phone.lobby.leave();
+            phone.update(0);
+            capture(phone,"reconnect-home");
+            tap(phone,phone.rejoinButton.center());
+            check(phone.lobby.rejoining(),"Manual rejoin from mobile menu");
+        }
+        pump([&] { return phone.lobby.matchStarted() && !host().pausedFor(); });
+        check(phone.lobby.localPlayerId()==ownerId && phone.lobby.matchId()==match &&
+            !phone.lobby.placementPending() && host().connected(ownerId),"Original mobile seat restored");
+        converge(revision);
+    }
+
     void setup(bool direct=false)
     {
         if (direct) joinByTouch();
@@ -300,8 +351,11 @@ struct GameBoardIntegrationTest
             capture(*games.front(),"lobby-six");
         }
         start();
+        std::set<MatchSetupPhase> interrupted;
         while (!host().turn())
         {
+            if (direct && interrupted.insert(host().colonyDraft()->phase()).second)
+                interruptPhone(interrupted.size()==1);
             const auto& s = *host().colonyDraft();
             const auto revision = s.revision();
             auto& peer = owner(s.activePlayer()).lobby;
@@ -453,6 +507,8 @@ struct GameBoardIntegrationTest
         }
         click(client,620,656);
         check(client.lobby.state() == LanLobby::State::Idle && !client.results,"Leave finished lobby");
+        pump([&] { return !host().connected(static_cast<int>(games.size())); });
+        check(host().returnToLobby(), "Host closes completed match");
         pump([&] { return !game.results && host().roster().size()+1 == games.size(); });
         client.lobby.begin();
         start();
@@ -1068,6 +1124,7 @@ struct GameBoardIntegrationTest
         check(!client.placementError().empty() && host().colonyDraft()->revision() == initial,"Rejected request did not recover");
         trace.rejected = client.placementError();
         std::set<Action> actions;
+        std::set<Action> interrupted;
         while (!host().turn()->winner(*host().colonyDraft()))
         {
             const auto& state = *host().colonyDraft();
@@ -1077,6 +1134,7 @@ struct GameBoardIntegrationTest
             auto& game = owner(id);
             auto& peer = game.lobby;
             const auto request = decide(*peer.turn(),*peer.colonyDraft(),game.matchBoard.data()->topology,*peer.matchSetup());
+            if (direct && interrupted.insert(request.action).second) interruptPhone();
             trace.begin(request,id);
             actions.insert(request.action);
             const auto automatic=host().turn()->automaticAction(state);

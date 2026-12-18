@@ -91,6 +91,7 @@ bool Game::init(bool preview)
     doneButton.setPrimary(true);
     if (mobile)
     {
+        rejoinButton.setBounds({514,278,368,68});
         autoButton.setText("Play LAN Multiplayer");
         autoButton.setBounds({60,278,420,68});
         hostButton.setBounds({60,358,204,60});
@@ -168,7 +169,7 @@ void Game::cancelInput()
     SDL_Event lost{};
     lost.type=SDL_EVENT_WINDOW_FOCUS_LOST;
     for (auto* b:{&editLobbyProfile,&autoButton,&startButton,&settingsButton,&controlsButton,&profileButton,
-                  &doneButton,&hostButton,&joinButton,&copyAddress,&nextAddress}) b->handleEvent(lost);
+                  &rejoinButton,&doneButton,&hostButton,&joinButton,&copyAddress,&nextAddress}) b->handleEvent(lost);
     if (results) results->handleEvent(lost);
 }
 
@@ -188,7 +189,7 @@ void Game::cancelMatchInput()
     }
     colonyPanel.cancelPresses();
     turnPanel.cancelPresses();
-    for (auto* b : {&viewBoard,&returnToCards,&productionButton,&closeButton,&historyButton,&menuButton,&buildButton,&offerButton}) b->handleEvent(lost);
+    for (auto* b : {&waitButton,&skipButton,&exitPause,&viewBoard,&returnToCards,&productionButton,&closeButton,&historyButton,&menuButton,&buildButton,&offerButton}) b->handleEvent(lost);
     fitButton.handleEvent(lost);
     leaveButton.handleEvent(lost);
     quitButton.handleEvent(lost);
@@ -557,14 +558,10 @@ void Game::handleEvents()
     if (interrupted.exchange(false))
     {
         cancelInput();
-        // An alert only resigns active. A real background transition stops hosting.
-        if (enteredBackground.exchange(false) && mobile &&
-            (lobby.state()==LanLobby::State::Hosting || lobby.state()==LanLobby::State::Searching))
+        // A temporary alert only cancels input. A suspension invalidates TCP streams.
+        if (enteredBackground.exchange(false) && mobile)
         {
-            lobby.leave();
-#ifdef SDL_PLATFORM_IOS
-            SDL_EnableScreenSaver();
-#endif
+            lobby.suspend();
             menuView=MenuView::Home;
         }
         resetClock=true;
@@ -616,12 +613,13 @@ void Game::handleFinger(const SDL_TouchFingerEvent& finger)
     using Kind=PointerInput::Kind;
     const SDL_FPoint p{finger.x,finger.y};
     Hit surface=Hit::Control;
-    if (settingsPanel.isOpen()) surface=settingsPanel.sliderAt(p) ? Hit::Slider : Hit::List;
+    if (lobby.pausedFor()) surface=Hit::Control;
+    else if (settingsPanel.isOpen()) surface=settingsPanel.sliderAt(p) ? Hit::Slider : Hit::List;
     else if (menuView==MenuView::Profile && std::hypot(p.x-170,p.y-318)<=65) surface=Hit::Color;
     else if (matchCanvas && popup!=Popup::None) surface=Hit::List;
     else if (matchCanvas && !hud.presenting() && layout.onBoard(p)) surface=Hit::Board;
     else if (results && results->viewingBoard() && SDL_PointInRectFloat(&p,&GameOverPanel::viewport)) surface=Hit::Board;
-    if (finger.type==SDL_EVENT_FINGER_DOWN && hud.presenting() && matchCanvas) { pointerInput.cancel(); return; }
+    if (!lobby.pausedFor() && finger.type==SDL_EVENT_FINGER_DOWN && hud.presenting() && matchCanvas) { pointerInput.cancel(); return; }
     const auto gesture=pointerInput.finger(finger,surface,9.f);
     if (gesture.kind==Kind::Camera)
     {
@@ -659,6 +657,28 @@ void Game::dispatch(SDL_Event event)
     if (results && event.type == SDL_EVENT_MOUSE_MOTION) planetPointer = BoardPoint{event.motion.x, event.motion.y};
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) planetPointer.reset();
     const auto state = lobby.state();
+    if (lobby.pausedFor())
+    {
+        if (pauseSeat != lobby.pausedFor()) return;
+        if (state == LanLobby::State::Hosting)
+        {
+            if (waitButton.handleEvent(event)) { confirmEnd = false; lobby.waitForPlayer(); }
+            if (lobby.canSkipPlayer() && skipButton.handleEvent(event)) { confirmEnd = false; lobby.skipPlayerTurn(); }
+            if (exitPause.handleEvent(event))
+            {
+                if (confirmEnd) lobby.returnToLobby();
+                else confirmEnd = true;
+            }
+        }
+        else if (exitPause.handleEvent(event)) lobby.leave();
+        return;
+    }
+    if (lobby.rejoining())
+    {
+        if (rejoinButton.handleEvent(event)) lobby.rejoinLastLobby();
+        if (leaveButton.handleEvent(event)) lobby.leave();
+        return;
+    }
     const bool canEditSettings = state == LanLobby::State::Hosting && !lobby.matchStarted();
     settingsButton.setVisible(canEditSettings);
     startButton.setVisible(lobby.canStart());
@@ -725,6 +745,7 @@ void Game::dispatch(SDL_Event event)
     }
     if (home)
     {
+        if (lobby.canRejoin() && rejoinButton.handleEvent(event)) { lobby.rejoinLastLobby(); return; }
         if (profileButton.handleEvent(event)) menuView=MenuView::Profile;
         if (controlsButton.handleEvent(event)) menuView=MenuView::Controls;
         if (quitButton.handleEvent(event)) running=false;
@@ -768,6 +789,13 @@ void Game::update(float deltaTime)
     if (hosting && SDL_ScreenSaverEnabled()) SDL_DisableScreenSaver();
     if (!hosting && !SDL_ScreenSaverEnabled()) SDL_EnableScreenSaver();
 #endif
+    if (pauseSeat != lobby.pausedFor())
+    {
+        cancelInput();
+        pauseSeat = lobby.pausedFor();
+        confirmEnd = false;
+    }
+    if (lobby.rejoining()) menuView = MenuView::Home;
     if (previousState!=lobby.state())
     {
         cancelInput();
@@ -829,7 +857,7 @@ void Game::update(float deltaTime)
         menuView=MenuView::Home;
         identityPanel.cancelInteraction(window);
     }
-    if (!results && lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft()))
+    if (lobby.matchStarted() && !results && lobby.turn() && lobby.turn()->winner(*lobby.colonyDraft()))
     {
         turnPanel.reset();
         colonyPanel.reset();
@@ -852,6 +880,15 @@ void Game::update(float deltaTime)
     }
     layoutMatch();
     if (matchCanvas) syncControls();
+    if (lobby.pausedFor())
+    {
+        const float x = layout.width/2.f, y = layout.height/2.f;
+        waitButton.setBounds({x-268,y+42,256,58});
+        skipButton.setBounds({x+12,y+42,256,58});
+        exitPause.setBounds({x-135,y+116,270,48});
+    }
+    rejoinButton.setBounds(lobby.rejoining() ? (mobile ? SDL_FRect{524,316,376,66} : SDL_FRect{60,476,510,64})
+        : (mobile ? SDL_FRect{514,278,368,68} : SDL_FRect{516,396,284,66}));
     startButton.setVisible(lobby.canStart());
     settingsButton.setVisible(lobby.state() == LanLobby::State::Hosting && !lobby.matchStarted());
     if (results)
@@ -883,6 +920,7 @@ void Game::render()
     if (lobby.matchStarted() && gameRules)
     {
         renderMatch();
+        if (lobby.pausedFor()) renderPause();
         SDL_RenderPresent(renderer);
         return;
     }
@@ -890,11 +928,40 @@ void Game::render()
     SDL_RenderPresent(renderer);
 }
 
+void Game::renderPause()
+{
+    using namespace ui;
+    const float x = layout.width/2.f, y = layout.height/2.f;
+    fill(renderer,{0,0,float(layout.width),float(layout.height)},{3,9,20,194});
+    box(renderer,{x-298,y-183,596,366},navy,line);
+    text(renderer,{x-268,y-165,536,36},lobby.waiting() ? "Waiting for player" : "Match paused",30,cyan,Align::Center);
+    std::string name;
+    for (const auto& p : lobby.roster()) if (p.id == lobby.pausedFor()) name = p.name;
+    text(renderer,{x-268,y-115,536,36},name+" disconnected",24,gold,Align::Center);
+    const bool host = lobby.state() == LanLobby::State::Hosting;
+    const bool skip = lobby.canSkipPlayer();
+    const char* hint = !host ? "Waiting for the host or the player's return. Your seat and progress are saved."
+        : confirmEnd ? "End the match for everyone? Wait for Player cancels this choice."
+        : !lobby.turn() ? "Starting setup requires every player. Play resumes automatically when everyone reconnects."
+        : !skip ? "This decision requires the player. Play resumes automatically when they reconnect."
+        : "Wait for them to reconnect or pass their remaining opportunities this turn. They still collect production.";
+    wrap(renderer,{x-256,y-56,512,88},hint,20,ink);
+    if (host)
+    {
+        waitButton.setSelected(lobby.waiting());
+        waitButton.render(renderer);
+        if (skip) skipButton.render(renderer);
+        else text(renderer,skipButton.rect(),"Skip unavailable",19,muted,Align::Center);
+    }
+    exitPause.setText(host ? (confirmEnd ? "Confirm End Match" : "End Match...") : "Leave Lobby");
+    exitPause.render(renderer);
+}
+
 void Game::renderMatch()
 {
     if (results)
     {
-        results->render(renderer);
+        results->render(renderer,lobby);
         const auto& data = matchBoard.data();
         if (results->viewingBoard() && data)
         {

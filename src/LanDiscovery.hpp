@@ -24,12 +24,12 @@ struct Service
 // DNS-SD names are independent of the player's identity and private match state.
 inline std::string name(Role role, std::uint64_t id)
 {
-    return std::string("CSF23-")+char(role)+"-"+std::to_string(id);
+    return std::string("CSF24-")+char(role)+"-"+std::to_string(id);
 }
 
 inline std::optional<Service> parse(std::string_view label)
 {
-    if (!label.starts_with("CSF23-") || label.size()<9 || label[7]!='-') return {};
+    if (!label.starts_with("CSF24-") || label.size()<9 || label[7]!='-') return {};
     const auto role=Role(label[6]);
     if (role!=Role::Candidate && role!=Role::Automatic && role!=Role::Host) return {};
     std::uint64_t id;

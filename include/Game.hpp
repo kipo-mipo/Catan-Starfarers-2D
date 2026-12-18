@@ -45,6 +45,12 @@ private:
     void renderLobby();
     enum class MenuView { Home, Profile, Controls, Join };
     JoinPanel joinPanel;
+    Button rejoinButton{{516,396,284,66},"Rejoin Last Lobby"};
+    Button waitButton{{},"Wait for Player"}, skipButton{{},"Skip Player's Turn"};
+    Button exitPause{{},"Leave Lobby"};
+    int pauseSeat = 0;
+    bool confirmEnd = false;
+    void renderPause();
     Button joinButton{{516,556,202,54},"Join by IP"};
     Button hostButton{{80,556,420,54},"Host LAN Game"};
     Button nextAddress{{882,34,120,56},"Next IP"};

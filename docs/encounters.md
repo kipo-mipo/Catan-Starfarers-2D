@@ -203,5 +203,5 @@ Authentic cards require authorized, complete card data mapped to validated
 nodes/conditions/effects, including card-specific global and reshuffle rules.
 Additional mechanics outside this milestone need focused typed effects and tests.
 The current build adds procedural dice, mothership and outcome presentations.
-There is no full official deck, official artwork, save/load, mid-match rejoin,
+There is no full official deck, official artwork, save/load,
 host migration, internet networking or new GameSettings UI.

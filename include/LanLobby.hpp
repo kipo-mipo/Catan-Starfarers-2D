@@ -29,7 +29,7 @@ public:
     static constexpr int minPlayers = 2;
     static constexpr int maxPlayers = 6;
     static constexpr std::uint16_t defaultDiscoveryPort = 45873;
-    enum class State { Idle, Searching, Connecting, Hosting, Joined, Error };
+    enum class State { Idle, Searching, Connecting, Hosting, Joined, Reconnecting, Error };
 
     using CatalogReader=SectorCatalog (*)(const std::filesystem::path&);
     explicit LanLobby(std::uint16_t discoveryPort = defaultDiscoveryPort,
@@ -42,11 +42,22 @@ public:
     void begin();
     void hostGame(); // Listen immediately, without election.
     void joinDirect(const std::string& ipv4, const std::string& port);
-    static constexpr const char* protocol = "CSF23";
+    static constexpr const char* protocol = "CSF24";
     std::uint16_t listeningPort() const;
     const std::vector<std::string>& hostAddresses() const;
     const std::string& discoveryError() const;
     void leave();
+    void suspend(); // Main thread, after an actual OS background transition.
+    bool canRejoin() const;
+    bool rejoining() const;
+    bool rejoinLastLobby();
+    bool connected(int player) const;
+    int pausedFor() const; // Zero while running. Each absent seat needs its own decision.
+    bool waiting() const;
+    bool waitForPlayer();
+    bool canSkipPlayer() const;
+    bool skipPlayerTurn();
+    bool returnToLobby(); // Host explicitly abandons a paused or completed match.
     void update();
     void update(float elapsedSeconds); // Nonblocking; call once per frame.
     bool startMatch(std::optional<std::uint32_t> fixedSeed = std::nullopt);

@@ -1,8 +1,8 @@
 # Multiplayer turn flow
 
-## CSF23
+## CSF24
 
-All peers need CSF23 for discovery and TCP. The earlier wire descriptions
+All peers need CSF24 for discovery and TCP. The earlier wire descriptions
 below are historical. See [construction](ship-construction.md), [Flight](flight.md),
 [encounters](encounters.md), [special planets](special-planets.md),
 [Friendship Cards](friendship-cards.md) and [discovery](discovery.md).
@@ -17,9 +17,66 @@ HAND carries the recipient's private hand, reserve draw and action acknowledgmen
 
 Clients require the matching public VIEW before validating TURN, even when
 discovery has not changed. A late VIEW could previously bypass validation
-against the staged TURN. A second TURN cannot replace a staged one. CSF23 preserves
-that ordering and changes the trade request and TURN payloads. Earlier builds
-cannot discover or join a CSF23 match.
+against the staged TURN. A second TURN cannot replace a staged one. CSF24 preserves
+that ordering and adds authenticated seat recovery and a pause generation to
+requests. Earlier builds cannot discover or join a CSF24 match.
+
+## Connection recovery
+
+The host keeps the original match, turn order, supply, hands, equipment, ships,
+colonies, Friendship Cards, scores, discoveries and RNG streams in memory.
+The roster shows online and offline seats. A closed socket or five seconds
+without input triggers a pause during a live match. While paused the host
+continues servicing TCP, rejects gameplay requests and stops automatic actions.
+**Wait for Player** has no deadline. Reconnecting clears the corresponding
+pause automatically. Multiple missing seats require separate decisions.
+Confirmed **End Match** abandons the paused game for the connected lobby.
+
+**Skip Player's Turn** authorizes passes for the current numbered turn. It
+preserves both pilot slots and the normal victory checks. Ask again when
+an absent player next serves as either pilot or owes an individual decision.
+A reconnect immediately cancels future passes. Actions already committed stand.
+There is no catch-up turn. Only the normal decision owner can act.
+
+| Situation | Host behavior after a skip |
+|---|---|
+| Starting setup | Wait through all starting choices. Skipping is unavailable. |
+| Production and passive benefits | Apply the existing roll, awards, shortages, reserve draws and card effects to all seats. |
+| Seven | Sample the exact required discard uniformly from physical cards without replacement using the private reserve RNG. If Pilot 1 is absent, steal from the first nonempty opponent clockwise using ordinary random theft. |
+| Optional Galactic Relief | Decline. |
+| Negotiation | Decline new proposals and withdraw outstanding consent for offline responders. An offline pilot's open offer closes with their opportunity. Completed exchanges stand. |
+| Trade and Build | Finish only the absent pilot's opportunity. Never purchase or build for them. |
+| Flight | Keep the shared shake and any completed movements. Finish only when the ordinary Flight validator allows it. |
+| Encounters, Friendship Cards and forced movement | Run existing mechanical transitions. Pause for genuine choices, card claims or mandatory movement without a safe pass. |
+
+The controls take no target, resource or card selection from the host.
+The server stages random discards with the same atomic inventory transaction
+as normal play. The UI shows public counts and the local player's own hand.
+
+### Identity and recovery protocol
+
+Each new seat receives a 256-bit random key in a private SEAT message. A
+client proves receipt before joining the roster. Before match start an empty
+slot is reusable and assignment replaces its key. After start, fresh JOIN
+requests cannot claim seats. Leaving the host process ends the session.
+
+RESUME supplies a seat number and fresh nonce. CHALLENGE adds a fresh host
+nonce. Both sides authenticate the nonce pair with HMAC-SHA256 using different
+role prefixes. PROOF succeeds only for an unoccupied seat with the matching
+key. Neither name nor IP grants access. The seat's last processed action ID
+survives the socket. PRESENCE carries the offline mask, pause owner, wait
+status and pause generation. Setup and turn requests include that generation
+after the action ID, so crossing a pause invalidates queued input even at
+an unchanged gameplay revision. A rejoin finishes after the full snapshot
+and PRESENCE. No pending request is replayed.
+
+Clients retry the saved host endpoint after 1.5 seconds without entering a
+new election. Windows Credential Manager and the Apple Keychain retain one
+last ticket for the normal game. Isolated test ports, failed credential writes
+and other platforms use memory only. Other desktop POSIX builds use OpenSSL
+libcrypto. Initial key delivery and gameplay use ordinary unencrypted TCP.
+Use a trusted private network. Host migration, host process recovery and
+changing the host address mid-match are unsupported.
 
 ## Game Over
 
@@ -37,8 +94,8 @@ and cards have no direct VP line. Scores are derived from the frozen position.
 
 **View Board** opens a read-only view. Middle drag, wheel, **Fit Board** and
 special-planet hover remain available. **Final Scores** restores the selected
-breakdown. **Leave Lobby** uses the ordinary disconnect path, which ends this
-match for the remaining peers too. Choose **Play LAN Multiplayer** to connect again.
+breakdown. A client leaving the standings can still return until the host
+closes the session.
 The next match ID starts with fresh panels, history and camera. **Quit** exits.
 See the [test guide](full-match-testing.md) for integration coverage.
 
@@ -85,10 +142,10 @@ the cards. Finishing the opportunity, victory or ending the match clears
 the offer. [HUD controls](ui-art-milestone-1.md#resource-cards-and-trading)
 include local dismissal and reopening.
 
-### CSF23 messages and validation
+### CSF24 messages and validation
 
-UDP discovery and TCP use CSF23. TURN_ACTION retains the match ID, expected
-global revision and increasing per-connection action ID. The host derives
+UDP discovery and TCP use CSF24. TURN_ACTION retains the match ID, expected
+global revision, increasing per-seat action ID and pause generation. The host derives
 the sender from the socket. A response must name that sender. Finalization
 must come from the initiator and name a different, eligible responder.
 
@@ -228,7 +285,7 @@ discarding. There are no client-supplied dice fields. Socket identity determines
 the sender. Duplicate action IDs, stale revisions, old matches, wrong actors,
 invalid choices and malformed packets are rejected.
 
-Every CSF23 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
+Every CSF24 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
 `HAND`, all for one match/revision. `TURN` contains bounded public phase, pilot
 stage, dice, supply, discard progress and report fields in frozen roster order;
 pilot IDs and VP are derived from the immutable roster and public pieces/fame.
@@ -250,9 +307,8 @@ the center. The HUD provides **Report**, **Friendship**, **History**, **Fit Boar
 and **Menu**. Use **Build / Upgrade** for construction and equipment, and click
 resource cards to compose either kind of exchange. See [milestone 2](ui-gameplay-milestone-2.md).
 
-Disconnects and leaving clear the turn, reserve, private hands and pending
-snapshots. Reconnecting/restarting creates fresh match state. Ship construction
-is supported alongside Flight. Host migration remains out of scope.
+Rejoining replaces the client replica and clears pending input. The host keeps
+the turn, reserve and private hands. See [connection recovery](#connection-recovery).
 
 ## Supply trading and paid upgrades
 
@@ -348,7 +404,7 @@ a counter to an unaffordable offer, withdrawal and a mixed supply batch
 committed by Pilot 2 across all six peers.
 Both use real loopback sockets and SDL mouse events.
 
-For a manual check, launch matching CSF23 builds with F5 and F7. Complete setup,
+For a manual check, launch matching CSF24 builds with F5 and F7. Complete setup,
 then click a resource and send an affordable offer. Check the reversed
 perspective on the receiving screen. Accept and verify both hands stay unchanged until the active
 player finalizes. Repeat with a counteroffer, then with an ignored offer and

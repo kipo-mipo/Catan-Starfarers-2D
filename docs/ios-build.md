@@ -1,6 +1,6 @@
 # Run Starfarers 2D on an iPhone
 
-An iPhone can search for, host or join a foreground LAN game. Windows and iOS use the same host-authoritative CSF23 session, board snapshots and private hands. This milestone still needs a fresh Xcode build and physical-device checks.
+An iPhone can search for, host or join a foreground LAN game. Windows and iOS use the same host-authoritative CSF24 session, board snapshots and private hands. This milestone still needs a fresh Xcode build and physical-device checks.
 
 ## 1. Prepare the Mac and sources
 
@@ -84,12 +84,12 @@ Select a compatible iPhone simulator and run MyGame. The simulator preset uses t
 
 1. Put devices on the same trusted LAN. On Windows 11 build the same revision with `cmake -S . -B build` and `cmake --build build --config Release --target MyGame --parallel 6`. Launch `build\Release\MyGame.exe`. Allow the game through the private network firewall.
 2. Select **Play LAN Multiplayer** on each device. Allow Local Network access when prompted. The game looks for an open lobby and otherwise elects a host after about three seconds. **Host LAN Game** explicitly creates a separate lobby. Use that option on just one device when testing a specific hosting direction.
-3. Confirm the same roster on all devices. The host selects the board and settings and starts the match. An iPhone host keeps the display awake. Leave the app onscreen and unlocked. Backgrounding the host ends its session. There is no host migration. A system permission alert can pause updates without ending the lobby.
+3. Confirm the same roster on all devices. The host selects the board and settings and starts the match. An iPhone host keeps the display awake. Leave the app onscreen and unlocked. Backgrounding interrupts TCP connections. The original host can resume the in-memory match if iOS keeps the process and listener alive. There is no host migration. A system permission alert can pause updates without ending the lobby.
 4. For a manual connection, read the host’s IPv4 address and current TCP port. Wi-Fi and Ethernet addresses are preferred. **Next IP** cycles through alternatives, including virtual adapters. **Copy Address** copies the pair. Select **Join by IP**, type each field separately and tap **Connect**. **Retry** keeps the values and **Back** cancels. For two Windows instances only, try `127.0.0.1` and the host port with `--mobile-preview`.
 
 ### Discovery and recovery
 
-The iPhone uses Bonjour and Windows uses the native DNS-SD API. The shared service is `_starfarers._tcp` in the local domain. Instance labels carry the CSF23 version, role and session ID. Discovery only locates a TCP listener. Populated or explicit lobbies take priority over empty automatic hosts, then candidates. A lower session ID breaks ties. Only empty automatic hosts can yield to another lobby. Full and in-progress games withdraw their listing. Windows also retains UDP 45873 discovery. No iOS app broadcast socket is required.
+The iPhone uses Bonjour and Windows uses the native DNS-SD API. The shared service is `_starfarers._tcp` in the local domain. Instance labels carry the CSF24 version, role and session ID. Discovery only locates a TCP listener. Populated or explicit lobbies take priority over empty automatic hosts, then candidates. A lower session ID breaks ties. Only empty automatic hosts can yield to another lobby. Full and in-progress games withdraw their listing. Windows also retains UDP 45873 discovery. No iOS app broadcast socket is required.
 
 If search finds no peers, check the lobby warning and console for Bonjour or DNS-SD errors. Check **Settings → Privacy & Security → Local Network → Starfarers 2D**, then leave the lobby and search again. Check Wi-Fi client isolation, VPN routes, firewalls and whether mDNS (UDP 5353) crosses the network. If devices cannot hear each other they may each start a lobby. Keep one host, leave the other lobby and join by IP. A successful IP join isolates a discovery problem. A failed connection can also mean a stale port, missing permission, a full lobby or a protocol mismatch. No port forwarding is needed.
 
@@ -107,7 +107,7 @@ Expect nonempty explanatory text and an array containing only `_starfarers._tcp`
 1. On Windows run `ipconfig`. Match **Next IP** to the physical Wi-Fi or Ethernet adapter on the phone's network. Avoid loopback, virtual switches and VPN addresses. A routed destination may never trigger local privacy. Compare the phone's Wi-Fi address and subnet mask with the chosen destination.
 2. Tap **Connect** in the foreground. Look for the tap, validated destination, iOS UDP probe and TCP connect result in that order. Validation failures stop before any socket opens. The probe only connects a UDP socket to the entered address, sends no data and requires no UDP listener. Its selected source can help identify the route. Neither success nor failure is a permission verdict.
 3. A pending TCP connect is normal. The client polls without blocking for up to 15 seconds. For an initial access or route error it schedules one fresh TCP attempt after 1.5 seconds of wall time, processed when foreground updates resume. If it still fails, check Settings, confirm the current host port and tap **Retry**. **Back** cancels the attempt. A prior decision can prevent another alert. See [Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
-4. **TCP connected** means the socket reached a listener. If the next step fails, check the host's CSF23 version, lobby capacity and whether a match already started. The first snapshot has a five-second idle limit within the original 15-second connection deadline. Capture the stage, numeric error, iOS version and host logs for diagnosis. Redact network addresses before sharing logs publicly.
+4. **TCP connected** means the socket reached a listener. If the next step fails, check the host's CSF24 version, lobby capacity and whether a match already started. The first snapshot has a five-second idle limit within the original 15-second connection deadline. Capture the stage, numeric error, iOS version and host logs for diagnosis. Redact network addresses before sharing logs publicly.
 
 ## 6. Update and retest
 
@@ -133,10 +133,11 @@ Record the phone model, iOS and Xcode versions, game and SDL revisions, Windows 
 - [ ] Verify first-use prompt, denial, Settings recovery and retry. Test a wrong port and Back. No second lobby should appear.
 - [ ] Test automatic discovery with Windows hosting an iPhone, iPhone hosting Windows and iPhone hosting another iPhone. Verify rosters, board, settings, start and private hands. Leave and rejoin a lobby.
 - [ ] Start simultaneous searches with no host. Confirm one lobby and one host. Test late joins, full and started lobbies, and manual IP fallback on a network blocking discovery.
-- [ ] Keep an iPhone host idle beyond Auto-Lock in the lobby and match. Background it and confirm the session ends and normal Auto-Lock returns.
+- [ ] Keep an iPhone host idle beyond Auto-Lock in the lobby and match. Background it during play. Return, verify all devices reconnect without an election, then leave as host and check that normal Auto-Lock returns.
 - [ ] Tap colony and ship sites, confirm the chosen type, drag and pinch near confirmations without submitting. Inspect a planet and player.
 - [ ] Check planet motion, pan, pinch, Fit Board, automatic rolls, shakes and Flight completion.
 - [ ] Add and subtract cards, trade with supply and broadcast trades in both directions. Compare the correct private hands and counts after each action.
 - [ ] Scroll popups, pick an encounter ship, resolve decisions, move, found a colony, build a Trade Station and inspect the board during Friendship Card selection.
 - [ ] Finish a complete match, compare final scores and leave.
-- [ ] During a separate session, interrupt a pending tap with screen lock, an incoming call and backgrounding. Check resume, keyboard dismissal, rendering and no delayed action. Drop Wi-Fi and test a long suspension. Expect the normal timeout and match-ending disconnect policy. There is no background hosting or automatic match recovery.
+- [ ] During a separate session, interrupt a pending tap with screen lock, an incoming call and backgrounding. Check resume, keyboard dismissal, rendering and no delayed action. Drop Wi-Fi and test a long suspension. Verify the pause, the offline name and **Wait for Player**. Foreground the client and compare hands, pieces and current revision. Repeat with **Skip Player's Turn** and verify completed actions stay committed.
+- [ ] Force-close only the client and relaunch. Use **Rejoin Last Lobby** and verify Keychain recovery. Repeat during placement, a seven, an open trade, Flight and a mandatory choice. Confirm that terminating the host cannot create a replacement host.

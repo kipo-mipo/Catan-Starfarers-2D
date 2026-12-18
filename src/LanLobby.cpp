@@ -1,5 +1,6 @@
 #include "LanLobby.hpp"
 #include "LanDiscovery.hpp"
+#include "ReconnectToken.hpp"
 #include "board/BoardSerializer.hpp"
 #include "board/BoardValidator.hpp"
 
@@ -165,6 +166,8 @@ struct Peer
     std::uint64_t boardRevision = 0; // Last definition queued on this ordered TCP stream.
     std::uint64_t matchRevision = 0;
     std::uint64_t lastAction = 0;
+    int claiming = 0;
+    std::string challenge;
     bool needsState = true;
     int ioError = 0;
     Clock::time_point lastReceived = Clock::now();
@@ -292,6 +295,17 @@ struct LanLobby::Impl
 #endif
         std::random_device random;
         sessionId = (static_cast<std::uint64_t>(random()) << 32) | random();
+        if (port == defaultDiscoveryPort)
+        {
+            std::istringstream saved(lan::loadTicket());
+            std::uint32_t ip = 0;
+            std::uint16_t tcp = 0;
+            int id = 0;
+            std::string key, extra;
+            if (saved >> ip >> tcp >> id >> key && !(saved >> extra) && ip && tcp
+                && id >= 2 && id <= maxPlayers && lan::validToken(key))
+                ticket = {address(tcp, ip), id, key};
+        }
         nextMatchRevision = sessionId >> 1; // Session-unique range, with room to increment.
     }
     ~Impl()
@@ -312,7 +326,39 @@ struct LanLobby::Impl
     SocketOwner discovery, advertisement, listener;
     Peer server;
     std::vector<Peer> peers;
-    unsigned int playerMask = 0;
+    unsigned int playerMask = 0; // Frozen seats during play, including absent players.
+    unsigned int offline = 0;
+    int paused = 0;
+    bool waiting = false;
+    std::uint64_t epoch = 0; // Invalidate queued inputs even if the board revision did not change.
+    struct Seat
+    {
+        std::string key;
+        std::uint64_t lastAction = 0;
+        int skippedTurn = 0;
+    };
+    std::array<Seat, maxPlayers> seats{};
+    struct Ticket
+    {
+        sockaddr_in endpoint{};
+        int id = 0;
+        std::string key;
+    };
+    Ticket ticket; // Client only. Survives cancellation and leave.
+    sockaddr_in destination{};
+    bool resuming = false, authenticated = false;
+    Clock::time_point reconnectAt{};
+
+    bool disconnected(int id) const { return id > 0 && id <= maxPlayers && (offline & (1u << (id-1))); }
+    void remember(int id, const std::string& key)
+    {
+        ticket = {destination, id, key};
+        if (discoveryPort != defaultDiscoveryPort) return;
+        std::ostringstream value;
+        value << ntohl(destination.sin_addr.s_addr) << ' ' << ntohs(destination.sin_port) << ' ' << id << ' ' << key;
+        if (!lan::saveTicket(value.str()))
+            std::cerr << "[LAN] Could not save the rejoin ticket. Rejoin available in memory only.\n";
+    }
     int localId = 0;
     bool started = false;
     GameSettings settings;
@@ -362,6 +408,8 @@ struct LanLobby::Impl
     void clear()
     {
         clearDraft();
+        offline = 0; paused = 0; waiting = false; seats = {}; epoch = 0;
+        resuming = authenticated = false;
         discovery.reset(); advertisement.reset(); listener.reset();
         bonjour.reset();
         automatic=false;
@@ -482,8 +530,22 @@ struct LanLobby::Impl
         message = "Hosting a LAN lobby. Waiting for players...";
         publish(automatic ? lan::Role::Automatic : lan::Role::Host);
     }
+    void retry()
+    {
+        // Discard unsent intents and partial snapshots. Never fall back to JOIN or an election.
+        clear();
+        resuming = true;
+        state = State::Reconnecting;
+        reconnectAt = Clock::now() + 1500ms;
+        message = "Host connection lost. Retrying automatically...";
+    }
     void connectionFailed(std::string stage, int error = 0)
     {
+        if (resuming || (authenticated && ticket.id))
+        {
+            retry();
+            return;
+        }
         if (!direct)
         {
             std::cerr << "[LAN] " << stage << ", socket error=" << error << '\n';
@@ -516,6 +578,8 @@ struct LanLobby::Impl
     }
     void connectTo(sockaddr_in endpoint)
     {
+        destination = endpoint;
+        authenticated = false;
         clearDraft();
         cachedPlacement.reset();
         advertisement.reset(); listener.reset(); peers.clear();
@@ -571,7 +635,7 @@ struct LanLobby::Impl
         if (discovery.value==invalidSocket && advertisement.value==invalidSocket) return;
         if (discovery.value != invalidSocket && now >= nextQuery && (state == State::Searching || (state == State::Hosting && playerMask == 1)))
         {
-            const std::string query = "CSF23 DISCOVER";
+            const std::string query = "CSF24 DISCOVER";
             for (auto ip : std::array<std::uint32_t, 2>{INADDR_BROADCAST, INADDR_LOOPBACK})
             {
                 const auto target = address(discoveryPort, ip);
@@ -589,7 +653,7 @@ struct LanLobby::Impl
             std::istringstream packet(std::string(buffer, static_cast<std::size_t>(count)));
             std::string magic, kind, extra; std::uint64_t id = 0; unsigned int port = 0;
             if (!(packet >> magic >> kind >> id >> port) || packet >> extra
-                || magic != "CSF23" || kind != "OFFER" || port == 0 || port > 65535 || id == sessionId) continue;
+                || magic != "CSF24" || kind != "OFFER" || port == 0 || port > 65535 || id == sessionId) continue;
             if (failedSession==id && now<ignoreUntil) continue;
             // Two simultaneous hosts converge while still alone; populated lobbies never migrate.
             if (state == State::Searching || (state == State::Hosting && automatic && !started && playerMask == 1 && peers.empty() && id < sessionId))
@@ -606,9 +670,9 @@ struct LanLobby::Impl
             const auto count = recvfrom(advertisement.value, buffer, sizeof(buffer), 0,
                                         reinterpret_cast<sockaddr*>(&from), &size);
             if (count < 0) break;
-            if (std::string(buffer, static_cast<std::size_t>(count)) != "CSF23 DISCOVER"
+            if (std::string(buffer, static_cast<std::size_t>(count)) != "CSF24 DISCOVER"
                 || started || std::popcount(playerMask) >= maxPlayers) continue;
-            const std::string offer = "CSF23 OFFER " + std::to_string(sessionId) + " " + std::to_string(gamePort);
+            const std::string offer = "CSF24 OFFER " + std::to_string(sessionId) + " " + std::to_string(gamePort);
             sendto(advertisement.value, offer.data(), static_cast<int>(offer.size()), 0,
                    reinterpret_cast<const sockaddr*>(&from), size);
         }
@@ -617,6 +681,54 @@ struct LanLobby::Impl
     {
         for (auto& peer : peers) peer.needsState = true;
     }
+    void refreshPause()
+    {
+        int required = 0;
+        if (started && offline && (!turn || !turn->winner(*draft)))
+        {
+            for (int id : draft->order())
+            {
+                if (!disconnected(id)) continue;
+                const int skipped = seats[id-1].skippedTurn;
+                if (!turn || !skipped || turn->requiresPresence(id, *draft, topology(), *setup)
+                    || (skipped != turn->turnNumber() && (id == turn->pilot1() || id == turn->pilot2()
+                        || turn->pendingDiscards().contains(id) || turn->decisionPlayer() == id
+                        || (turn->report().relief.contains(id) && !turn->report().relief.at(id)))))
+                {
+                    required = id;
+                    break;
+                }
+            }
+        }
+        if (paused != required)
+        {
+            paused = required;
+            waiting = false;
+            ++epoch;
+            elapsed = 0;
+            broadcastState();
+        }
+    }
+    void dropped(const Peer& peer)
+    {
+        if (!peer.id) return;
+        const auto bit = 1u << (peer.id - 1);
+        auto& seat = seats[peer.id-1];
+        seat.lastAction = peer.lastAction;
+        seat.skippedTurn = 0;
+        if (started)
+        {
+            offline |= bit;
+            refreshPause();
+        }
+        else
+        {
+            // A lobby slot is reusable. Its old credential expires on reassignment.
+            playerMask &= ~bit;
+            setupError.clear();
+        }
+        broadcastState();
+    }
     void clearDraft()
     {
         matchTopology.reset();
@@ -624,7 +736,7 @@ struct LanLobby::Impl
         turn.reset(); pendingTurn.reset();
         draft.reset(); pendingReady.reset(); resourceReserve.reset(); pendingDraft.clear(); initialDraftPayload.clear(); pendingAction = 0;
         pendingActionRevision = 0; placementError.clear();
-        // Action counters last for the connection, across match resets.
+        // Action counters last for the seat, including reconnects and match resets.
     }
     bool applySetupAction(int sender, std::uint64_t match, std::uint64_t revision,
                         std::uint64_t action, std::uint64_t& lastAction,
@@ -635,7 +747,8 @@ struct LanLobby::Impl
         else
         {
             lastAction = action;
-            if (!started || !draft) error = "Starting draft is not active.";
+            if (paused) error = "Match paused.";
+            else if (!started || !draft) error = "Starting draft is not active.";
             else if (match != matchRevision) error = "This request belongs to an old match.";
             else if (revision != draft->revision()) error = "Setup changed; select a node again.";
             else if (sender < 1 || sender > maxPlayers || !(playerMask & (1u << (sender - 1))))
@@ -675,6 +788,26 @@ struct LanLobby::Impl
     {
         if (!started || !draft || !turn || !resourceReserve || state!=State::Hosting)
         { timedMatch=0; elapsed=0; scheduled.reset(); afterAutoFinish=false; return; }
+        if (paused || turn->winner(*draft)) return;
+        if (offline)
+        {
+            for (int id : draft->order())
+            {
+                if (!disconnected(id)) continue;
+                auto staged = *resourceReserve;
+                if (auto pass = turn->absentAction(id, *draft, staged))
+                {
+                    std::string error;
+                    if (!commitTurn(id, *pass, error, &staged))
+                    {
+                        paused = id; waiting = true; ++epoch;
+                        placementError = "Automatic pass unavailable. Waiting for player.";
+                        broadcastState();
+                    }
+                    return; // Exactly one validated transition per tick.
+                }
+            }
+        }
         if (timedMatch!=matchRevision || timedRevision!=draft->revision())
         {
             timedMatch=matchRevision;
@@ -701,21 +834,25 @@ struct LanLobby::Impl
     {
         if (!action || action <= lastAction) { error = "Repeated turn request."; return false; }
         lastAction = action;
-        if (!started || !draft || !turn || !resourceReserve) error = "Turn gameplay is not active.";
+        if (paused) error = "Match paused.";
+        else if (!started || !draft || !turn || !resourceReserve) error = "Turn gameplay is not active.";
         else if (match != matchRevision) error = "This request belongs to an old match.";
         else if (revision != draft->revision()) error = "State changed; review and try again.";
         else if (!draft->players().contains(sender)) error = "Unknown player.";
         else if (request.action==TurnAction::Roll || request.action==TurnAction::ShakeMothership ||
             (request.action==TurnAction::ChooseEncounter && turn->automaticAction(*draft)))
             error="This transition is automatic.";
+        else if (request.action == TurnAction::FinalizePlayerTrade && request.playerTrade
+            && disconnected(request.playerTrade->responder)) error = "Trading partner disconnected.";
         else return commitTurn(sender,request,error);
         return false;
     }
-    bool commitTurn(int sender, const TurnRequest& request, std::string& error)
+    bool commitTurn(int sender, const TurnRequest& request, std::string& error, HostResourceReserve* staged = nullptr)
     {
-        if (turn->applyDiscovery(request, sender, *draft, *resourceReserve,
+        if (turn->applyDiscovery(request, sender, *draft, staged ? *staged : *resourceReserve,
             topology(), *authoritativeSetup, setup->discovery, error))
         {
+            if (staged) resourceReserve = std::move(*staged);
             const auto known = setup->discovery.records().size() + static_cast<std::size_t>(std::count_if(
                 selectedBoard->sectors.begin(), selectedBoard->sectors.end(), [](const auto& slot) { return slot.type == board::SectorType::StartingPlanet; }));
             if (setup->sectors.size() != known)
@@ -724,6 +861,7 @@ struct LanLobby::Impl
                 viewPayload = PublicMatchSetupSerializer::toJson(*setup, *selectedBoard);
             }
             afterAutoFinish=false;
+            refreshPause();
             broadcastState(); return true;
         }
         return false;
@@ -742,7 +880,7 @@ struct LanLobby::Impl
         // Intermediate edits coalesce instead of growing an unbounded output backlog.
         const bool initialMatch = started && peer.matchRevision != matchRevision;
         const auto stateMessage = [&](bool playing, std::uint64_t boardRev) {
-            return "CSF23 STATE " + std::to_string(peer.id) + " " + std::to_string(playing ? 1 : 0)
+            return "CSF24 STATE " + std::to_string(peer.id) + " " + std::to_string(playing ? 1 : 0)
                 + " " + std::to_string(playerMask) + " " + std::to_string(boardRev)
                 + " " + std::to_string(playing ? matchRevision : 0) + values + "\n";
         };
@@ -755,37 +893,37 @@ struct LanLobby::Impl
         }
         if (peer.boardRevision != boardRevision)
         {
-            peer.output += "CSF23 BOARD " + std::to_string(boardRevision) + " " + boardPayload + "\n";
+            peer.output += "CSF24 BOARD " + std::to_string(boardRevision) + " " + boardPayload + "\n";
             peer.boardRevision = boardRevision;
         }
         if (initialMatch)
         {
-            peer.output += "CSF23 MATCH " + std::to_string(boardRevision) + " "
+            peer.output += "CSF24 MATCH " + std::to_string(boardRevision) + " "
                 + std::to_string(matchRevision) + " " + matchPayload + "\n";
             peer.matchRevision = matchRevision;
-            peer.output += "CSF23 DRAFT " + std::to_string(matchRevision) + " " + initialDraftPayload + "\n";
+            peer.output += "CSF24 DRAFT " + std::to_string(matchRevision) + " " + initialDraftPayload + "\n";
         }
         peer.output += stateMessage(started, boardRevision);
         if (started && draft && (!initialMatch || draft->revision() > 0))
         {
             std::ostringstream snapshot;
-            snapshot << "CSF23 DRAFT " << matchRevision << ' ';
+            snapshot << "CSF24 DRAFT " << matchRevision << ' ';
             draft->write(snapshot);
             peer.output += snapshot.str() + "\n";
         }
         if (started && draft && draft->phase() == MatchSetupPhase::ReadyForFirstTurn)
         {
-            peer.output += "CSF23 VIEW " + std::to_string(matchRevision) + " " + std::to_string(draft->revision())
+            peer.output += "CSF24 VIEW " + std::to_string(matchRevision) + " " + std::to_string(draft->revision())
                 + " " + viewPayload + "\n";
             std::ostringstream publicTurn;
-            publicTurn << "CSF23 TURN " << matchRevision << ' ' << draft->revision() << ' ';
+            publicTurn << "CSF24 TURN " << matchRevision << ' ' << draft->revision() << ' ';
             turn->write(publicTurn);
             peer.output += publicTurn.str() + "\n";
             // The authenticated connection supplies the recipient, never a client payload.
             const auto* hand = draft->privateHand(peer.id);
             if (!hand) throw std::logic_error("Missing authoritative starting hand.");
             std::ostringstream privateMessage;
-            privateMessage << "CSF23 HAND " << matchRevision << ' ' << draft->revision()
+            privateMessage << "CSF24 HAND " << matchRevision << ' ' << draft->revision()
                 << ' ' << peer.id << ' ' << handSize(*hand);
             for (int cards : *hand) privateMessage << ' ' << cards;
             for (int cards : draft->privateReserveDraw(peer.id)) privateMessage << ' ' << cards;
@@ -793,7 +931,21 @@ struct LanLobby::Impl
             privateMessage << ' ' << peer.lastAction;
             peer.output += privateMessage.str() + "\n";
         }
+        peer.output += "CSF24 PRESENCE " + std::to_string(epoch) + " " + std::to_string(offline)
+            + " " + std::to_string(paused) + " " + std::to_string(waiting) + "\n";
         peer.needsState = false;
+    }
+    bool stale(Peer& peer, std::uint64_t action, std::uint64_t expected, std::string& error) const
+    {
+        if (epoch == expected) return false;
+        peer.lastAction = std::max(peer.lastAction, action);
+        error = "Connection status changed. Review and try again.";
+        return true;
+    }
+    bool available(int id) const
+    {
+        if (seats[id-1].key.empty()) return false;
+        return started ? disconnected(id) : !(playerMask & (1u << (id-1)));
     }
     void updateHost()
     {
@@ -802,7 +954,7 @@ struct LanLobby::Impl
         {
             Socket socket = accept(listener.value, nullptr, nullptr);
             if (socket == invalidSocket) break;
-            if (started || peers.size() >= 16 || !nonblocking(socket)) { closeSocket(socket); continue; }
+            if (peers.size() >= 16 || !nonblocking(socket)) { closeSocket(socket); continue; }
 #ifdef SO_NOSIGPIPE
             option(socket, SO_NOSIGPIPE);
 #endif
@@ -817,18 +969,62 @@ struct LanLobby::Impl
                 std::istringstream packet(line);
                 std::string magic, kind, extra;
                 packet >> magic >> kind;
-                if (magic != "CSF23") { alive = false; break; }
-                if (it->id == 0 && kind == "JOIN")
+                if (magic != "CSF24") { alive = false; break; }
+                if (it->id == 0 && !it->claiming && kind == "JOIN")
                 {
                     LobbyPlayer identity;
                     if (!readIdentity(packet, identity) || packet >> extra) { alive = false; break; }
                     if (started || std::popcount(playerMask) >= maxPlayers) { alive = false; break; }
+                    // Do not start a match with a seat that never received its key.
                     for (int id = 2; id <= maxPlayers; ++id)
-                        if ((playerMask & (1u << (id - 1))) == 0) { it->id = id; break; }
-                    playerMask |= 1u << (it->id - 1); changed = true;
+                    {
+                        if (playerMask & (1u << (id-1))) continue;
+                        if (std::any_of(peers.begin(), peers.end(), [id](const Peer& p) { return p.claiming == id; })) continue;
+                        it->claiming = id;
+                        break;
+                    }
+                    if (!it->claiming) { alive = false; break; }
+                    auto& seat = seats[it->claiming-1];
+                    seat = {lan::randomToken()};
+                    if (seat.key.empty()) { alive = false; break; }
+                    identity.id = it->claiming;
+                    identities[identity.id-1] = identity;
+                    it->challenge = "join";
+                    it->output = "CSF24 SEAT " + std::to_string(identity.id) + " " + seat.key + "\n";
+                }
+                else if (!it->id && !it->claiming && kind == "RESUME")
+                {
+                    int id = 0;
+                    std::string nonce;
+                    if (!(packet >> id >> nonce) || packet >> extra || id < 2 || id > maxPlayers
+                        || !lan::validToken(nonce) || !available(id)) { alive = false; break; }
+                    const auto salt = lan::randomToken();
+                    if (salt.empty()) { alive = false; break; }
+                    it->claiming = id;
+                    it->challenge = nonce + salt;
+                    it->output = "CSF24 CHALLENGE " + salt + " "
+                        + lan::proof(seats[id-1].key, "host" + it->challenge) + "\n";
+                }
+                else if (!it->id && it->claiming && kind == "PROOF")
+                {
+                    const int id = it->claiming;
+                    auto& seat = seats[id-1];
+                    std::string response;
+                    if (!(packet >> response) || packet >> extra || !available(id)
+                        || !lan::matches(lan::proof(seat.key, "client" + it->challenge), response))
+                    { alive = false; break; }
+                    it->id = id;
+                    it->lastAction = seat.lastAction;
+                    if (it->challenge != "join")
+                        it->output += "CSF24 RESUMED " + std::to_string(it->lastAction) + "\n";
+                    it->claiming = 0;
+                    it->challenge.clear();
                     setupError.clear();
-                    identity.id = it->id;
-                    identities[it->id - 1] = identity;
+                    playerMask |= 1u << (id-1);
+                    offline &= ~(1u << (id-1));
+                    seat.skippedTurn = 0;
+                    refreshPause();
+                    changed = true;
                 }
                 else if (it->id != 0 && kind == "IDENTITY")
                 {
@@ -844,13 +1040,13 @@ struct LanLobby::Impl
                 }
                 else if (it->id != 0 && (kind == "PLACE" || kind == "UPGRADE_PORT" || kind == "DEPLOY_SHIP" || kind == "BONUS" || kind == "SKIP_BONUS"))
                 {
-                    std::uint64_t match = 0, revision = 0, action = 0;
+                    std::uint64_t match = 0, revision = 0, action = 0, expectedEpoch = 0;
                     board::VertexCoord node; int value = 0;
                     const auto actionKind = kind == "PLACE" ? SetupAction::Colony
                         : kind == "UPGRADE_PORT" ? SetupAction::Spaceport
                         : kind == "DEPLOY_SHIP" ? SetupAction::Ship
                         : kind == "BONUS" ? SetupAction::Bonus : SetupAction::Skip;
-                    if (!readRevision(packet, match) || !readRevision(packet, revision) || !readRevision(packet, action))
+                    if (!readRevision(packet, match) || !readRevision(packet, revision) || !readRevision(packet, action) || !readRevision(packet, expectedEpoch))
                     { alive = false; break; }
                     if ((actionKind == SetupAction::Colony || actionKind == SetupAction::Spaceport || actionKind == SetupAction::Ship)
                         && !(packet >> node.x >> node.y)) { alive = false; break; }
@@ -858,43 +1054,39 @@ struct LanLobby::Impl
                     { alive = false; break; }
                     if (packet >> extra) { alive = false; break; }
                     std::string error;
-                    if (!applySetupAction(it->id, match, revision, action, it->lastAction, node, actionKind, value, error))
+                    if (stale(*it, action, expectedEpoch, error) || !applySetupAction(it->id, match, revision, action, it->lastAction, node, actionKind, value, error))
                     {
                         std::ostringstream reply;
-                        reply << "CSF23 REJECT " << match << ' ' << action << ' ' << std::quoted(error) << '\n';
+                        reply << "CSF24 REJECT " << match << ' ' << action << ' ' << std::quoted(error) << '\n';
                         it->output += reply.str();
                     }
                 }
                 else if (it->id != 0 && kind == "TURN_ACTION")
                 {
-                    std::uint64_t match = 0, revision = 0, action = 0;
-                    if (!readRevision(packet, match) || !readRevision(packet, revision) || !readRevision(packet, action))
+                    std::uint64_t match = 0, revision = 0, action = 0, expectedEpoch = 0;
+                    if (!readRevision(packet, match) || !readRevision(packet, revision) || !readRevision(packet, action) || !readRevision(packet, expectedEpoch))
                     { alive = false; break; }
                     TurnRequest request;
                     try { request = readTurnRequest(packet); }
                     catch (const std::exception&) { alive = false; break; }
                     std::string error;
-                    if (!applyTurnAction(it->id, match, revision, action, it->lastAction,
+                    if (stale(*it, action, expectedEpoch, error) || !applyTurnAction(it->id, match, revision, action, it->lastAction,
                         request, error))
                     {
                         std::ostringstream reply;
-                        reply << "CSF23 REJECT " << match << ' ' << action << ' ' << std::quoted(error) << '\n';
+                        reply << "CSF24 REJECT " << match << ' ' << action << ' ' << std::quoted(error) << '\n';
                         it->output += reply.str();
                     }
                 }
-                else if (it->id == 0 || line != "CSF23 KEEP") alive = false;
+                else if (it->id == 0 || line != "CSF24 KEEP") alive = false;
             }
             if (alive) alive = flush(*it);
             if (!alive)
             {
                 if (it->id != 0)
                 {
-                    playerMask &= ~(1u << (it->id - 1)); changed = true;
-                    setupError.clear();
-                    identities[it->id - 1] = LobbyPlayer{};
-                    // Gameplay recovery is not implemented; return everyone to the lobby.
-                    started = false; setup.reset(); authoritativeSetup.reset(); pendingView.reset(); matchPayload.clear(); viewPayload.clear(); pendingViewPayload.clear();
-                    clearDraft();
+                    dropped(*it);
+                    changed = true;
                 }
                 it = peers.erase(it);
             }
@@ -942,10 +1134,16 @@ struct LanLobby::Impl
             { connectionFailed("TCP SO_ERROR lookup failed",socketError()); return; }
             if (error || FD_ISSET(server.socket.value, &errors))
             { connectionFailed("TCP connect failed",error); return; }
-            message="TCP connected. Waiting for CSF23 lobby (5s idle timeout).";
+            message="TCP connected. Waiting for CSF24 lobby (5s idle timeout).";
             std::cerr << "[LAN] " << message << '\n';
             server.lastReceived = Clock::now();
-            server.output = std::string(protocol) + " JOIN" + identityText(localIdentity) + "\n";
+            if (resuming)
+            {
+                server.challenge = lan::randomToken();
+                if (server.challenge.empty()) { fail("Could not authenticate the connection."); return; }
+                server.output = "CSF24 RESUME " + std::to_string(ticket.id) + " " + server.challenge + "\n";
+            }
+            else server.output = std::string(protocol) + " JOIN" + identityText(localIdentity) + "\n";
             identityDirty = false;
             // id -1 means TCP connected, awaiting the first authoritative snapshot.
             server.id = -1;
@@ -954,13 +1152,65 @@ struct LanLobby::Impl
         if (!receive(server, 2 * maxBoardBytes + MatchSetupSerializer::maxBytes + 64 * 1024 + 4096))
         { connectionFailed(server.ioError ? "TCP receive failed" : "TCP stream ended or exceeded limit",server.ioError); return; }
         if (Clock::now() - server.lastReceived >= 5s)
-        { connectionFailed("CSF23 receive timed out (5s idle)"); return; }
+        { connectionFailed("CSF24 receive timed out (5s idle)"); return; }
         std::string line;
         while (takeLine(server, line))
         {
             std::istringstream packet(line); std::string magic, kind, extra;
             packet >> magic >> kind;
-            if (magic == "CSF23" && kind == "REJECT")
+            if (magic == "CSF24" && kind == "SEAT" && !resuming && !authenticated && !localId)
+            {
+                int id = 0;
+                std::string key;
+                if (!(packet >> id >> key) || packet >> extra || id < 2 || id > maxPlayers || !lan::validToken(key))
+                { fail("Invalid seat assignment."); return; }
+                remember(id, key);
+                server.output += "CSF24 PROOF " + lan::proof(key, "clientjoin") + "\n";
+                authenticated = true;
+                continue;
+            }
+            if (resuming && !authenticated)
+            {
+                if (magic == "CSF24" && kind == "CHALLENGE" && !server.challenge.empty())
+                {
+                    std::string salt, mac;
+                    if (!(packet >> salt >> mac) || packet >> extra || !lan::validToken(salt)
+                        || !lan::matches(lan::proof(ticket.key, "host" + server.challenge + salt), mac))
+                    { fail("The last host could not be verified."); return; }
+                    server.output += "CSF24 PROOF " + lan::proof(ticket.key, "client" + server.challenge + salt) + "\n";
+                    server.challenge.clear();
+                    continue;
+                }
+                if (magic != "CSF24" || kind != "RESUMED" || !server.challenge.empty()
+                    || !readRevision(packet, nextAction) || packet >> extra)
+                { fail("Invalid rejoin response."); return; }
+                authenticated = true;
+                continue;
+            }
+            if (magic == "CSF24" && kind == "PRESENCE")
+            {
+                std::uint64_t generation = 0;
+                unsigned missing = 0;
+                int required = 0, wait = 0;
+                if (!localId || pendingReady || pendingSetup || pendingBoard || !readRevision(packet, generation)
+                    || !(packet >> missing >> required >> wait) || packet >> extra
+                    || (missing & ~playerMask) || (missing & (1u | (1u << (localId-1))))
+                    || (!started && missing) || required < 0 || required > maxPlayers
+                    || (required && !(missing & (1u << (required-1)))) || (wait != 0 && (wait != 1 || !required)))
+                { fail("Invalid connection status."); return; }
+                epoch = generation;
+                offline = missing;
+                paused = required;
+                waiting = wait != 0;
+                if (resuming)
+                {
+                    resuming = false;
+                    state = State::Joined;
+                    localIdentity = identities[localId-1];
+                }
+                continue;
+            }
+            if (magic == "CSF24" && kind == "REJECT")
             {
                 std::uint64_t match = 0, action = 0; std::string reason;
                 if (!readRevision(packet, match) || !readRevision(packet, action)
@@ -970,7 +1220,7 @@ struct LanLobby::Impl
                 { pendingAction = 0; placementError = reason; }
                 continue;
             }
-            if (magic == "CSF23" && kind == "VIEW")
+            if (magic == "CSF24" && kind == "VIEW")
             {
                 std::uint64_t match = 0, revision = 0;
                 if (!readRevision(packet, match) || !readRevision(packet, revision) || !started
@@ -987,7 +1237,7 @@ struct LanLobby::Impl
                 catch (const std::exception& e) { fail(e.what()); return; }
                 continue;
             }
-            if (magic == "CSF23" && kind == "TURN")
+            if (magic == "CSF24" && kind == "TURN")
             {
                 std::uint64_t match = 0, revision = 0;
                 if (!readRevision(packet, match) || !readRevision(packet, revision)
@@ -1019,7 +1269,7 @@ struct LanLobby::Impl
                 catch (const std::exception& e) { fail(e.what()); return; }
                 continue;
             }
-            if (magic == "CSF23" && kind == "HAND")
+            if (magic == "CSF24" && kind == "HAND")
             {
                 std::uint64_t match = 0, revision = 0; int recipient = 0, expectedSize = -1;
                 ResourceHand hand{};
@@ -1089,7 +1339,7 @@ struct LanLobby::Impl
                 if (pendingAction && processed == pendingAction && draft->revision() > pendingActionRevision) pendingAction = 0;
                 continue;
             }
-            if (magic == "CSF23" && kind == "DRAFT")
+            if (magic == "CSF24" && kind == "DRAFT")
             {
                 std::uint64_t match = 0;
                 if (!readRevision(packet, match)) { fail("Invalid draft match ID."); return; }
@@ -1137,7 +1387,7 @@ struct LanLobby::Impl
                 }
                 continue;
             }
-            if (magic == "CSF23" && kind == "BOARD")
+            if (magic == "CSF24" && kind == "BOARD")
             {
                 std::uint64_t revision = 0;
                 std::string payload;
@@ -1150,7 +1400,7 @@ struct LanLobby::Impl
                 pendingBoardRevision = revision;
                 continue;
             }
-            if (magic == "CSF23" && kind == "MATCH")
+            if (magic == "CSF24" && kind == "MATCH")
             {
                 std::uint64_t boardRev = 0, matchRev = 0;
                 if (started || pendingSetup || !readRevision(packet, boardRev) || !readRevision(packet, matchRev)
@@ -1176,10 +1426,10 @@ struct LanLobby::Impl
             std::uint64_t revision = 0;
             std::uint64_t matchRev = 0;
             if (!(packet >> id >> playing >> mask) || !readRevision(packet, revision) || !readRevision(packet, matchRev)
-                || magic != "CSF23" || kind != "STATE" || id < 2 || id > maxPlayers
+                || magic != "CSF24" || kind != "STATE" || id < 2 || id > maxPlayers
                 || (playing != 0 && playing != 1) || mask > 63 || !(mask & 1u)
                 || !(mask & (1u << (id - 1))) || (playing && std::popcount(mask) < minPlayers)
-                || (localId != 0 && localId != id))
+                || (authenticated && id != ticket.id) || (localId != 0 && localId != id))
             { fail("Invalid response from the LAN host. Try again."); return; }
             GameSettings receivedSettings;
             for (const auto& spec : gameSettingSpecs)
@@ -1236,7 +1486,7 @@ struct LanLobby::Impl
                 setup = std::move(pendingSetup);
                 pendingSetup.reset();
                 matchRevision = pendingMatchRevision;
-
+                epoch = 0;
             }
             if (!playing) { setup.reset(); authoritativeSetup.reset(); pendingView.reset(); clearDraft(); }
             settings = receivedSettings;
@@ -1248,20 +1498,20 @@ struct LanLobby::Impl
             }
             identities = receivedIdentities;
             localId = id; playerMask = mask; started = playing != 0;
-            if (direct && state==State::Connecting) std::cerr << "[LAN] CSF23 lobby joined\n";
-            state = State::Joined;
+            if (direct && state==State::Connecting) std::cerr << "[LAN] CSF24 lobby joined\n";
+            if (!resuming) state = State::Joined;
             message = started ? "Match started." : "Connected. Waiting for the host to start.";
         }
         if (state == State::Connecting && Clock::now() >= deadline)
-        { connectionFailed("CSF23 join timed out (15s total)"); return; }
+        { connectionFailed("CSF24 join timed out (15s total)"); return; }
         if (state == State::Joined && identityDirty)
         {
-            if (!started) server.output += "CSF23 IDENTITY" + identityText(localIdentity) + "\n";
+            if (!started) server.output += "CSF24 IDENTITY" + identityText(localIdentity) + "\n";
             identityDirty = false;
         }
         if (state == State::Joined && Clock::now() >= nextHeartbeat)
         {
-            server.output += "CSF23 KEEP\n"; nextHeartbeat = Clock::now() + 1s;
+            server.output += "CSF24 KEEP\n"; nextHeartbeat = Clock::now() + 1s;
         }
     }
 };
@@ -1324,6 +1574,77 @@ void LanLobby::joinDirect(const std::string& ipv4, const std::string& port)
 #endif
     impl->connectTo(endpoint);
 }
+bool LanLobby::canRejoin() const
+{
+    return impl->ticket.id != 0 && (impl->state == State::Idle || impl->state == State::Error || impl->resuming);
+}
+bool LanLobby::rejoining() const { return impl->resuming; }
+bool LanLobby::rejoinLastLobby()
+{
+    if (!canRejoin()) return false;
+    impl->clear();
+    impl->resuming = true;
+    impl->direct = true;
+    impl->connectTo(impl->ticket.endpoint);
+    return true;
+}
+void LanLobby::suspend()
+{
+    if (impl->state == State::Hosting)
+    {
+        // Keep the listener, credentials and authoritative state. Discard buffered input.
+        for (const auto& peer : impl->peers) impl->dropped(peer);
+        impl->peers.clear();
+    }
+    else if (impl->authenticated || impl->resuming)
+    {
+        impl->retry();
+        impl->reconnectAt = Clock::now();
+    }
+    else if (impl->state == State::Searching || impl->state == State::Connecting) leave();
+}
+bool LanLobby::connected(int id) const
+{
+    return id >= 1 && id <= maxPlayers && (impl->playerMask & (1u << (id-1))) && !impl->disconnected(id);
+}
+int LanLobby::pausedFor() const { return impl->paused; }
+bool LanLobby::waiting() const { return impl->waiting; }
+bool LanLobby::waitForPlayer()
+{
+    if (state() != State::Hosting || !pausedFor()) return false;
+    impl->waiting = true;
+    impl->broadcastState();
+    return true;
+}
+bool LanLobby::canSkipPlayer() const
+{
+    return state() == State::Hosting && pausedFor() && impl->turn
+        && !impl->turn->requiresPresence(pausedFor(), *impl->draft, impl->topology(), *impl->setup);
+}
+bool LanLobby::skipPlayerTurn()
+{
+    if (!canSkipPlayer()) return false;
+    impl->seats[pausedFor()-1].skippedTurn = impl->turn->turnNumber();
+    impl->refreshPause();
+    return true;
+}
+bool LanLobby::returnToLobby()
+{
+    if (state() != State::Hosting || !impl->started || (!pausedFor() && !(impl->turn && impl->turn->winner(*impl->draft))))
+        return false;
+    impl->playerMask &= ~impl->offline;
+    impl->offline = 0;
+    impl->paused = 0;
+    impl->waiting = false;
+    impl->started = false;
+    impl->setup.reset();
+    impl->authoritativeSetup.reset();
+    impl->matchPayload.clear();
+    impl->viewPayload.clear();
+    impl->clearDraft();
+    impl->broadcastState();
+    return true;
+}
 void LanLobby::leave()
 {
     impl->clear(); impl->state = State::Idle;
@@ -1337,6 +1658,11 @@ void LanLobby::update(float elapsedSeconds)
 {
     impl->lastTick=Clock::now();
     if (impl->state == State::Idle || impl->state == State::Error) return;
+    if (impl->state == State::Reconnecting)
+    {
+        if (Clock::now() >= impl->reconnectAt) rejoinLastLobby();
+        return;
+    }
     if (impl->state == State::Searching || impl->state == State::Hosting) impl->discover();
     if (impl->state == State::Searching && Clock::now() >= impl->deadline) impl->host();
     if (impl->state == State::Hosting)
@@ -1437,6 +1763,7 @@ bool LanLobby::startMatch(std::optional<std::uint32_t> fixedSeed)
         impl->matchPayload = std::move(payload);
         impl->matchRevision = ++impl->nextMatchRevision;
         impl->setupError.clear();
+        impl->epoch = 0;
         impl->started = true;
         impl->broadcastState();
         std::clog << "Match seed: " << seed << '\n';
@@ -1467,7 +1794,7 @@ bool LanLobby::requestTurnAction(TurnAction kind, int target, const ResourceHand
 { return requestTurnAction(TurnRequest{kind, target, discard}); }
 bool LanLobby::requestTurnAction(const TurnRequest& request)
 {
-    if (placementPending() || !impl->turn || !impl->draft) return false;
+    if (pausedFor() || impl->resuming || placementPending() || !impl->turn || !impl->draft) return false;
     if (request.action==TurnAction::Roll || request.action==TurnAction::ShakeMothership ||
         (request.action==TurnAction::ChooseEncounter && impl->turn->automaticAction(*impl->draft))) return false;
     const auto malformed = turnRequestRejection(request);
@@ -1480,15 +1807,15 @@ bool LanLobby::requestTurnAction(const TurnRequest& request)
     impl->placementError.clear();
     impl->pendingAction = action; impl->pendingActionRevision = impl->draft->revision();
     std::ostringstream packet;
-    packet << "CSF23 TURN_ACTION " << impl->matchRevision << ' ' << impl->draft->revision() << ' '
-        << action << ' ';
+    packet << "CSF24 TURN_ACTION " << impl->matchRevision << ' ' << impl->draft->revision() << ' '
+        << action << ' ' << impl->epoch << ' ';
     writeTurnRequest(packet, request);
     impl->server.output += packet.str() + "\n";
     return true;
 }
 bool LanLobby::requestSetupAction(SetupAction kind, board::VertexCoord node, int value)
 {
-    if (placementPending()) return false;
+    if (pausedFor() || impl->resuming || placementPending()) return false;
     if (!impl->started || !impl->draft) { impl->placementError = "Starting setup is not active."; return false; }
     const auto& draft = *impl->draft;
     const int id = impl->localId;
@@ -1510,7 +1837,7 @@ bool LanLobby::requestSetupAction(SetupAction kind, board::VertexCoord node, int
     impl->pendingAction = action;
     impl->pendingActionRevision = draft.revision();
     std::ostringstream packet;
-    packet << "CSF23 " << command << ' ' << impl->matchRevision << ' ' << draft.revision() << ' ' << action;
+    packet << "CSF24 " << command << ' ' << impl->matchRevision << ' ' << draft.revision() << ' ' << action << ' ' << impl->epoch;
     if (kind == SetupAction::Colony || kind == SetupAction::Spaceport || kind == SetupAction::Ship)
         packet << ' ' << node.x << ' ' << node.y;
     if (kind == SetupAction::Ship || kind == SetupAction::Bonus) packet << ' ' << value;
@@ -1579,7 +1906,7 @@ std::vector<LobbyPlayer> LanLobby::roster() const
     for (int id : players()) result.push_back(impl->identities[id - 1]);
     return result;
 }
-bool LanLobby::matchStarted() const { return impl->started; }
+bool LanLobby::matchStarted() const { return impl->started && !impl->resuming; }
 LanLobby::State LanLobby::state() const { return impl->state; }
 int LanLobby::localPlayerId() const { return impl->localId; }
 const std::string& LanLobby::status() const { return impl->message; }

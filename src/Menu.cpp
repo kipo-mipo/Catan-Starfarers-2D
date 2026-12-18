@@ -22,7 +22,8 @@ void Game::renderMobileLobby()
         const float y=102.f+i*62;
         box(renderer,{56,y,412,56},panel,line);
         art::piece(renderer,{86,y+28},{p.color.r,p.color.g,p.color.b,255},art::Piece::ColonyShip);
-        text(renderer,{116,y,262,56},p.name,22);
+        text(renderer,{116,y,262,34},p.name,22);
+        text(renderer,{116,y+31,262,22},"Online",15,cyan);
         if (p.id==1) text(renderer,{398,y,66,56},"HOST",18,gold);
         if (p.id==lobby.localPlayerId()) text(renderer,{398,y,66,56},"YOU",18,cyan);
     }
@@ -59,6 +60,16 @@ void Game::renderLobby()
     art::planet(r,large,mobile?286.f:415.f,{74,132,213,255},2381,menuSeconds);
     art::planet(r,small,58,{239,163,101,255},791,menuSeconds);
     if (mobile) SDL_SetRenderViewportFloat(r,&canvas);
+    if (lobby.rejoining())
+    {
+        const float x=mobile ? 524.f : 60.f;
+        box(r,{x-20,94,mobile?416.f:550.f,mobile?390.f:562.f},navy,line);
+        text(r,{x,116,372,52},"Reconnecting",30,cyan);
+        wrap(r,{x,182,368,120},"Trying the last host automatically. You can retry now or leave and rejoin later.",21,ink);
+        rejoinButton.render(r);
+        leaveButton.render(r);
+        return;
+    }
     if (menuView==MenuView::Join) { joinPanel.render(r,lobby); return; }
     if (home || menuView!=MenuView::Home)
     {
@@ -95,6 +106,7 @@ void Game::renderLobby()
         text(r,{x+64,profile.y,206,60},identityPanel.name(),21);
         text(r,{x+272,profile.y,128,60},"Edit profile",18,cyan,Align::Right);
         autoButton.render(r);
+        if (lobby.canRejoin()) rejoinButton.render(r);
         controlsButton.render(r);
         quitButton.render(r);
         hostButton.render(r);
@@ -127,7 +139,8 @@ void Game::renderLobby()
         const SDL_Color color{p.color.r,p.color.g,p.color.b,255};
         fill(r,{60,y,5,56},color);
         art::piece(r,{94,y+28},color,art::Piece::ColonyShip);
-        text(r,{126,y,276,56},p.name,20);
+        text(r,{126,y,276,34},p.name,20);
+        text(r,{126,y+31,276,22},"Online",15,cyan);
         if (p.id==1) text(r,{428,y,64,56},"HOST",16,gold);
         if (p.id==lobby.localPlayerId()) text(r,{506,y,50,56},"YOU",16,cyan);
     }
@@ -156,7 +169,7 @@ void Game::renderLobby()
     else wrap(r,{620,568,600,64},host && !plan.valid ? plan.error : lobby.status(),19,host?gold:muted);
     if (!lobby.setupError().empty()) wrap(r,{60,640,1160,70},lobby.setupError(),17,gold);
     else if (!lobby.discoveryError().empty()) wrap(r,{60,640,1160,70},lobby.discoveryError(),19,gold);
-    else if (mobile && host) text(r,{60,640,1160,48},"Keep Starfarers open while hosting. Leaving the app ends this lobby.",20,gold);
+    else if (mobile && host) text(r,{60,640,1160,48},"Keep the app open while hosting. Backgrounding interrupts connections.",20,gold);
     else if (lobby.canStart()) text(r,{620,642,600,32},"Ready to start",17,cyan,Align::Center);
     settingsPanel.render(r);
 }

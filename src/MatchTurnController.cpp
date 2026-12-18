@@ -309,6 +309,61 @@ std::optional<TurnRequest> MatchTurnController::automaticAction(const StartingCo
     return request;
 }
 
+bool MatchTurnController::requiresPresence(int player, const StartingColonyDraft& state,
+    const board::BoardTopology& topology, SectorContentsView visible) const
+{
+    if (winner(state)) return false;
+    if (auto card = pendingFriendship(state)) return card->ownerPlayerId == player;
+    if (decisionPlayer() != player) return false;
+    if (encounter_.active()) return !automaticAction(state);
+    if (phase_ != TurnPhase::Flight || shakeRequired(state)) return false;
+    return !finishFlightRejection(state, topology, visible).empty();
+}
+
+std::optional<TurnRequest> MatchTurnController::absentAction(int player, const StartingColonyDraft& state,
+    HostResourceReserve& staged) const
+{
+    if (winner(state) || pendingFriendship(state) || encounter_.active()) return {};
+    if (const auto pending = discards_.find(player); pending != discards_.end())
+    {
+        // Draw physical cards without replacement. Never send their types to the host UI.
+        auto hand = *state.privateHand(player);
+        TurnRequest request{TurnAction::Discard};
+        for (int i = 0; i < pending->second; ++i)
+        {
+            const auto index = static_cast<std::size_t>(staged.randomCard(hand));
+            --hand[index];
+            ++request.discard[index];
+        }
+        return request;
+    }
+    if (step_ == ProductionStep::GalacticRelief && report_.relief.contains(player) && !report_.relief.at(player))
+        return TurnRequest{TurnAction::ChooseRelief}; // Decline the optional choice.
+    if (pendingTrade_ && pendingTrade_->responses.contains(player))
+    {
+        const auto& row = pendingTrade_->responses.at(player);
+        if (row.agreed() || row.status == PlayerTradeStatus::Waiting)
+        {
+            TurnRequest request{row.agreed() ? TurnAction::WithdrawPlayerTrade : TurnAction::RejectPlayerTrade};
+            request.playerTrade = pendingTrade_->intent(player);
+            return request;
+        }
+    }
+    if (decisionPlayer() != player) return {};
+    if (step_ == ProductionStep::Steal)
+    {
+        // First nonempty opponent clockwise. The regular theft action draws the card.
+        for (std::size_t i = 1; i < order_.size(); ++i)
+        {
+            const int other = order_[(number_ - 1 + i) % order_.size()];
+            if (state.players().at(other).resourceCount) return TurnRequest{TurnAction::Steal, other};
+        }
+    }
+    if (phase_ == TurnPhase::TradeAndBuild) return TurnRequest{TurnAction::FinishTradeAndBuild};
+    if (phase_ == TurnPhase::Flight && !shakeRequired(state)) return TurnRequest{TurnAction::FinishFlight};
+    return {};
+}
+
 int MatchTurnController::winner(const StartingColonyDraft& state) const
 {
     if (encounterWinner_) return encounterWinner_;

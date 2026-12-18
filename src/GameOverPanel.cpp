@@ -79,7 +79,7 @@ void GameOverPanel::handleEvent(const SDL_Event& event)
             if (choices_[i].handleEvent(event)) selected_ = i;
 }
 
-void GameOverPanel::render(SDL_Renderer* r) const
+void GameOverPanel::render(SDL_Renderer* r, const LanLobby& lobby) const
 {
     const auto& first = rows_.front();
     const std::string title = first.player.name + " wins!";
@@ -126,6 +126,8 @@ void GameOverPanel::render(SDL_Renderer* r) const
         label(r,96,rect.y+16,std::to_string(i+1),ink);
         chip(r,134,rect.y+14,row.player.color);
         label(r,172,rect.y+16,row.player.name,ink);
+        const bool online = lobby.connected(row.player.id);
+        label(r,560,rect.y+19,online ? "Online" : "Offline",online ? cyan : gold,1.25f);
         right(r,680,rect.y+16,row.points.total(),ink);
     }
 

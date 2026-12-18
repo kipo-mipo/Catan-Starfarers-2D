@@ -111,6 +111,7 @@ void scenario(const board::BoardDefinition& board,const ResolvedMatchSetup& setu
         const bool forced=decision.kind==EncounterChoiceKind::Continue || decision.kind==EncounterChoiceKind::Combat ||
             (choices.size()==1 && choices.front().first==-1);
         const auto automatic=turn.automaticAction(state);
+        check(turn.requiresPresence(actor,state,topology,setup)==!forced,"Absence cannot bypass a genuine encounter choice");
         check(automatic.has_value()==forced,"Only mechanical encounter transitions run on the host");
         for(int id:state.order()) {
             const auto context=LocalActionContext::query(state,&turn,id,false,&topology,&setup);

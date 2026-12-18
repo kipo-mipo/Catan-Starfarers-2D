@@ -203,6 +203,12 @@ void production(const board::BoardDefinition& board,ResolvedMatchSetup full) {
     check(turn.apply({TurnAction::Roll},owner,state,reserve,topology,full,error),error);
     check(turn.step()==ProductionStep::GalacticRelief && turn.report().relief.at(other)==0,"Off-turn zero-production relief pending");
     check(LocalActionContext::query(state,&turn,other,false).relief && !LocalActionContext::query(state,&turn,owner,false).relief,"Only relief holder gets response controls");
+    auto skipped = turn;
+    auto copy = state;
+    auto inventory = reserve;
+    const auto pass = skipped.absentAction(other,copy,inventory);
+    check(pass && skipped.apply(*pass,other,copy,inventory,topology,full,error)
+        && skipped.report().relief.at(other)==2 && skipped.phase()==TurnPhase::TradeAndBuild,"Absent player declines optional relief");
     check(!turn.apply({TurnAction::FinishTradeAndBuild},owner,state,reserve,topology,full,error),"Cannot bypass relief");
     TurnRequest relief{TurnAction::ChooseRelief}; relief.reliefResource=ResourceCard::Ore;
     const int ore=state.privateHand(other)->at(0); check(turn.apply(relief,other,state,reserve,topology,full,error),error);

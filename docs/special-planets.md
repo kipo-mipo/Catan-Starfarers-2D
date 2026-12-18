@@ -175,8 +175,6 @@ is retained.
 
 The repository still has a base-game sector catalog, even when using its existing
 5–6-player turn flow; this does not add expansion artifacts, sectors or reserve
-discs. Existing reconnect behavior returns players to a lobby/new match rather than
-resuming an in-progress match. Complete snapshots preserve liberation records, but
-this change does not introduce a savegame or mid-match rejoin system. Random
+discs. Complete reconnect snapshots preserve liberation records. Random
 encounters remain the existing explicit testing placeholder. Testing on separate
 physical LAN computers remains a manual acceptance step.

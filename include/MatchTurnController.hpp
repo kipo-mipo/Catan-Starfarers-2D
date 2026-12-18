@@ -120,6 +120,9 @@ public:
     bool validDiscoverySnapshot(const PublicMatchSetup&, const StartingColonyDraft&, const board::BoardTopology&,
         const PublicMatchSetup* previous = nullptr, std::uint64_t previousRevision = 0) const;
     std::optional<TurnRequest> automaticAction(const StartingColonyDraft&) const;
+    // Host-only absence policy. Mandatory choices without a safe pass stop play.
+    bool requiresPresence(int player, const StartingColonyDraft&, const board::BoardTopology&, SectorContentsView) const;
+    std::optional<TurnRequest> absentAction(int player, const StartingColonyDraft&, HostResourceReserve& staged) const;
     bool shakeRequired(const StartingColonyDraft&) const;
     bool mustVacate(std::uint32_t ship) const;
     const std::map<std::uint32_t, int>& pendingFounding() const { return pendingFounding_; }

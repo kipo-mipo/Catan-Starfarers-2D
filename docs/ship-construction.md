@@ -2,7 +2,7 @@
 
 Explorer Variant visibility and interrupted movement are documented in [discovery.md](discovery.md).
 
-Flight is implemented in [flight.md](flight.md). All peers use **CSF23**.
+Flight is implemented in [flight.md](flight.md). All peers use **CSF24**.
 Ship positions may change through validated Flight records; launch origins,
 IDs, owners, cargo types and construction turn/revision remain immutable.
 Costs and stock rules below still apply. The CSF12 protocol discussion and
@@ -141,8 +141,8 @@ carries the next ship ID after the ship records.
 Socket identity, match identity, expected revision, action sequence and one
 pending request retain their existing checks. Host-local actions take the same
 validation path. `DRAFT`, `VIEW`, `TURN` and recipient-only `HAND` commit together on a
-client. Only the owner receives the updated exact hand. Disconnect/restart clears
-construction state with the rest of the match.
+client. Only the owner receives the updated exact hand. Rejoining restores
+completed construction with the rest of the match.
 
 ## UI and scope
 

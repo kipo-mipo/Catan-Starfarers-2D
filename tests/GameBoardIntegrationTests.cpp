@@ -1228,9 +1228,16 @@ struct GameBoardIntegrationTest
             SDL_DestroySurface(frame);
         }
 
-        // A peer departure ends the match and returns the remaining host to its lobby.
+        // A departure reserves the seat until the host explicitly ends the paused match.
         openPanel(otherGame,otherGame.menuButton); clickTool(otherGame,otherGame.leaveButton);
         check(peer.state()==LanLobby::State::Idle,"Leave Lobby works across update frames during turns");
+        pump([&] { return game.lobby.pausedFor()==2; });
+        game.render();
+        clickTool(game,game.waitButton);
+        check(game.lobby.waiting() && game.gameRules, "Wait retains the match");
+        clickTool(game,game.exitPause);
+        game.render();
+        clickTool(game,game.exitPause);
         pump([&] { return !game.gameRules && game.lobby.roster().size() == 1; });
         check(game.settingsPanel.placementPreview()->playerCount == 1 && !game.settingsPanel.placementPreview()->valid,
             "Preview refreshes when a player leaves");
@@ -1353,6 +1360,7 @@ struct GameBoardIntegrationTest
         }
         check(shortage,"Finite supply exhausted on loopback without blocking Production or Flight");
         peer.leave();
+        pump([&] { return game.lobby.pausedFor() && game.lobby.returnToLobby(); });
         pump([&] { return !game.gameRules; });
         game.lobby.leave();
         game.update(0.005f);

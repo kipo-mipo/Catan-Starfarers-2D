@@ -307,6 +307,7 @@ void obligations(const board::BoardDefinition& board,const ResolvedMatchSetup& s
     }
     act(TurnAction::ShakeMothership);
     resolveTestEncounter(turn,state,reserve,topology,setup);
+    check(turn.requiresPresence(turn.pilot1(),state,topology,setup),"Cannot skip a required departure");
     check(turn.mustVacate(1)&&!turn.finishFlightRejection(state,topology,setup).empty(),"Next own opportunity requires vacating");
     const auto position=state.boardState().findShip(1)->position;
     const auto adjacent=rules.nextSteps(position).front();

@@ -42,9 +42,25 @@ every connected screen. Select any standing to inspect its five VP sources.
 **Fit Board**. **Final Scores** returns to the standings. Hidden sectors stay
 hidden and gameplay controls are unavailable.
 
-**Leave Lobby** disconnects you. As during play, a departure ends the match
-for everyone. Use **Play LAN Multiplayer** to rejoin or create a lobby. The host
-can then start a fresh match. **Quit** exits the game.
+**Leave Lobby** disconnects you. A client leaving the results screen can rejoin
+while the host keeps the session open. The host leaving ends the session.
+**Quit** exits the game.
+
+## Reconnecting at a LAN party
+
+A lost connection pauses the match. The host sees the missing player's name
+and can choose **Wait for Player** or **Skip Player's Turn** when the rules
+allow it. A skipped player keeps their seat, pieces, points and hand, receives
+production, and can rejoin at the next legal interaction. Mandatory setup,
+genuine encounter decisions, card choices and required moves wait for them.
+The host can also confirm **End Match** to return everyone still connected to
+the lobby.
+
+Clients retry the original host automatically. Use **Rejoin Last Lobby** on
+the same device after leaving or restarting the client. Keep the original
+host running on the same network. Play on a trusted LAN because ordinary
+TCP traffic, including the initial seat key and private snapshots, is unencrypted.
+See [connection recovery and automatic choices](docs/turn-flow.md#connection-recovery).
 
 See [full-match testing](docs/full-match-testing.md) for seeded 2–6 player
 games, loopback verification, SDL screenshots and the manual acceptance list.
@@ -55,7 +71,7 @@ See [Board controls and turn flow](docs/ui-gameplay-milestone-2.md) for the curr
 The host rolls production and shakes the mothership automatically. Confirm placement,
 construction and movement on the map. Use **Menu** to leave or quit.
 
-All players need **CSF23**. During Trade & Build, click a card in your hand
+All players need **CSF24**. During Trade & Build, click a card in your hand
 for each copy you want to give. Choose cards under **You Receive** and
 use the minus control or right-click to subtract. **Offer to Players** sends one offer to everyone.
 Open **Replies** to see responses. You can review a counteroffer or choose
@@ -102,9 +118,9 @@ The host is Player 1 and counts toward the **six-player maximum**. Only the host
 can click **Start Match**, and it requires **at least two connected players**
 and a valid selected board.
 The roster marks your player and the host. **Leave Lobby** also cancels a search.
-Departures free a slot; losing the host clears the clients' lobby and offers a
-retry. There is no host migration. A departure after starting returns the remaining
-players to the lobby. Starting freezes the host's settings, creates `GameRules`,
+Before start, departures free a slot. During play, seats stay reserved.
+The original host remains authoritative. There is no host migration.
+Starting freezes the host's settings, creates `GameRules`,
 and initializes each runtime player's starting inventory on every instance.
 Each instance displays the board chosen by the host and enters starting placement.
 
@@ -121,9 +137,8 @@ All players see the selected board name and its actual sector count, calculated
 from the board's saved sectors rather than embedded in its name. Only the host can change it, and only
 before a match starts. The full validated definition (hexes, sectors, starting
 tags, labels, and wormholes) travels over TCP, so clients need no local copy.
-Late joiners receive the current layout. A departure returns the remaining
-players to the lobby with the host's selection retained; leaving or losing the
-host clears the old selection. File edits take effect only when reselected or
+Lobby joiners and returning players receive the current layout.
+The host retains the selection when ending a paused match. File edits take effect only when reselected or
 reloaded, never midway through a match.
 
 `LanLobby` owns the accepted definition without SDL dependencies. Only its host
@@ -156,8 +171,8 @@ serializer already supports.
   (the current classic map has none).
 - Resizing letterboxes the existing 1280 x 720 logical canvas. It preserves the
   camera and keeps input coordinates aligned with the UI.
-- **Leave Lobby** preserves the existing leave behavior. A peer departure also
-  returns remaining players to the lobby and clears their match data.
+- **Leave Lobby** cancels automatic retries. A client can still use
+  **Rejoin Last Lobby** while the original session exists.
 
 `Game` owns a `MatchBoard` and `BoardRenderer`. At match entry, `MatchBoard` takes
 the synchronized definition, applies complete-map validation, and owns it and
@@ -267,9 +282,8 @@ are outside the recommendation but still valid within the hard caps.
 `LanLobby::setSettings` accepts valid edits only from the local host before start.
 Clients receive the settings with membership and the start flag in one validated
 snapshot. Leaving the lobby or losing the host resets settings to defaults.
-A departure during a match returns the remaining players to the lobby, retaining
-the host's choices for the next start. The wire version is now `CSF12`; all players
-must use the updated executable.
+A returning player receives the original host settings and board.
+All players must use the updated executable.
 
 Starting colony placement defaults to **Classic**, with a saved Custom round
 count of 3. Choose one of three modes:
@@ -430,7 +444,7 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The current wire format uses **CSF23** for discovery and TCP messages, so
+The current wire format uses **CSF24** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <public JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Subsequent ready-state
@@ -444,8 +458,8 @@ fully validated matching STATE. Validation includes map footprints, star ratings
 starting identities, rotations, disc compatibility, unique sector/disc identities,
 and valid variant contents. Incomplete, stale, duplicate, or malformed updates
 cannot enter a match. Unchanged setups are not resent on heartbeats. Client code
-does not access a catalog file and never invokes the setup generator. A departure,
-Leave Lobby, or host loss clears the setup; the next start generates a new one.
+does not access a catalog file and never invokes the setup generator. Rejoining
+restores the running match from a complete personalized snapshot.
 
 ### Public presentation and checks
 
@@ -565,7 +579,7 @@ appear in this public snapshot.
 Match IDs increment in a randomly chosen host-session range and survive local
 leave/rejoin. The joined socket determines the sender's player ID. Host-local
 requests follow the same validation path. All five action types share the
-connection's increasing action IDs, including across match restarts. Stale
+seat's increasing action IDs across reconnects and match restarts. Stale
 revisions, duplicate IDs, wrong matches, wrong turns and invalid actions receive
 an explanation without changing setup. Malformed traffic follows the existing
 disconnect policy. The UI permits only one outstanding request and never creates
@@ -696,9 +710,8 @@ setup, including dice, production and both pilots in five/six-player matches.
 Supply trading, paid mothership upgrades and ship construction are available during Trade & Build.
 Settlement construction, movement and victory evaluation remain out of scope.
 
-Leaving/disconnecting clears ships, public/private player state, the reserve,
-pending ready snapshots and requests. Restart builds fresh state. CSF11 and older
-peers cannot join CSF12 discovery or TCP traffic.
+A disconnect discards pending requests and partial client snapshots.
+The host keeps the authoritative match until it ends.
 
 Files added for this milestone:
 
@@ -735,7 +748,7 @@ are changed by this milestone.
 ## Multiplayer turns and production
 
 See [turn-flow documentation](docs/turn-flow.md) for the controller, finite resource
-accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF23 messages, controls,
+accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF24 messages, controls,
 tests, and the finite reserve shortage house rule.
 
 
@@ -756,7 +769,7 @@ the supply or over a player to inspect equipment.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF23**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF24**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Upgrading a colony
@@ -793,7 +806,7 @@ Select your ship, click a destination and review the numbered route. Choose
 **Confirm Movement** or **Move & Dock**. After discovery choose again to
 use remaining speed. Flight ends automatically when no move or founding choice remains. Choose **Finish Flight** to pass early when legal.
 
-Movement is host-authoritative and synchronized using **CSF23**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF24**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
 rules. Ships already on an opposing launch site when its Spaceport is built
 must leave during their next eligible Flight if a legal stop is reachable.

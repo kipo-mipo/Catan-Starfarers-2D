@@ -40,7 +40,7 @@ int main(int argc, char** argv)
         const auto label=lan::name(Role::Host,UINT64_MAX);
         const auto decoded=lan::parse(label);
         check(decoded && decoded->role==Role::Host && decoded->id==UINT64_MAX,"DNS-SD label round trip");
-        for (auto bad:{"CSF22-H-1","CSF23-B-2","CSF23-C-","CSF23-H-1suffix","CSF23-A-18446744073709551616"})
+        for (auto bad:{"CSF22-H-1","CSF24-B-2","CSF24-C-","CSF24-H-1suffix","CSF24-A-18446744073709551616"})
             check(!lan::parse(bad),"Reject incompatible or malformed advertisements");
         std::vector<lan::Service> offers{{Role::Candidate,7,1,2222},{Role::Candidate,3,1,3333},
                                          {Role::Candidate,5,1,4444},{Role::Host,1,0,1234}};
@@ -527,6 +527,8 @@ int main(int argc, char** argv)
     check(networkShips > 0,"LAN exercised construction");
     check(networkMoves > 0,"LAN exercised actual displacement for both pilots");
     clients.back()->leave();
+    pump(active, [&] { return host.pausedFor() && clients.front()->pausedFor() == host.pausedFor(); }, "Departure pauses all seats");
+    check(host.players().size() == 6 && host.returnToLobby(), "Only host can end a paused match");
     pump(active, [&] { return host.players().size() == 5 && !host.matchStarted()
         && !clients.front()->matchStarted() && clients.front()->players().size() == 5; }, "Departure not synchronized");
     for (const auto* lobby : active) check(!lobby->matchSetup(), "Return to lobby clears old setup");
@@ -546,16 +548,16 @@ int main(int argc, char** argv)
     const auto previousMatch = host.matchId();
     clients[3]->leave();
     const auto resetDeadline = std::chrono::steady_clock::now() + 5s;
-    while (host.matchStarted() && std::chrono::steady_clock::now() < resetDeadline)
+    while (!host.pausedFor() && std::chrono::steady_clock::now() < resetDeadline)
     { host.update(); std::this_thread::sleep_for(2ms); }
-    check(!host.matchStarted(), "Host observes departure before rapid restart");
+    check(host.pausedFor() && host.returnToLobby(), "Host ends paused match before rapid restart");
     auto changedBoard = selected; changedBoard.name = "Rapid restart layout";
     check(host.setBoard(changedBoard) && host.startMatch(123456), "Rapid restart with changed board");
     pump(active, [&] { return clients.front()->matchStarted() && clients.front()->matchId() > previousMatch; }, "Rapid restart must commit a new match");
     check(clients.front()->selectedBoard() == changedBoard && clients.front()->colonyDraft()->revision() == 0,
         "Rapid restart synchronizes new board and fresh draft");
     clients.front()->leave();
-    pump(active, [&] { return !host.matchStarted(); }, "End replay match");
+    pump(active, [&] { return host.pausedFor() && host.returnToLobby(); }, "End replay match");
     check(host.setBoard(selected), "Restore layout after rapid restart test");
     clients[3]->begin();
     pump(active, [&] { return clients[3]->state() == LanLobby::State::Joined; }, "Rejoin after rapid restart");
@@ -571,7 +573,7 @@ int main(int argc, char** argv)
     check(host.settings() == GameSettings{}, "Leaving must reset settings for the next lobby");
     check(!host.selectedBoard(), "Leaving clears the selected layout");
     pump(active, [&] { return std::all_of(clients.begin(), clients.end(), [](const auto& l) {
-        return l->state() == LanLobby::State::Error && l->players().empty();
+        return l->rejoining() && l->players().empty();
     }); }, "Host loss did not clear clients");
     for (const auto& client : clients)
     {
@@ -631,8 +633,11 @@ int main(int argc, char** argv)
     b.leave();
 
     // Simulate a stalled client without closing its TCP connection.
-    pump({&host}, [&] { return host.players().size() == 1 && !host.matchStarted(); }, "Silent client did not time out");
-    check(!host.canStart(), "A timed-out player must not count toward the minimum");
+    pump({&host}, [&] { return host.pausedFor() == 2; }, "Silent client did not time out");
+    check(host.matchStarted() && !host.connected(2) && !host.canSkipPlayer(), "Reserve mandatory placement");
+    pump(active, [&] { return host.connected(2) && a.state()==LanLobby::State::Joined && !host.pausedFor(); },
+         "Automatic resume after heartbeat timeout", 15s);
+    check(a.matchId() == host.matchId() && a.localPlayerId() == 2, "Timeout restored original match and seat");
     a.leave(); host.leave();
     std::cout << "LAN lobby checks passed\n";
 }

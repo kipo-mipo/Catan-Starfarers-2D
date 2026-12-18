@@ -51,7 +51,7 @@ void GameHUD::update(float seconds, const LanLobby& lobby, const MatchStateObser
     completed = std::max(0.f, completed - seconds);
     if (const auto& turn = lobby.turn())
     {
-        // CSF23 has no automatic flag. Report the observable pilot transition for either finish path.
+        // CSF24 has no automatic flag. Report the observable pilot transition for either finish path.
         const int current=turn->phase()==TurnPhase::Flight ? turn->decisionPlayer() : 0;
         if (flightPilot && current!=flightPilot && !turn->winner(state))
         {
@@ -262,7 +262,8 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
             if (b.w<210) fill(r,{b.x+b.w-28,b.y,26,3},cyan);
         }
         const float x=b.x+16;
-        const float nameWidth = b.w-(active && b.w>=210 ? 96 : 24);
+        const bool online = lobby.connected(p.id);
+        const float nameWidth = b.w - (b.w >= 210 ? 96 : 67);
         auto display = (local ? "YOU  /  " : "")+p.name;
         const auto limit = static_cast<std::size_t>(nameWidth/7);
         if (display.size()>limit) display=display.substr(0,limit-2)+"...";
@@ -271,14 +272,13 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
         text(r,{x,b.y+b.h/2,42,b.h/2-3},score,16,gold);
         text(r,{x+42,b.y+b.h/2,b.w-64,b.h/2-3},to_string(stats.resourceCount)+" cards"+
             (b.w>=230 ? "     /     Ships  "+to_string(state.boardState().shipCount(p.id)) : ""),16,muted);
-        if (active && b.w>=210)
-            text(r,{b.x+b.w-82,b.y+4,72,19},"ACTIVE",14,cyan,Align::Right);
+        text(r,{b.x+b.w-74,b.y+4,68,19},online ? "Online" : "Offline",14,online ? cyan : gold,Align::Right);
         if (pointer && SDL_PointInRectFloat(&*pointer,&b))
         {
             const auto& board=state.boardState();
             const SDL_FRect tip{std::min(b.x,l.board.w-342),l.board.y+5,334,105};
             box(r,tip,panel,owner);
-            text(r,{tip.x+12,tip.y+6,310,22},p.name,18);
+            text(r,{tip.x+12,tip.y+6,310,22},p.name + (online ? "  /  Online" : "  /  Offline"),18);
             const auto& e=stats.equipment;
             text(r,{tip.x+12,tip.y+31,310,20},"Boosters  "+to_string(e[0])+"     Pods  "+to_string(e[1])+"     Cannons  "+to_string(e[2]),16);
             text(r,{tip.x+12,tip.y+54,310,20},"Ships  "+to_string(board.shipCount(p.id))+"    Colonies  "+to_string(board.colonyCount(p.id))+"    Ports  "+to_string(board.spaceportCount(p.id))+"    Stations  "+to_string(board.tradeStationCount(p.id)),16);

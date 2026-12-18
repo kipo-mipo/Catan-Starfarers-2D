@@ -112,9 +112,8 @@ an unlimited log. Historical affordability remains a host responsibility.
 
 The observer deduplicates discoveries by center and reports the public type,
 ship and revealed discs. The latest discovery revision gets a gold board
-outline and label. Restart/disconnect clears public/private setup, pending
-snapshots, turn/segment state and observer history. The existing LAN policy
-starts a fresh match on reconnect; this does not add mid-match rejoining.
+outline and label. Rejoining restores discoveries and accepted segments from
+the host. Local observer history starts fresh.
 
 ## Scope and verification
 

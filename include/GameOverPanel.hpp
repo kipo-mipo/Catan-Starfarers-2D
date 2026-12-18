@@ -18,7 +18,7 @@ public:
     explicit GameOverPanel(const LanLobby&);
     bool viewingBoard() const { return board_; }
     void handleEvent(const SDL_Event&);
-    void render(SDL_Renderer*) const;
+    void render(SDL_Renderer*, const LanLobby&) const;
     static constexpr SDL_FRect viewport{40, 90, 1200, 510};
 
 private:

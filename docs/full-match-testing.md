@@ -162,11 +162,18 @@ Only two and six seats have automated full SDL matches on one machine.
 3. Compare winner, target, ordered standings and each breakdown. Check for
    stale input or waiting messages. Switch to **View Board**, pan, zoom,
    fit and inspect discoveries. Return to **Final Scores**.
-4. **Leave Lobby** ends the current match. Use **Auto Host / Join** and
+4. Leave as host to end the current session. Use **Auto Host / Join** and
    start again. Verify fresh setup, camera, activity and controls. Check
    **Quit** separately. The automated Quit check observes the loop exit
    flag and defers shutdown to fixture teardown.
 
 Fixed seeds sample legal play and specific recovery paths. They cannot cover
-every strategy, packet timing or hardware combination. Mid-match reconnection
-and host migration remain unsupported.
+every strategy, packet timing or hardware combination. Host migration remains
+unsupported.
+
+ReconnectTests disconnects both pilots in a six-seat game through a seven,
+trade replies, production, Flight and the next swapped pilot opportunities.
+DirectLAN feeds SDL mobile lifecycle events through setup and each new action
+type reached by its seeded match. LanMatchProtocolTests checks impostors,
+replayed proofs, duplicate sockets and stale pause generations. These are
+loopback simulations. See the [iPhone checklist](ios-build.md) for hardware checks.
