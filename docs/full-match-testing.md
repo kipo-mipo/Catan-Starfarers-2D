@@ -55,11 +55,13 @@ policy changes gameplay rules.
 .\build\Debug\FullMatchTests.exe assets Authority
 .\build\Debug\FullMatchTests.exe assets Endurance
 ctest --test-dir build -C Debug -R '^FullMatchLAN6$' -V
+ctest --test-dir build -C Debug -R '^(MigrationTests|ReconnectTests|DirectLAN)$' --output-on-failure
 Get-Content build/Testing/Temporary/LastTest.log
 ```
 
 Use CTest for LAN runs so the working directory and host-only seed
-environment match. The new socket tests use ports 45932, 45936 and 45942.
+environment match. The full-match tests use ports 45932, 45936 and 45942.
+ReconnectTests uses 45981 and MigrationTests uses 45984.
 Avoid a second simultaneous copy of the same test on those ports.
 Reproduce with the same C++ standard library and board assets.
 
@@ -162,14 +164,23 @@ Only two and six seats have automated full SDL matches on one machine.
 3. Compare winner, target, ordered standings and each breakdown. Check for
    stale input or waiting messages. Switch to **View Board**, pan, zoom,
    fit and inspect discoveries. Return to **Final Scores**.
-4. Leave as host to end the current session. Use **Auto Host / Join** and
+4. Close the completed match and wait for the backup to release authority.
+   Use **Auto Host / Join** and
    start again. Verify fresh setup, camera, activity and controls. Check
    **Quit** separately. The automated Quit check observes the loop exit
    flag and defers shutdown to fixture teardown.
 
 Fixed seeds sample legal play and specific recovery paths. They cannot cover
-every strategy, packet timing or hardware combination. Host migration remains
-unsupported.
+every strategy, packet timing or hardware combination.
+
+MigrationTests destroys a live host during placement, suspends a mobile host,
+closes the next host during a seven, and stalls an old authority until it loses
+its lease. It checks desktop preference, automatic routing, repeated takeovers,
+private hands, the next roll, pending discards, skip and wait, return after
+two missed handoffs and safe suspension after loss of the only backup.
+DirectLAN also injects SDL background and foreground events at the host.
+These loopback tests simulate suspension. Physical iOS checks are tracked
+in [the device checklist](ios-build.md#physical-device-acceptance-record).
 
 ReconnectTests disconnects both pilots in a six-seat game through a seven,
 trade replies, production, Flight and the next swapped pilot opportunities.

@@ -11,7 +11,7 @@
 namespace lan
 {
 inline constexpr char serviceType[] = "_starfarers._tcp";
-enum class Role : char { Candidate='C', Automatic='A', Host='H' };
+enum class Role : char { Candidate='C', Automatic='A', Host='H', Recovery='R' };
 
 struct Service
 {
@@ -24,14 +24,14 @@ struct Service
 // DNS-SD names are independent of the player's identity and private match state.
 inline std::string name(Role role, std::uint64_t id)
 {
-    return std::string("CSF24-")+char(role)+"-"+std::to_string(id);
+    return std::string("CSF25-")+char(role)+"-"+std::to_string(id);
 }
 
 inline std::optional<Service> parse(std::string_view label)
 {
-    if (!label.starts_with("CSF24-") || label.size()<9 || label[7]!='-') return {};
+    if (!label.starts_with("CSF25-") || label.size()<9 || label[7]!='-') return {};
     const auto role=Role(label[6]);
-    if (role!=Role::Candidate && role!=Role::Automatic && role!=Role::Host) return {};
+    if (role!=Role::Candidate && role!=Role::Automatic && role!=Role::Host && role!=Role::Recovery) return {};
     std::uint64_t id;
     const auto end=label.data()+label.size();
     auto result=std::from_chars(label.data()+8,end,id);
@@ -48,7 +48,7 @@ inline std::optional<Service> winner(const std::vector<Service>& offers, Role se
     auto rank=[](Role r){ return r==Role::Host ? 0 : r==Role::Automatic ? 1 : 2; };
     for (const auto& s:offers)
     {
-        if (s.id==id || !s.port || !s.ipv4) continue;
+        if (s.role==Role::Recovery || s.id==id || !s.port || !s.ipv4) continue;
         if (rank(s.role)>rank(self) || (s.role==self && s.id>=id)) continue;
         if (!best || rank(s.role)<rank(best->role) || (s.role==best->role && s.id<best->id)) best=s;
     }

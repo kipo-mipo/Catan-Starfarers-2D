@@ -82,7 +82,7 @@ bool matches(const std::string& expected, const std::string& received)
 }
 
 #ifdef _WIN32
-constexpr wchar_t target[] = L"Starfarers2D/CSF24/LastLobby";
+constexpr wchar_t target[] = L"Starfarers2D/CSF25/LastLobby";
 std::string loadTicket()
 {
     PCREDENTIALW credential = nullptr;
@@ -108,7 +108,7 @@ CFMutableDictionaryRef ticketQuery()
 {
     auto q = CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(q, kSecClass, kSecClassGenericPassword);
-    CFDictionarySetValue(q, kSecAttrService, CFSTR("Starfarers2D.CSF24"));
+    CFDictionarySetValue(q, kSecAttrService, CFSTR("Starfarers2D.CSF25"));
     CFDictionarySetValue(q, kSecAttrAccount, CFSTR("LastLobby"));
     return q;
 }

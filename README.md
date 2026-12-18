@@ -43,7 +43,7 @@ every connected screen. Select any standing to inspect its five VP sources.
 hidden and gameplay controls are unavailable.
 
 **Leave Lobby** disconnects you. A client leaving the results screen can rejoin
-while the host keeps the session open. The host leaving ends the session.
+while the host keeps the session open. A synchronized backup can take over the results screen.
 **Quit** exits the game.
 
 ## Reconnecting at a LAN party
@@ -56,10 +56,18 @@ genuine encounter decisions, card choices and required moves wait for them.
 The host can also confirm **End Match** to return everyone still connected to
 the lobby.
 
-Clients retry the original host automatically. Use **Rejoin Last Lobby** on
-the same device after leaving or restarting the client. Keep the original
-host running on the same network. Play on a trusted LAN because ordinary
-TCP traffic, including the initial seat key and private snapshots, is unencrypted.
+The roster marks the **Host** and **Backup**. The host prefers a desktop
+backup. If the host quits, loses Wi-Fi or goes into the background, keep
+the backup running. After the old host's authority expires the backup takes
+over. The former host can return as a player. The new host has the same wait
+and skip controls.
+
+Clients retry automatically. Use **Rejoin Last Lobby** on the same device
+after leaving or restarting. Play on a trusted LAN. The host and designated
+backup hold private game state in memory. The game shows only your own hand.
+TCP traffic, including initial seat keys and checkpoints, is unencrypted.
+If the backup cannot safely take over, play stops. Losing both copies ends
+the game. See [host migration](docs/turn-flow.md#automatic-host-migration).
 See [connection recovery and automatic choices](docs/turn-flow.md#connection-recovery).
 
 See [full-match testing](docs/full-match-testing.md) for seeded 2–6 player
@@ -71,7 +79,7 @@ See [Board controls and turn flow](docs/ui-gameplay-milestone-2.md) for the curr
 The host rolls production and shakes the mothership automatically. Confirm placement,
 construction and movement on the map. Use **Menu** to leave or quit.
 
-All players need **CSF24**. During Trade & Build, click a card in your hand
+All players need **CSF25**. During Trade & Build, click a card in your hand
 for each copy you want to give. Choose cards under **You Receive** and
 use the minus control or right-click to subtract. **Offer to Players** sends one offer to everyone.
 Open **Replies** to see responses. You can review a counteroffer or choose
@@ -114,12 +122,12 @@ or hosts a new one if none is available. Multiple instances on the same computer
 can also connect. A full lobby or a started match does not accept new players;
 auto-join creates another lobby if it cannot find an open one.
 
-The host is Player 1 and counts toward the **six-player maximum**. Only the host
+The initial host is Player 1 and counts toward the **six-player maximum**. Only the host
 can click **Start Match**, and it requires **at least two connected players**
 and a valid selected board.
 The roster marks your player and the host. **Leave Lobby** also cancels a search.
 Before start, departures free a slot. During play, seats stay reserved.
-The original host remains authoritative. There is no host migration.
+Host migration preserves the original seat numbers and turn order.
 Starting freezes the host's settings, creates `GameRules`,
 and initializes each runtime player's starting inventory on every instance.
 Each instance displays the board chosen by the host and enters starting placement.
@@ -444,12 +452,13 @@ values are not deduplicated, and a `3/12` disc remains one disc.
 
 ### Atomic LAN transfer
 
-The current wire format uses **CSF24** for discovery and TCP messages, so
+The current wire format uses **CSF25** for discovery and TCP messages, so
 all instances must be rebuilt. The host queues any changed `BOARD` first, then a
 `MATCH <boardRevision> <matchRevision> <public JSON>` message, the initial
 `DRAFT` snapshot, then `STATE` with both revisions. Subsequent ready-state
 snapshots stage public `VIEW` with `DRAFT`, `TURN` and recipient-only `HAND`.
-The full hidden assignment and its seed never leave the host. Public JSON is limited to 128 KiB, 64 sectors, three planets per
+The hidden assignment goes only to the designated backup in a separate
+private checkpoint. The discovery seed stays on the generating host. Public JSON is limited to 128 KiB, 64 sectors, three planets per
 planetary sector, bounded strings/numbers/arrays, and 24 levels of JSON nesting.
 The existing 2 MiB board limit and bounded send/receive queues remain in place.
 
@@ -686,7 +695,7 @@ seed, shuffled reserve and draw results are never included in public snapshots
 or ordinary logs. An invalid private-seed value blocks match start with a generic
 format error; its contents are not printed. Do not share the private seed when
 using it for a private game. This is gameplay privacy, not encrypted networking
-or protection against an untrusted host.
+or protection against an untrusted host or backup.
 
 Each authenticated connection receives a `HAND` message for its own player ID
 only, after the corresponding public `DRAFT`. The client checks match ID,
@@ -694,8 +703,8 @@ revision, recipient, expected size, per-type bounds, configured contributions
 and exactly three extra cards. Conflicting duplicate hands are rejected. A ready
 public snapshot is staged until its private hand validates; only then does
 `colonyDraft()` expose `ReadyForFirstTurn`. Host-local UI reads its own hand
-directly from authoritative state. Opponents' exact cards are absent from client
-memory and UI; only public counts appear.
+directly from authoritative state. Player views show only opponents' public counts. The backup holds their
+exact cards separately in the private recovery checkpoint.
 
 **Fame and completion.** Each player receives one fame medal piece for 2�4 players
 or three for 5�6. Fame points are integer division by two; they are separate from
@@ -711,12 +720,12 @@ Supply trading, paid mothership upgrades and ship construction are available dur
 Settlement construction, movement and victory evaluation remain out of scope.
 
 A disconnect discards pending requests and partial client snapshots.
-The host keeps the authoritative match until it ends.
+Only the current host accepts gameplay requests.
 
 Files added for this milestone:
 
 - `include/MatchPlayerState.hpp`: public player data and typed resource counts.
-- `include/HostResourceReserve.hpp`, `src/HostResourceReserve.cpp`: host-only RNG/deck.
+- `include/HostResourceReserve.hpp`, `src/HostResourceReserve.cpp`: private RNG/deck.
 - `src/StartingSetupActions.cpp`: ship, bonus and resource/fame completion rules.
 - `tests/StartingSetupTests.cpp`: complete setup and geometry/resource rule tests.
 
@@ -748,7 +757,7 @@ are changed by this milestone.
 ## Multiplayer turns and production
 
 See [turn-flow documentation](docs/turn-flow.md) for the controller, finite resource
-accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF24 messages, controls,
+accounting, seven procedure, Pilot 1/Pilot 2 sequence, CSF25 messages, controls,
 tests, and the finite reserve shortage house rule.
 
 
@@ -769,7 +778,7 @@ the supply or over a player to inspect equipment.
 Pending, unaffordable and capped actions are disabled. Accepted transactions show
 brief feedback and update all peers through paired public/private snapshots.
 
-All peers must use **CSF24**. See [turn-flow documentation](docs/turn-flow.md) for
+All peers must use **CSF25**. See [turn-flow documentation](docs/turn-flow.md) for
 transaction ownership, replay protection, revision counters, tests, and limits.
 
 ## Upgrading a colony
@@ -806,7 +815,7 @@ Select your ship, click a destination and review the numbered route. Choose
 **Confirm Movement** or **Move & Dock**. After discovery choose again to
 use remaining speed. Flight ends automatically when no move or founding choice remains. Choose **Finish Flight** to pass early when legal.
 
-Movement is host-authoritative and synchronized using **CSF24**. Occupied nodes
+Movement is host-authoritative and synchronized using **CSF25**. Occupied nodes
 can be passed through, but endpoints must satisfy occupancy and No Blockade
 rules. Ships already on an opposing launch site when its Spaceport is built
 must leave during their next eligible Flight if a legal stop is reachable.

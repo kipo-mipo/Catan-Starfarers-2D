@@ -25,7 +25,7 @@ endif()
 
 add_subdirectory(external/SDL EXCLUDE_FROM_ALL)
 
-add_library(LanLobby src/LanLobby.cpp src/ReconnectToken.cpp)
+add_library(LanLobby src/LanLobby.cpp src/ReconnectToken.cpp src/RecoveryCheckpoint.cpp)
 target_include_directories(LanLobby PUBLIC include)
 if(WIN32)
     target_sources(LanLobby PRIVATE src/LanDiscoveryWindows.cpp)
@@ -349,10 +349,13 @@ if(BUILD_TESTING)
     target_include_directories(ButtonTests PRIVATE include)
     target_link_libraries(ButtonTests PRIVATE MatchUI SDL3::SDL3)
     add_test(NAME ButtonTests COMMAND ButtonTests)
+    add_executable(MigrationTests tests/MigrationTests.cpp)
+    target_link_libraries(MigrationTests PRIVATE LanLobby)
+    add_test(NAME MigrationTests COMMAND MigrationTests)
     add_executable(ReconnectTests tests/ReconnectTests.cpp)
     target_link_libraries(ReconnectTests PRIVATE LanLobby)
     add_test(NAME ReconnectTests COMMAND ReconnectTests)
-    set_tests_properties(ReconnectTests PROPERTIES TIMEOUT 90 LABELS "lan;full-match"
+    set_tests_properties(ReconnectTests MigrationTests PROPERTIES TIMEOUT 90 LABELS "lan;full-match"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
     add_executable(LanLobbyTests tests/LanLobbyTests.cpp)

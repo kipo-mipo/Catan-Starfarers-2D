@@ -41,7 +41,7 @@ std::array<board::HexCoord, 3> physicalPlanetSlots(const board::BoardTopology& t
 ResolvedMatchSetup generateMatchSetup(const board::BoardDefinition& board,
                                      const SectorCatalog& catalog, std::uint32_t seed);
 
-// Strict complete-setup codec for host/development use. Never send this to clients;
+// Strict complete-setup codec for host/development use. Only the standby may receive this;
 // DiscoveryState.hpp provides the separate public wire representation.
 class MatchSetupSerializer
 {

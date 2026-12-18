@@ -1,8 +1,8 @@
 # Multiplayer turn flow
 
-## CSF24
+## CSF25
 
-All peers need CSF24 for discovery and TCP. The earlier wire descriptions
+All peers need CSF25 for discovery and TCP. The earlier wire descriptions
 below are historical. See [construction](ship-construction.md), [Flight](flight.md),
 [encounters](encounters.md), [special planets](special-planets.md),
 [Friendship Cards](friendship-cards.md) and [discovery](discovery.md).
@@ -13,13 +13,13 @@ the completion revision and public hand sizes at completion. The reader derives
 entitlements from scores at the roll and checks that the available cards went
 to the first recipients in order. It can therefore check the refill and the
 next purchases even when a client missed the Production completion packet.
-HAND carries the recipient's private hand, reserve draw and action acknowledgment. The host keeps the deck and random streams private.
+HAND carries the recipient's private hand, reserve draw and action acknowledgment. The deck and random streams are private to the host and its backup.
 
 Clients require the matching public VIEW before validating TURN, even when
 discovery has not changed. A late VIEW could previously bypass validation
-against the staged TURN. A second TURN cannot replace a staged one. CSF24 preserves
-that ordering and adds authenticated seat recovery and a pause generation to
-requests. Earlier builds cannot discover or join a CSF24 match.
+against the staged TURN. A second TURN cannot replace a staged one. CSF25 preserves
+that ordering, authenticated seat recovery and the pause generation on requests.
+It adds host routing, authority leases and private checkpoints. Earlier builds cannot discover or join a CSF25 match.
 
 ## Connection recovery
 
@@ -58,7 +58,7 @@ as normal play. The UI shows public counts and the local player's own hand.
 Each new seat receives a 256-bit random key in a private SEAT message. A
 client proves receipt before joining the roster. Before match start an empty
 slot is reusable and assignment replaces its key. After start, fresh JOIN
-requests cannot claim seats. Leaving the host process ends the session.
+requests cannot claim seats. The original host also has a private seat key.
 
 RESUME supplies a seat number and fresh nonce. CHALLENGE adds a fresh host
 nonce. Both sides authenticate the nonce pair with HMAC-SHA256 using different
@@ -70,13 +70,73 @@ after the action ID, so crossing a pause invalidates queued input even at
 an unchanged gameplay revision. A rejoin finishes after the full snapshot
 and PRESENCE. No pending request is replayed.
 
-Clients retry the saved host endpoint after 1.5 seconds without entering a
+Clients retry after 1.5 seconds without entering a
 new election. Windows Credential Manager and the Apple Keychain retain one
 last ticket for the normal game. Isolated test ports, failed credential writes
 and other platforms use memory only. Other desktop POSIX builds use OpenSSL
 libcrypto. Initial key delivery and gameplay use ordinary unencrypted TCP.
-Use a trusted private network. Host migration, host process recovery and
-changing the host address mid-match are unsupported.
+Use a trusted private network.
+
+## Automatic host migration
+
+Migration covers started matches, including placement and results. The
+pre-game lobby still uses the initial election. Player IDs and turn order
+stay fixed. PROOF includes the client's device class and reserved TCP port.
+The host chooses a desktop before a mobile device, breaking ties by seat
+number. ROUTE carries the match ID, authority generation, host and backup
+seats and backup endpoint. Only the host listens. Players save the original
+and successor endpoints with their ticket. A device that missed a handoff
+can locate the same match via a recovery-only Bonjour listing or UDP
+FIND/FOUND. Recovery offers cannot win a new lobby election and the normal
+mutual proof is still required.
+
+### What makes an action final
+
+The host validates a proposed action on a copy, including draws and other
+random effects. With a designated backup the host allows one proposal at
+a time. It sends CHECK only on that backup's authenticated stream. The
+backup verifies an HMAC over the payload using its seat key and checks
+the match, generation, sequence, board progression, inventories and RNG
+state. It stores the checkpoint separately from its normal player view and
+replies STORED. Storage is the commit point. The host publishes the action
+only after that reply. A crash between storage and publication can leave
+the last action visible for the first time on recovery. No client resubmits it.
+
+The first checkpoint includes the full hidden setup. Checkpoints carry the
+draft and turn, discoveries, hands and reserve receipts, remaining supply,
+encounter piles and current card, random engines, seat credentials, action
+counters, pause state and passes. The board, settings and roster are already
+frozen on the same stream. Checkpoints live in memory. Only the ordinary
+recipient-specific state is available to the backup's UI. Both authority
+devices must be trusted. A modified game or a packet capture on the LAN
+can read private data.
+
+### Why only one device can take over
+
+The host sends a PULSE about every 750 ms. A matching GRANT renews its
+3.5-second lease measured from the send time. A late grant cannot revive
+expired authority. On link loss the host closes its listener and rejoins
+with its own ticket. The backup waits until the host stream is lost and
+at least five seconds have passed since the last pulse or checkpoint.
+It requires a valid checkpoint at least as recent as its public view
+before listening. This assumes functioning monotonic clocks and cooperative
+processes. Devices never compare wall clocks.
+
+The successor increments the authority and input generations, marks other
+seats disconnected, restores their last confirmed state and runs the ordinary
+pause rules. Reconnecting players keep their seat keys. The successor
+selects a new backup as players return. A mobile backup can hand off to a
+returning desktop. REVOKE requires an explicit YIELD before replacement or
+match reset. A departing or backgrounded client also relinquishes backup
+authority when it can deliver YIELD. With no available backup, play can
+continue under the ordinary wait/skip rules with one copy.
+
+A lost link cannot tell the host which side of a partition survived. It cannot
+safely choose another successor on silence. If the designated backup also
+dies, never gets a usable checkpoint, or cannot listen, other devices wait
+for recovery. No ordinary replica, saved ticket or new lobby can reconstruct
+that authority. Ending a match requires the current host and release of any
+active backup. Quitting alone can transfer hosting.
 
 ## Game Over
 
@@ -142,9 +202,9 @@ the cards. Finishing the opportunity, victory or ending the match clears
 the offer. [HUD controls](ui-art-milestone-1.md#resource-cards-and-trading)
 include local dismissal and reopening.
 
-### CSF24 messages and validation
+### CSF25 messages and validation
 
-UDP discovery and TCP use CSF24. TURN_ACTION retains the match ID, expected
+UDP discovery and TCP use CSF25. TURN_ACTION retains the match ID, expected
 global revision, increasing per-seat action ID and pause generation. The host derives
 the sender from the socket. A response must name that sender. Finalization
 must come from the initiator and name a different, eligible responder.
@@ -198,7 +258,7 @@ cannot release a pending button. A matching rejection also ends the wait.
 The client verifies exact local payments when replaying retained deals and
 uses net transfers across larger gaps. When a new promise arrives at its own
 revision, the recipient also verifies their own payment against HAND.
-Private draws remain recipient-only.
+Only the recipient sees private draws in the player view. The recovery checkpoint also preserves the draws.
 
 ## Production and inventory
 
@@ -285,7 +345,7 @@ discarding. There are no client-supplied dice fields. Socket identity determines
 the sender. Duplicate action IDs, stale revisions, old matches, wrong actors,
 invalid choices and malformed packets are rejected.
 
-Every CSF24 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
+Every CSF25 ready-state snapshot is sent as `DRAFT`, `VIEW`, `TURN`, then recipient-specific
 `HAND`, all for one match/revision. `TURN` contains bounded public phase, pilot
 stage, dice, supply, discard progress and report fields in frozen roster order;
 pilot IDs and VP are derived from the immutable roster and public pieces/fame.
@@ -404,7 +464,7 @@ a counter to an unaffordable offer, withdrawal and a mixed supply batch
 committed by Pilot 2 across all six peers.
 Both use real loopback sockets and SDL mouse events.
 
-For a manual check, launch matching CSF24 builds with F5 and F7. Complete setup,
+For a manual check, launch matching CSF25 builds with F5 and F7. Complete setup,
 then click a resource and send an affordable offer. Check the reversed
 perspective on the receiving screen. Accept and verify both hands stay unchanged until the active
 player finalizes. Repeat with a counteroffer, then with an ignored offer and

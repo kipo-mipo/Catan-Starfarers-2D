@@ -294,12 +294,18 @@ struct GameBoardIntegrationTest
                             game.handleEvents();
                             game.update(0);
                             const auto press=[&](const Button& button) {
+                                waiting.update(0);
                                 const auto p=button.center();
                                 if (!mobile) click(game,p.x,p.y);
                                 else { finger(SDL_EVENT_FINGER_DOWN,p); finger(SDL_EVENT_FINGER_UP,p); }
                                 game.update(.016f);
                             };
                             const auto save=[&](const char* suffix) {
+                                // Saving frames is slow in Debug. Keep both devices
+                                // servicing lease traffic while inspecting locally.
+                                waiting.update(0);
+                                game.update(0);
+                                waiting.update(0);
                                 game.render();
                                 auto* frame=SDL_RenderReadPixels(game.renderer,nullptr);
                                 const auto file=preview.string()+(mobile?"-mobile":"")+suffix+".png";

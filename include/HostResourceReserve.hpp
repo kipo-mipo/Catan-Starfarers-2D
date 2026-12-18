@@ -5,7 +5,7 @@
 #include <random>
 #include <vector>
 
-// Created only by the host. Neither RNG state nor remaining deck is serialized.
+// Created only by the host. Private state is shared only with the designated backup.
 class HostResourceReserve
 {
 public:
@@ -24,6 +24,7 @@ public:
     ResourceCard randomCard(const ResourceHand& hand);
     const std::vector<ResourceCard>& remaining() const { return cards_; }
 private:
+    friend struct RecoveryCodec;
     std::mt19937 random_;
     std::vector<ResourceCard> cards_;
     std::vector<NumberDisc> productionTokens_;

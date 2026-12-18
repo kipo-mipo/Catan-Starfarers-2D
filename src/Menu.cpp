@@ -24,7 +24,7 @@ void Game::renderMobileLobby()
         art::piece(renderer,{86,y+28},{p.color.r,p.color.g,p.color.b,255},art::Piece::ColonyShip);
         text(renderer,{116,y,262,34},p.name,22);
         text(renderer,{116,y+31,262,22},"Online",15,cyan);
-        if (p.id==1) text(renderer,{398,y,66,56},"HOST",18,gold);
+        if (p.id==lobby.hostPlayerId()) text(renderer,{398,y,66,56},"HOST",18,gold);
         if (p.id==lobby.localPlayerId()) text(renderer,{398,y,66,56},"YOU",18,cyan);
     }
     box(renderer,{524,32,376,256},navy,line);
@@ -65,7 +65,7 @@ void Game::renderLobby()
         const float x=mobile ? 524.f : 60.f;
         box(r,{x-20,94,mobile?416.f:550.f,mobile?390.f:562.f},navy,line);
         text(r,{x,116,372,52},"Reconnecting",30,cyan);
-        wrap(r,{x,182,368,120},"Trying the last host automatically. You can retry now or leave and rejoin later.",21,ink);
+        wrap(r,{x,182,368,120},"Looking for the current host. Play waits for safe recovery. You can retry now or rejoin later.",21,ink);
         rejoinButton.render(r);
         leaveButton.render(r);
         return;
@@ -141,7 +141,7 @@ void Game::renderLobby()
         art::piece(r,{94,y+28},color,art::Piece::ColonyShip);
         text(r,{126,y,276,34},p.name,20);
         text(r,{126,y+31,276,22},"Online",15,cyan);
-        if (p.id==1) text(r,{428,y,64,56},"HOST",16,gold);
+        if (p.id==lobby.hostPlayerId()) text(r,{428,y,64,56},"HOST",16,gold);
         if (p.id==lobby.localPlayerId()) text(r,{506,y,50,56},"YOU",16,cyan);
     }
     editLobbyProfile.render(r);

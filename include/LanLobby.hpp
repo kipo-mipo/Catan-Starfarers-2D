@@ -39,10 +39,15 @@ public:
     LanLobby(const LanLobby&) = delete;
     LanLobby& operator=(const LanLobby&) = delete;
 
+    void setMobileDevice(bool mobile); // Before connecting. Desktop is preferred for backup duty.
+    int hostPlayerId() const;
+    int backupPlayerId() const;
+    bool migrating() const;
+    bool backupReady() const;
     void begin();
     void hostGame(); // Listen immediately, without election.
     void joinDirect(const std::string& ipv4, const std::string& port);
-    static constexpr const char* protocol = "CSF24";
+    static constexpr const char* protocol = "CSF25";
     std::uint16_t listeningPort() const;
     const std::vector<std::string>& hostAddresses() const;
     const std::string& discoveryError() const;

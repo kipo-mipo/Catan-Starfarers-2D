@@ -51,7 +51,7 @@ void GameHUD::update(float seconds, const LanLobby& lobby, const MatchStateObser
     completed = std::max(0.f, completed - seconds);
     if (const auto& turn = lobby.turn())
     {
-        // CSF24 has no automatic flag. Report the observable pilot transition for either finish path.
+        // CSF25 has no automatic flag. Report the observable pilot transition for either finish path.
         const int current=turn->phase()==TurnPhase::Flight ? turn->decisionPlayer() : 0;
         if (flightPilot && current!=flightPilot && !turn->winner(state))
         {
@@ -272,7 +272,9 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
         text(r,{x,b.y+b.h/2,42,b.h/2-3},score,16,gold);
         text(r,{x+42,b.y+b.h/2,b.w-64,b.h/2-3},to_string(stats.resourceCount)+" cards"+
             (b.w>=230 ? "     /     Ships  "+to_string(state.boardState().shipCount(p.id)) : ""),16,muted);
-        text(r,{b.x+b.w-74,b.y+4,68,19},online ? "Online" : "Offline",14,online ? cyan : gold,Align::Right);
+        const char* status = !online ? "Offline" : p.id == lobby.hostPlayerId() ? "Host"
+            : p.id == lobby.backupPlayerId() ? "Backup" : "Online";
+        text(r,{b.x+b.w-74,b.y+4,68,19},status,14,online ? cyan : gold,Align::Right);
         if (pointer && SDL_PointInRectFloat(&*pointer,&b))
         {
             const auto& board=state.boardState();

@@ -142,6 +142,7 @@ public:
     bool extends(const MatchTurnController&) const;
     bool extends(const MatchTurnController&, const StartingColonyDraft& state, const StartingColonyDraft& previousState) const;
 private:
+    friend struct RecoveryCodec;
     friend struct FlightTestAccess;
     std::map<int, FriendshipUsage> friendshipUsage_;
     void recordUse(int player, FriendshipUse, std::uint64_t revision);

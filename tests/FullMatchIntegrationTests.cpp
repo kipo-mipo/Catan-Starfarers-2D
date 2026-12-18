@@ -1204,6 +1204,37 @@ struct GameBoardIntegrationTest
             preview(phone,false); // Compare both final frames at the same desktop resolution.
         }
         inspect();
+        if (direct)
+        {
+            // inspect() started another match. Exercise the same SDL callback
+            // with the phone now running the authority, before placement.
+            auto& original = *games.front();
+            auto& successor = *games.back();
+            preview(original,true);
+            pump([&]{ return original.lobby.backupReady(); });
+            const auto id = original.lobby.matchId();
+            SDL_Event event{};
+            event.type = SDL_EVENT_DID_ENTER_BACKGROUND;
+            Game::lifecycle(&original,&event);
+            original.handleEvents();
+            check(original.background && original.lobby.rejoining() && !original.lobby.listeningPort(),
+                "iOS host suspension closes the listener");
+            const auto end = Clock::now()+12s;
+            while (!successor.lobby.listeningPort() && Clock::now()<end)
+            {
+                successor.update(0);
+                std::this_thread::sleep_for(2ms);
+            }
+            check(successor.lobby.pausedFor()==1 && !successor.lobby.canSkipPlayer(),
+                "Mobile host seat still required during setup");
+            event.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+            Game::lifecycle(&original,&event);
+            original.handleEvents();
+            pump([&]{ return original.lobby.matchStarted() && !successor.lobby.pausedFor() && successor.lobby.backupReady(); });
+            check(original.lobby.state()==LanLobby::State::Joined && original.lobby.localPlayerId()==1
+                && original.lobby.matchId()==id && original.lobby.hostPlayerId()==2
+                && original.lobby.colonyDraft()->revision()==0,"Foreground restores seat without a fresh match");
+        }
     }
 };
 

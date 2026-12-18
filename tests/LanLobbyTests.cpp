@@ -40,8 +40,12 @@ int main(int argc, char** argv)
         const auto label=lan::name(Role::Host,UINT64_MAX);
         const auto decoded=lan::parse(label);
         check(decoded && decoded->role==Role::Host && decoded->id==UINT64_MAX,"DNS-SD label round trip");
-        for (auto bad:{"CSF22-H-1","CSF24-B-2","CSF24-C-","CSF24-H-1suffix","CSF24-A-18446744073709551616"})
+        for (auto bad:{"CSF22-H-1","CSF25-B-2","CSF25-C-","CSF25-H-1suffix","CSF25-A-18446744073709551616"})
             check(!lan::parse(bad),"Reject incompatible or malformed advertisements");
+        auto recovery = lan::parse(lan::name(Role::Recovery,17));
+        check(recovery && recovery->role==Role::Recovery && recovery->id==17 &&
+            !lan::winner({{Role::Recovery,17,1,3333}},Role::Candidate,22),
+            "Private match lookup cannot win a new lobby election");
         std::vector<lan::Service> offers{{Role::Candidate,7,1,2222},{Role::Candidate,3,1,3333},
                                          {Role::Candidate,5,1,4444},{Role::Host,1,0,1234}};
         do
@@ -551,6 +555,10 @@ int main(int argc, char** argv)
     while (!host.pausedFor() && std::chrono::steady_clock::now() < resetDeadline)
     { host.update(); std::this_thread::sleep_for(2ms); }
     check(host.pausedFor() && host.returnToLobby(), "Host ends paused match before rapid restart");
+    // Completing an end request requires the sole successor to disarm.
+    // Keep other replicas unpumped until after the rapid restart.
+    auto* standby = *std::find_if(active.begin(),active.end(),[&](auto* p) {return p->localPlayerId()==host.backupPlayerId();});
+    pump({&host,standby},[&]{ return !host.matchStarted(); },"Disarm recovery before reset");
     auto changedBoard = selected; changedBoard.name = "Rapid restart layout";
     check(host.setBoard(changedBoard) && host.startMatch(123456), "Rapid restart with changed board");
     pump(active, [&] { return clients.front()->matchStarted() && clients.front()->matchId() > previousMatch; }, "Rapid restart must commit a new match");
@@ -558,6 +566,7 @@ int main(int argc, char** argv)
         "Rapid restart synchronizes new board and fresh draft");
     clients.front()->leave();
     pump(active, [&] { return host.pausedFor() && host.returnToLobby(); }, "End replay match");
+    pump(active, [&] { return !host.matchStarted(); }, "Successor released replay match");
     check(host.setBoard(selected), "Restore layout after rapid restart test");
     clients[3]->begin();
     pump(active, [&] { return clients[3]->state() == LanLobby::State::Joined; }, "Rejoin after rapid restart");
@@ -633,9 +642,9 @@ int main(int argc, char** argv)
     b.leave();
 
     // Simulate a stalled client without closing its TCP connection.
-    pump({&host}, [&] { return host.pausedFor() == 2; }, "Silent client did not time out");
-    check(host.matchStarted() && !host.connected(2) && !host.canSkipPlayer(), "Reserve mandatory placement");
-    pump(active, [&] { return host.connected(2) && a.state()==LanLobby::State::Joined && !host.pausedFor(); },
+    pump({&host}, [&] { return host.rejoining(); }, "Silent standby must fence the old host");
+    check(!host.listeningPort() && !host.canSkipPlayer(), "No independent play without the witness");
+    pump(active, [&] { return host.connected(2) && a.state()==LanLobby::State::Hosting && !a.pausedFor(); },
          "Automatic resume after heartbeat timeout", 15s);
     check(a.matchId() == host.matchId() && a.localPlayerId() == 2, "Timeout restored original match and seat");
     a.leave(); host.leave();

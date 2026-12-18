@@ -14,6 +14,7 @@ bool Game::init(bool preview)
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
     mobile=true;
 #endif
+    lobby.setMobileDevice(mobile);
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
 #if defined(SDL_PLATFORM_IOS)
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
@@ -613,6 +614,7 @@ void Game::handleFinger(const SDL_TouchFingerEvent& finger)
     using Kind=PointerInput::Kind;
     const SDL_FPoint p{finger.x,finger.y};
     Hit surface=Hit::Control;
+    if (lobby.migrating()) return;
     if (lobby.pausedFor()) surface=Hit::Control;
     else if (settingsPanel.isOpen()) surface=settingsPanel.sliderAt(p) ? Hit::Slider : Hit::List;
     else if (menuView==MenuView::Profile && std::hypot(p.x-170,p.y-318)<=65) surface=Hit::Color;
@@ -654,6 +656,7 @@ void Game::handleFinger(const SDL_TouchFingerEvent& finger)
 
 void Game::dispatch(SDL_Event event)
 {
+    if (lobby.migrating()) return;
     if (results && event.type == SDL_EVENT_MOUSE_MOTION) planetPointer = BoardPoint{event.motion.x, event.motion.y};
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) planetPointer.reset();
     const auto state = lobby.state();
@@ -789,6 +792,7 @@ void Game::update(float deltaTime)
     if (hosting && SDL_ScreenSaverEnabled()) SDL_DisableScreenSaver();
     if (!hosting && !SDL_ScreenSaverEnabled()) SDL_EnableScreenSaver();
 #endif
+    if (lobby.migrating()) cancelInput();
     if (pauseSeat != lobby.pausedFor())
     {
         cancelInput();
@@ -920,7 +924,7 @@ void Game::render()
     if (lobby.matchStarted() && gameRules)
     {
         renderMatch();
-        if (lobby.pausedFor()) renderPause();
+        if (lobby.migrating() || lobby.pausedFor()) renderPause();
         SDL_RenderPresent(renderer);
         return;
     }
@@ -933,6 +937,13 @@ void Game::renderPause()
     using namespace ui;
     const float x = layout.width/2.f, y = layout.height/2.f;
     fill(renderer,{0,0,float(layout.width),float(layout.height)},{3,9,20,194});
+    if (lobby.migrating())
+    {
+        box(renderer,{x-298,y-96,596,192},navy,line);
+        text(renderer,{x-268,y-72,536,38},"Match paused",30,cyan,Align::Center);
+        wrap(renderer,{x-250,y-15,500,90},lobby.status(),21,ink);
+        return;
+    }
     box(renderer,{x-298,y-183,596,366},navy,line);
     text(renderer,{x-268,y-165,536,36},lobby.waiting() ? "Waiting for player" : "Match paused",30,cyan,Align::Center);
     std::string name;

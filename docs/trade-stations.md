@@ -109,7 +109,7 @@ entitlements need no extra mutable wire fields. As with existing colony/Flight
 history, arbitrarily old omitted movements cannot be completely reconstructed
 without an unbounded action log; each ship retains its latest arrival proof.
 
-The host still sends only public sector contents. DRAFT, VIEW, TURN and the
+Player views contain only public sector contents. DRAFT, VIEW, TURN and the
 recipient's private HAND are validated and committed together. Hidden outposts
 have no civilization labels, station-slot graphics, dock actions or special
 route indicators. A guessed hidden dock gets a generic public-outpost rejection.

@@ -98,6 +98,7 @@ public:
     std::size_t discarded() const { return discard_.size(); }
     std::mt19937& random() { return random_; }
 private:
+    friend struct RecoveryCodec;
     std::mt19937 random_;
     std::vector<int> draw_, discard_;
     std::optional<int> current_;

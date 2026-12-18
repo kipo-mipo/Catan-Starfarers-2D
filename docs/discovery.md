@@ -18,7 +18,8 @@ three existing discs. Discovery awards no cards, fame or victory points.
 ## Data ownership
 
 `LanLobby::Impl::authoritativeSetup` is the host's single complete generated
-setup. It never enters a client-bound serializer. `matchSetup()` exposes only a
+setup. The designated backup holds a separate private copy for
+[host migration](turn-flow.md#automatic-host-migration). `matchSetup()` exposes only a
 `PublicMatchSetup`, including on the host. Its `sectors` list contains only known
 contents: an absent sector is unknown, not an empty sector. The immutable board
 supplies all slot positions, star classes and footprints.
