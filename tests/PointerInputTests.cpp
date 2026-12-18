@@ -57,6 +57,14 @@ int main()
         const auto pixels=MatchLayout::safeOutput({s.left,0,s.w-s.left-s.right,s.h-s.bottom},
             s.w,s.h,s.w*s.density,s.h*s.density);
         const auto layout=MatchLayout::touch(pixels.w,pixels.h,float(s.density));
+        const float scale=std::min(pixels.w/float(layout.width),pixels.h/float(layout.height));
+        const SDL_FRect canvas{pixels.x/scale,pixels.y/scale,float(layout.width),float(layout.height)};
+        const float width=s.w*s.density/scale;
+        const auto paint=MatchLayout::extendedBoard(layout.board,canvas,width);
+        check(paint.x<=0 && paint.x+paint.w>=width);
+        const auto hit=camera.toScreen(anchor,layout.board);
+        const auto drawn=camera.toScreen(anchor,paint);
+        check(std::abs(hit.x+canvas.x-drawn.x)<.001f && std::abs(hit.y+canvas.y-drawn.y)<.001f);
         check(layout.mobile && layout.board.h>0 && layout.board.y+layout.board.h==layout.hand.y);
         for (auto b : {layout.menu,layout.finish,layout.trade,layout.fit,layout.card(4),layout.player(5,6),
                        layout.anchor({0,layout.board.y}),layout.shipAnchor({layout.board.w,layout.hand.y-1},true)})

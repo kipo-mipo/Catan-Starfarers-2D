@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -226,7 +227,7 @@ void renderChecks(const board::BoardDefinition& board, const ResolvedMatchSetup&
             const auto position = view.toScreen(BoardRenderer::world({2 * planet.hex.q + planet.hex.r, 3 * planet.hex.r}), viewport);
             const bool ice=std::holds_alternative<IcePlanetDisc>(planet.disc.content);
             const bool pirate=std::holds_alternative<PirateBaseDisc>(planet.disc.content);
-            for (double latitude : {-.6,.6})
+            for (double latitude : {-.6,(ice || pirate) ? .86 : .6})
             {
                 SDL_Color pixel;
                 check(SDL_ReadSurfacePixel(surface, int(position.x),int(position.y+scale*.55*latitude),
@@ -236,12 +237,32 @@ void renderChecks(const board::BoardDefinition& board, const ResolvedMatchSetup&
                     const auto expected=ice ? SDL_Color{115,200,235,255} : SDL_Color{105,25,40,255};
                     // The symbol above the label can cover the upper sample.
                     if (latitude>0) check(pixel.r==expected.r && pixel.g==expected.g && pixel.b==expected.b,
-                        "Special planets display their overlay");
+                        "Special artwork reaches the outer planet rim");
                 }
                 else check(shaded(pixel,colors[int(planet.resource)]),"Ordinary planets retain their resource hue");
             }
         }
     if (preview) check(SDL_SavePNG(surface, preview), "Save resolved board preview");
+    // Changing the resource behind a locked token must not change even the rim.
+    auto changed=publicSetup;
+    bool hasIce=false, hasPirate=false;
+    for (auto& sector:changed.sectors)
+        for (auto& planet:sector.planets)
+        {
+            const bool ice=std::holds_alternative<IcePlanetDisc>(planet.disc.content);
+            const bool pirate=std::holds_alternative<PirateBaseDisc>(planet.disc.content);
+            hasIce|=ice;
+            hasPirate|=pirate;
+            if (ice || pirate)
+                planet.resource=planet.resource==PlanetResource::Ore ? PlanetResource::Fuel : PlanetResource::Ore;
+        }
+    check(hasIce && hasPirate,"Render fixture includes both special planets");
+    const auto* pixels=static_cast<const unsigned char*>(surface->pixels);
+    const std::vector<unsigned char> original(pixels,pixels+surface->pitch*surface->h);
+    view.render(renderer,board,topology,viewport,&changed);
+    SDL_RenderPresent(renderer);
+    check(std::memcmp(surface->pixels,original.data(),original.size())==0,"Locked planets conceal all resource pixels");
+
     const auto hidden = publicMatchSetup(setup, DiscoveryState(board));
     view.render(renderer, board, topology, viewport, &hidden);
     SDL_RenderPresent(renderer);

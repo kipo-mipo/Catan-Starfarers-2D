@@ -2,7 +2,7 @@
 
 ## What runs today
 
-Windows desktop uses C++20, CMake, SDL 3.5.0 and the shared game and LAN controllers. The desktop `--mobile-preview` flag selects the compact menu, direct join flow and match layout. See [milestone 4](ui-mobile-milestone-4.md) for gesture tests and [the iPhone development guide](ios-build.md) for the native prototype. Apple compilation and physical-device testing remain open. Android deployment is deferred.
+Windows desktop uses C++20, CMake, SDL 3.5.0 and the shared game and LAN controllers. The desktop `--mobile-preview` flag selects the compact menu, LAN controls and match layout. See [milestone 4](ui-mobile-milestone-4.md) for gesture tests and [the iPhone development guide](ios-build.md) for the native prototype. The latest discovery and rendering changes still need Apple compilation and device tests. Android deployment is deferred.
 
 ## Build and resources
 
@@ -14,7 +14,7 @@ Windows desktop uses C++20, CMake, SDL 3.5.0 and the shared game and LAN control
 
 ## Input, display and lifecycle
 
-SDL converts both window and normalized finger events into renderer coordinates. The safe rectangle is measured in window units, converted to output pixels and used to fit the canvas. Renderer scale and viewport offset apply in both directions. Test notches, rounded corners, navigation bars, resizing, rotation, density changes, physical tap accuracy and simultaneous fingers. Check the compact menu, profile and roster with six players. Final scores retain the fitted desktop composition. The Windows host manages settings.
+SDL converts both window and normalized finger events into renderer coordinates. The safe rectangle is measured in window units, converted to output pixels and used to fit the canvas. Renderer scale and viewport offset apply in both directions. Test notches, rounded corners, navigation bars, resizing, rotation, density changes, physical tap accuracy and simultaneous fingers. Check the compact menu, profile and roster with six players. Final scores retain the fitted desktop composition. The host manages settings on either platform. Backgrounds cover the output and the board extends past the safe edges while the controls stay inside.
 
 Name entry retains the 24-printable-ASCII wire limit and fallback name. SDL starts and stops text input on focus changes. The field is near the top and reports its window rectangle and caret offset to SDL on focus, edits and layout changes. Test keyboard insets, OS Back, Return, dismissal and interruption with real IMEs. Unicode support would require coordinated validation, text editing, font and protocol work.
 
@@ -34,8 +34,8 @@ Test UDP reception on several Wi-Fi chipsets, routers and guest networks. Broadc
 
 ### iOS
 
-The iPhone uses direct unicast TCP after **Connect**. The Info.plist includes `NSLocalNetworkUsageDescription`. A socket operation can fail before the user answers the prompt. Retry after authorization and respect denial. The prototype has no broadcast entitlement, Bonjour services or iOS hosting. See [Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+iOS hosts and joins in the foreground. Bonjour and Windows DNS-SD share the declared service type. Windows also offers UDP discovery. Manual IPv4/TCP join is available on both platforms. After denial, enable Local Network in Settings and retry. Check [the device matrix](ios-build.md) and [Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 
 ### Acceptance on devices
 
-Verify nonblocking connect, address sizes, partial sends, timeout behavior, `MSG_NOSIGNAL` or `SO_NOSIGPIPE` and network interface changes on each POSIX target. Test an IPv4-capable local network with Windows hosting and iPhone joining. Test denial, revoked permission, two and six players, disconnect, restart and loss of Wi-Fi. Compare public revisions and each recipient's private hand. Loopback success on Windows cannot establish these device results.
+Verify nonblocking connect, address sizes, partial sends, timeout behavior, `MSG_NOSIGNAL` or `SO_NOSIGPIPE` and network interface changes on each POSIX target. Test an IPv4-capable local network in both Windows and iPhone hosting directions and with two iPhones. Test denial, revoked permission, two and six players, disconnect, restart and loss of Wi-Fi. Compare public revisions and each recipient's private hand. Loopback success on Windows cannot establish these device results.

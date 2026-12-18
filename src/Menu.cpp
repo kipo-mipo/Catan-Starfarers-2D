@@ -27,7 +27,14 @@ void Game::renderMobileLobby()
         if (p.id==lobby.localPlayerId()) text(renderer,{398,y,66,56},"YOU",18,cyan);
     }
     box(renderer,{524,32,376,256},navy,line);
-    text(renderer,{548,48,328,42},"Connected to host",28,cyan);
+    const bool joined=lobby.state()==LanLobby::State::Joined;
+    text(renderer,{548,48,328,42},joined?"Connected to host":"LAN Multiplayer",28,cyan);
+    if (!joined)
+    {
+        wrap(renderer,{548,100,328,160},lobby.discoveryError().empty()?lobby.status():lobby.discoveryError(),21,muted);
+        leaveButton.render(renderer);
+        return;
+    }
     const auto& board=lobby.selectedBoard();
     text(renderer,{548,104,328,36},board?board->name:"Waiting for a board",24);
     text(renderer,{548,148,328,36},std::to_string(lobby.settings().victoryPointsToWin)+" VP to win",22);
@@ -42,11 +49,16 @@ void Game::renderLobby()
     using std::to_string;
     auto* r=renderer;
     SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
-    art::stars(r,{-24+20*float(std::sin(menuSeconds*.05236)),0,1328,720});
+    if (!mobile) art::stars(r,{-24+20*float(std::sin(menuSeconds*.05236)),0,1328,720});
     const auto state=lobby.state();
     const bool home=state==LanLobby::State::Idle || state==LanLobby::State::Error;
-    art::planet(r,mobile?SDL_FPoint{900,560}:SDL_FPoint{1160,726},mobile?286.f:415.f,{74,132,213,255},2381,menuSeconds);
-    art::planet(r,mobile?SDL_FPoint{656,78}:SDL_FPoint{794,152},58,{239,163,101,255},791,menuSeconds);
+    // Menu artwork can cross the safe edges. Restore the control viewport before input/UI.
+    if (mobile) SDL_SetRenderViewport(r,nullptr);
+    const SDL_FPoint large=mobile ? SDL_FPoint{fullScreen.w-60,fullScreen.h+40} : SDL_FPoint{1160,726};
+    const SDL_FPoint small=mobile ? SDL_FPoint{canvas.x+656,canvas.y+78} : SDL_FPoint{794,152};
+    art::planet(r,large,mobile?286.f:415.f,{74,132,213,255},2381,menuSeconds);
+    art::planet(r,small,58,{239,163,101,255},791,menuSeconds);
+    if (mobile) SDL_SetRenderViewportFloat(r,&canvas);
     if (menuView==MenuView::Join) { joinPanel.render(r,lobby); return; }
     if (home || menuView!=MenuView::Home)
     {
@@ -85,12 +97,13 @@ void Game::renderLobby()
         autoButton.render(r);
         controlsButton.render(r);
         quitButton.render(r);
-        if (!mobile) hostButton.render(r);
+        hostButton.render(r);
+        joinButton.render(r);
         if (state==LanLobby::State::Error)
-            wrap(r,{x,mobile?432.f:616.f,560,90},"Connection error   /   "+lobby.status(),19,gold);
+            wrap(r,mobile?SDL_FRect{500,395,430,100}:SDL_FRect{x,616,560,90},"Connection error   /   "+lobby.status(),19,gold);
         return;
     }
-    if (mobile) { renderMobileLobby(); return; }
+    if (mobile && state!=LanLobby::State::Hosting) { renderMobileLobby(); return; }
     fill(r,{0,0,1280,720},{5,13,27,173});
     const bool host=state==LanLobby::State::Hosting;
     const bool joined=state==LanLobby::State::Joined;
@@ -142,6 +155,8 @@ void Game::renderLobby()
     if (lobby.canStart()) startButton.render(r);
     else wrap(r,{620,568,600,64},host && !plan.valid ? plan.error : lobby.status(),19,host?gold:muted);
     if (!lobby.setupError().empty()) wrap(r,{60,640,1160,70},lobby.setupError(),17,gold);
+    else if (!lobby.discoveryError().empty()) wrap(r,{60,640,1160,70},lobby.discoveryError(),19,gold);
+    else if (mobile && host) text(r,{60,640,1160,48},"Keep Starfarers open while hosting. Leaving the app ends this lobby.",20,gold);
     else if (lobby.canStart()) text(r,{620,642,600,32},"Ready to start",17,cyan,Align::Center);
     settingsPanel.render(r);
 }

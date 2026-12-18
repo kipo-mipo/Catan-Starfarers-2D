@@ -1,6 +1,6 @@
 # Run Starfarers 2D on an iPhone
 
-This is a foreground LAN client for development. Windows hosts the match. The iPhone uses the same C++20 game, SDL3 renderer, CSF23 messages and private hands. The first Apple build, signature, installation and physical LAN session still need verification on a Mac and iPhone.
+An iPhone can search for, host or join a foreground LAN game. Windows and iOS use the same host-authoritative CSF23 session, board snapshots and private hands. This milestone still needs a fresh Xcode build and physical-device checks.
 
 ## 1. Prepare the Mac and sources
 
@@ -53,7 +53,7 @@ The `MyGame` scheme builds a landscape iPhone application for arm64 with a defau
 2. Select the **MyGame** project, then the **MyGame** app target. In **Signing & Capabilities**, keep **Automatically manage signing** checked, choose your team and confirm the unique bundle identifier. To keep the team through regeneration, add `-DSTARFARERS_TEAM=YOUR_TEAM_ID` to the CMake command locally. Keep credentials, profiles and keys out of Git.
 3. Connect the unlocked phone by cable, trust the Mac and let Xcode pair and prepare it. Select that phone as the run destination. Enable **Settings → Privacy & Security → Developer Mode** on the phone, restart and confirm. Pairing can be required before the switch appears. See [Apple's Developer Mode guide](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 4. Choose **Product → Run** (Command-R) for MyGame. Allow Xcode to register the device and provision the build. If iOS requests trust for the developer, review the matching account in **Settings → General → VPN & Device Management**. Run again. Look for the menu and the Xcode console message confirming board and catalog loading. Later you can launch **Starfarers 2D** from the Home Screen.
-5. [Personal Team limits](https://developer.apple.com/help/account/basics/about-your-developer-account) include seven-day provisioning, up to ten App IDs and three devices, and up to three installed development apps per device. Rebuild and install again after expiry. No paid membership or special networking entitlement is needed for the direct TCP prototype.
+5. [Personal Team limits](https://developer.apple.com/help/account/basics/about-your-developer-account) include seven-day provisioning, up to ten App IDs and three devices, and up to three installed development apps per device. Rebuild and install again after expiry. This build uses a declared Bonjour service and unicast TCP. Leave the multicast entitlement off.
 
 For a compile-only device check without provisioning, run the following. This build cannot be installed unsigned.
 
@@ -80,25 +80,29 @@ Select a compatible iPhone simulator and run MyGame. The simulator preset uses t
 
 [CMake's iOS bundle layout](https://cmake.org/cmake/help/latest/prop_sf/MACOSX_PACKAGE_LOCATION.html) strips the leading `Resources/` component. SDL's `SDL_GetBasePath()` supplies the bundle resource directory. At launch the iPhone parses every board in the generated manifest and the catalog through read-only SDL streams. The Barlow atlas is embedded in the executable and the game draws its remaining artwork procedurally. The app icon is compiled from `ios/Assets.xcassets`. The host sends the actual selected board. The client never needs the host's filesystem. Desktop custom board discovery is unchanged.
 
-## 5. Join Windows
+## 5. Find, host or join a lobby
 
-1. On Windows, build the same revision with `cmake -S . -B build` and `cmake --build build --config Release --target MyGame --parallel 6`. Launch `build\Release\MyGame.exe`. If prompted, allow the game on your trusted private network.
-2. Select **Host LAN Game**. Read the **CSF23** IPv4 address and TCP port in the lobby. **Next IP** cycles through active IPv4 addresses when there are multiple adapters. Choose the Ethernet or Wi-Fi adapter on the phone's LAN. **Copy Address** copies `address:port`. The port can change each time. UDP 45873 is the desktop discovery port.
-3. Put the phone on the same local network. Edit the name and piece color. Select **Join LAN Game**, type the IPv4 and port separately, dismiss the decimal pad with **Done**, then tap **Connect**. The phone makes its first LAN request here. Allow local network access when prompted. A first attempt can fail before the prompt is answered. Tap **Retry** with the same values. **Back** cancels a pending join.
-4. If it fails, check **Settings → Privacy & Security → Local Network → Starfarers 2D**. Also check the current endpoint, Windows firewall, Wi-Fi client isolation, VPN routing, available seats and matching protocol. A failed socket alone cannot distinguish denial from these other causes. No port forwarding is needed.
-5. Confirm both players appear, then choose the board and settings on Windows and start. To leave, use **Leave Lobby** in the lobby or match menu. Leaving an active match ends it for the group. Rejoin from the menu once the host has a lobby again.
+1. Put devices on the same trusted LAN. On Windows 11 build the same revision with `cmake -S . -B build` and `cmake --build build --config Release --target MyGame --parallel 6`. Launch `build\Release\MyGame.exe`. Allow the game through the private network firewall.
+2. Select **Play LAN Multiplayer** on each device. Allow Local Network access when prompted. The game looks for an open lobby and otherwise elects a host after about three seconds. **Host LAN Game** explicitly creates a separate lobby. Use that option on just one device when testing a specific hosting direction.
+3. Confirm the same roster on all devices. The host selects the board and settings and starts the match. An iPhone host keeps the display awake. Leave the app onscreen and unlocked. Backgrounding the host ends its session. There is no host migration. A system permission alert can pause updates without ending the lobby.
+4. For a manual connection, read the host’s IPv4 address and current TCP port. Wi-Fi and Ethernet addresses are preferred. **Next IP** cycles through alternatives, including virtual adapters. **Copy Address** copies the pair. Select **Join by IP**, type each field separately and tap **Connect**. **Retry** keeps the values and **Back** cancels. For two Windows instances only, try `127.0.0.1` and the host port with `--mobile-preview`.
 
-For a local rehearsal, launch a second Windows instance with `build\Release\MyGame.exe --mobile-preview` and enter `127.0.0.1` with the displayed port. A phone must use the Windows LAN address. Normal desktop **Play LAN Multiplayer** retains UDP discovery. The iOS target disables discovery and hosting. It declares `NSLocalNetworkUsageDescription` and uses unicast TCP. Future discovery could use [Apple-approved multicast access](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast) for the broadcast protocol, or specific Bonjour services advertised by a compatible Windows host. Neither is enabled. See [Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+### Discovery and recovery
+
+The iPhone uses Bonjour and Windows uses the native DNS-SD API. The shared service is `_starfarers._tcp` in the local domain. Instance labels carry the CSF23 version, role and session ID. Discovery only locates a TCP listener. Populated or explicit lobbies take priority over empty automatic hosts, then candidates. A lower session ID breaks ties. Only empty automatic hosts can yield to another lobby. Full and in-progress games withdraw their listing. Windows also retains UDP 45873 discovery. No iOS app broadcast socket is required.
+
+If search finds no peers, check the lobby warning and console for Bonjour or DNS-SD errors. Check **Settings → Privacy & Security → Local Network → Starfarers 2D**, then leave the lobby and search again. Check Wi-Fi client isolation, VPN routes, firewalls and whether mDNS (UDP 5353) crosses the network. If devices cannot hear each other they may each start a lobby. Keep one host, leave the other lobby and join by IP. A successful IP join isolates a discovery problem. A failed connection can also mean a stale port, missing permission, a full lobby or a protocol mismatch. No port forwarding is needed.
 
 ### If the iPhone does not show a Local Network alert
 
-Run on the phone from Xcode. Filter the console for `[LAN]`. At startup the game checks the main bundle for a nonempty `NSLocalNetworkUsageDescription` string. For an independent check, use **Products → MyGame.app → Show in Finder** and substitute the path to that device build below.
+Run on the phone from Xcode. Filter the console for `[LAN]`. At startup the game checks the main bundle for both privacy entries. For an independent check, use **Products → MyGame.app → Show in Finder** and substitute the path to that device build below.
 
 ```sh
 plutil -extract NSLocalNetworkUsageDescription raw -o - "/path/to/MyGame.app/Info.plist"
+plutil -extract NSBonjourServices json -o - "/path/to/MyGame.app/Info.plist"
 ```
 
-If missing, regenerate with the device preset and check that the target uses the project's plist template. Run the rebuilt app. The privacy key supplies explanatory text. An eligible network operation triggers the alert.
+Expect nonempty explanatory text and an array containing only `_starfarers._tcp`. If missing, regenerate with the device preset and check that the target uses the project's plist template. Run the rebuilt app. The privacy key supplies explanatory text. An eligible network operation triggers the alert.
 
 1. On Windows run `ipconfig`. Match **Next IP** to the physical Wi-Fi or Ethernet adapter on the phone's network. Avoid loopback, virtual switches and VPN addresses. A routed destination may never trigger local privacy. Compare the phone's Wi-Fi address and subnet mask with the chosen destination.
 2. Tap **Connect** in the foreground. Look for the tap, validated destination, iOS UDP probe and TCP connect result in that order. Validation failures stop before any socket opens. The probe only connects a UDP socket to the entered address, sends no data and requires no UDP listener. Its selected source can help identify the route. Neither success nor failure is a permission verdict.
@@ -123,10 +127,13 @@ Select the same team and phone, then Command-R. Xcode project edits may be repla
 Record the phone model, iOS and Xcode versions, game and SDL revisions, Windows version, network type, date and tester. For each issue, include the step, expected and actual behavior, orientation, match phase and relevant Xcode console and host logs. Redact account and signing details. Leave checks open until performed on the phone.
 
 - [ ] Install and cold-launch. Check icon, menu, font, animations and console resource path.
-- [ ] Rotate both ways. Check camera cutout, home indicator, card labels, six-player HUD and readable popups.
+- [ ] Rotate both ways in menu, lobby and match. Check that stars reach every edge and the board extends to the sides. Check safe controls beside the camera and home indicator, six-player HUD, tap positions and pinch anchors after rotating.
+- [ ] Inspect Ice Planet and Pirate Base at high zoom. Verify no resource rim before liberation or after a failed attempt. Verify resource artwork and production disc after successful liberation.
 - [ ] Edit name and color, dismiss the keyboard and verify both on the host.
 - [ ] Verify first-use prompt, denial, Settings recovery and retry. Test a wrong port and Back. No second lobby should appear.
-- [ ] Join the Windows host, verify both rosters, leave and rejoin. Confirm board and settings, then start.
+- [ ] Test automatic discovery with Windows hosting an iPhone, iPhone hosting Windows and iPhone hosting another iPhone. Verify rosters, board, settings, start and private hands. Leave and rejoin a lobby.
+- [ ] Start simultaneous searches with no host. Confirm one lobby and one host. Test late joins, full and started lobbies, and manual IP fallback on a network blocking discovery.
+- [ ] Keep an iPhone host idle beyond Auto-Lock in the lobby and match. Background it and confirm the session ends and normal Auto-Lock returns.
 - [ ] Tap colony and ship sites, confirm the chosen type, drag and pinch near confirmations without submitting. Inspect a planet and player.
 - [ ] Check planet motion, pan, pinch, Fit Board, automatic rolls, shakes and Flight completion.
 - [ ] Add and subtract cards, trade with supply and broadcast trades in both directions. Compare the correct private hands and counts after each action.

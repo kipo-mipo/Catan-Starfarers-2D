@@ -201,6 +201,33 @@ struct GameBoardIntegrationTest
         phone.update(0);
         check(phone.mobile && !phone.quitButton.isVisible(),"Touch menu without quit");
         capture(phone,"direct-home");
+        tap(phone,phone.autoButton.center());
+        check(phone.lobby.state()==LanLobby::State::Searching,"Touch starts automatic matchmaking");
+        tap(phone,phone.leaveButton.center());
+        check(phone.lobby.state()==LanLobby::State::Idle,"Cancel automatic matchmaking");
+        tap(phone,phone.hostButton.center());
+        check(phone.lobby.state()==LanLobby::State::Hosting && phone.lobby.listeningPort()
+            && phone.lobby.selectedBoard(),"Touch hosts a lobby with a board");
+        capture(phone,"mobile-host");
+        tap(phone,phone.settingsButton.center());
+        check(phone.settingsPanel.isOpen(),"Touch opens host settings");
+        phone.settingsPanel.close();
+        tap(phone,phone.leaveButton.center());
+        check(phone.lobby.state()==LanLobby::State::Idle,"Leave mobile host");
+        tap(phone,phone.hostButton.center());
+        auto notify=[&](SDL_EventType type) {
+            SDL_Event event{};
+            event.type=type;
+            Game::lifecycle(&phone,&event);
+            phone.handleEvents();
+        };
+        notify(SDL_EVENT_WILL_ENTER_BACKGROUND);
+        notify(SDL_EVENT_DID_ENTER_FOREGROUND);
+        check(phone.lobby.state()==LanLobby::State::Hosting,"A temporary alert preserves the lobby");
+        notify(SDL_EVENT_DID_ENTER_BACKGROUND);
+        notify(SDL_EVENT_DID_ENTER_FOREGROUND);
+        phone.update(0);
+        check(phone.lobby.state()==LanLobby::State::Idle && !phone.lobby.listeningPort(),"Background closes mobile host");
         tap(phone,phone.profileButton.center());
         tap(phone,{148,130});
         check(SDL_TextInputActive(phone.window),"Profile keyboard");
@@ -211,12 +238,12 @@ struct GameBoardIntegrationTest
         check(phone.running && !SDL_TextInputActive(phone.window),"Renderer reset cancels input");
         capture(phone,"direct-profile");
         tap(phone,phone.doneButton.center());
-        tap(phone,phone.autoButton.center());
+        tap(phone,phone.joinButton.center());
         check(phone.menuView==Game::MenuView::Join && phone.lobby.state()==LanLobby::State::Idle,
               "Open form without network traffic");
         tap(phone,{460,224});
         check(phone.menuView==Game::MenuView::Home,"Back dismisses join");
-        tap(phone,phone.autoButton.center());
+        tap(phone,phone.joinButton.center());
         tap(phone,{140,130});
         check(SDL_TextInputActive(phone.window),"Address keyboard");
         SDL_Event loss{};
@@ -247,7 +274,7 @@ struct GameBoardIntegrationTest
         capture(phone,"direct-lobby");
         tap(phone,phone.leaveButton.center());
         pump([&]{ return host().roster().size()==1; });
-        tap(phone,phone.autoButton.center());
+        tap(phone,phone.joinButton.center());
         capture(phone,"direct-join");
         tap(phone,{210,220});
         pump([&]{ return phone.lobby.state()==LanLobby::State::Joined; });
@@ -435,7 +462,19 @@ struct GameBoardIntegrationTest
     void capture(Game& game,const std::string& label)
     {
         game.render();
+        if (game.mobile) SDL_SetRenderViewport(game.renderer,nullptr);
         Frame image(SDL_RenderReadPixels(game.renderer,nullptr),SDL_DestroySurface);
+        if (game.mobile)
+        {
+            SDL_SetRenderViewportFloat(game.renderer,&game.canvas);
+            check(bool(image),"Read full mobile frame");
+            for (int x:{0,image->w-1})
+            {
+                SDL_Color color{};
+                check(SDL_ReadSurfacePixel(image.get(),x,image->h/2,&color.r,&color.g,&color.b,&color.a)
+                    && !(color.r==30 && color.g==30 && color.b==40),"No uncovered grey edge");
+            }
+        }
         check(image && SDL_SavePNG(image.get(),(output/(label+".png")).string().c_str()),"Save "+label);
     }
 

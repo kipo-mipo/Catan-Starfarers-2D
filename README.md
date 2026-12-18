@@ -17,12 +17,13 @@ Visual Studio nor the source tree.
 ## Playing and testing the interface
 
 Choose **Edit profile** for your name and color. **Play LAN Multiplayer** starts
-the existing discovery and hosting flow. **Controls** explains the mouse and
-touch gestures. The host selects a board and configures the match.
+automatic LAN search on Windows and iPhone. If there is no open lobby, the
+devices elect a host. Keep an iPhone host in the foreground. The host selects
+the board and configures the match. **Controls** explains mouse and touch gestures.
 
-For an iPhone client, select **Host LAN Game** on Windows. Use **Next IP**
-if needed and **Copy Address** to share the displayed IPv4 address and TCP
-port. Enter them separately in **Join LAN Game** on the phone. See the
+For manual setup, choose **Host LAN Game** on one device. Use **Next IP**
+if needed and **Copy Address** to share the IPv4 address and TCP port.
+Enter them separately in **Join by IP** on the other device. See the
 [iPhone build and device checklist](docs/ios-build.md) for CMake presets,
 signing, permissions, troubleshooting and update instructions.
 

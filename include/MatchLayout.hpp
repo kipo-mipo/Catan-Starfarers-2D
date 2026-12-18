@@ -16,6 +16,15 @@ struct MatchLayout
     int overflow=0, scroll=0;
     int receiptRows=2, activityRows=4;
 
+    // Expand about the safe camera center, including asymmetric sensor cutouts.
+    // Input and all HUD hit tests stay in the original safe viewport.
+    static SDL_FRect extendedBoard(SDL_FRect board,SDL_FRect canvas,float outputWidth)
+    {
+        const float center=canvas.x+board.x+board.w/2;
+        const float half=std::max(center,outputWidth-center)+1;
+        return {center-half,canvas.y+board.y,2*half,board.h};
+    }
+
     // Convert both edges, rounding inward so no control extends into a cutout.
     static SDL_Rect safeOutput(SDL_Rect safe,int windowW,int windowH,int outputW,int outputH)
     {

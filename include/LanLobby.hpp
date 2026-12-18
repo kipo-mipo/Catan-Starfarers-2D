@@ -45,6 +45,7 @@ public:
     static constexpr const char* protocol = "CSF23";
     std::uint16_t listeningPort() const;
     const std::vector<std::string>& hostAddresses() const;
+    const std::string& discoveryError() const;
     void leave();
     void update();
     void update(float elapsedSeconds); // Nonblocking; call once per frame.

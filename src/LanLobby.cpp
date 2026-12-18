@@ -1,4 +1,5 @@
 #include "LanLobby.hpp"
+#include "LanDiscovery.hpp"
 #include "board/BoardSerializer.hpp"
 #include "board/BoardValidator.hpp"
 
@@ -84,17 +85,23 @@ sockaddr_in address(std::uint16_t port, std::uint32_t ip = INADDR_ANY)
     return result;
 }
 
-std::vector<std::string> localAddresses()
+std::vector<std::string> localAddresses(std::uint32_t& preferredIndex)
 {
+    preferredIndex=0;
     std::vector<std::string> result;
-    auto add = [&](const sockaddr* addr) {
+    std::vector<std::string> secondary;
+    auto add = [&](const sockaddr* addr, bool physical, std::uint32_t index) {
         if (!addr || addr->sa_family != AF_INET) return;
         const auto ip = reinterpret_cast<const sockaddr_in*>(addr)->sin_addr;
         const auto first = ntohl(ip.s_addr) >> 24;
         char text[INET_ADDRSTRLEN]{};
         if (first && first != 127 && first < 224 && inet_ntop(AF_INET, &ip, text, sizeof(text))
             && std::find(result.begin(), result.end(), text) == result.end())
-            result.emplace_back(text);
+        {
+            const bool preferred=physical && (ntohl(ip.s_addr)>>16)!=0xa9fe;
+            if (preferred && result.empty()) preferredIndex=index;
+            (preferred ? result : secondary).emplace_back(text);
+        }
     };
 #ifdef _WIN32
     ULONG bytes = 15000;
@@ -107,9 +114,15 @@ std::vector<std::string> localAddresses()
         if (status == ERROR_BUFFER_OVERFLOW) { buffer.resize(bytes); continue; }
         if (status != NO_ERROR) break;
         for (auto* a = adapters; a; a = a->Next)
-            if (a->OperStatus == IfOperStatusUp)
-                for (auto* u = a->FirstUnicastAddress; u; u = u->Next)
-                    add(u->Address.lpSockaddr);
+        {
+            if (a->OperStatus != IfOperStatusUp) continue;
+            MIB_IF_ROW2 row{};
+            row.InterfaceLuid=a->Luid;
+            const bool physical=(a->IfType==IF_TYPE_IEEE80211 || a->IfType==IF_TYPE_ETHERNET_CSMACD)
+                && GetIfEntry2(&row)==NO_ERROR && row.InterfaceAndOperStatusFlags.HardwareInterface;
+            for (auto* u = a->FirstUnicastAddress; u; u = u->Next)
+                add(u->Address.lpSockaddr,physical,a->IfIndex);
+        }
         break;
     }
 #else
@@ -117,10 +130,12 @@ std::vector<std::string> localAddresses()
     if (getifaddrs(&interfaces) == 0)
     {
         for (auto* i = interfaces; i; i = i->ifa_next)
-            if (i->ifa_flags & IFF_UP) add(i->ifa_addr);
+            if (i->ifa_flags & IFF_UP) add(i->ifa_addr,std::string_view(i->ifa_name).starts_with("en"),0);
         freeifaddrs(interfaces);
     }
 #endif
+    for (const auto& ip:secondary)
+        if (std::find(result.begin(),result.end(),ip)==result.end()) result.push_back(ip);
     return result;
 }
 bool openSocket(SocketOwner& socket, int type)
@@ -332,8 +347,13 @@ struct LanLobby::Impl
     bool identityDirty = false;
     std::uint16_t gamePort = 0;
     std::vector<std::string> addresses;
+    std::unique_ptr<lan::Discovery> bonjour;
+    bool automatic=false;
+    std::optional<std::uint64_t> joiningSession, failedSession;
+    Clock::time_point ignoreUntil{};
+    std::string publication, discoveryWarning;
     bool direct = false;
-#ifdef STARFARERS_DIRECT_ONLY
+#ifdef STARFARERS_IOS
     std::optional<sockaddr_in> retryEndpoint;
     Clock::time_point retryAt{};
 #endif
@@ -343,8 +363,14 @@ struct LanLobby::Impl
     {
         clearDraft();
         discovery.reset(); advertisement.reset(); listener.reset();
+        bonjour.reset();
+        automatic=false;
+        joiningSession.reset();
+        failedSession.reset();
+        publication.clear();
+        discoveryWarning.clear();
         direct = false;
-#ifdef STARFARERS_DIRECT_ONLY
+#ifdef STARFARERS_IOS
         retryEndpoint.reset();
 #endif
         gamePort = 0;
@@ -364,65 +390,116 @@ struct LanLobby::Impl
     }
     void fail(const std::string& reason)
     {
-        if (direct) std::cerr << "[LAN] " << reason << '\n';
+        std::cerr << "[LAN] " << reason << '\n';
         clear(); state = State::Error; message = reason;
+    }
+    bool listenTcp()
+    {
+        auto tcp=address(0);
+        AddressSize size=sizeof(tcp);
+        if (!networkReady || !openSocket(listener,SOCK_STREAM)
+            || ::bind(listener.value,reinterpret_cast<const sockaddr*>(&tcp),sizeof(tcp))!=0
+            || listen(listener.value,maxPlayers)!=0
+            || getsockname(listener.value,reinterpret_cast<sockaddr*>(&tcp),&size)!=0)
+        {
+            const auto code=socketError();
+            fail("Could not open the TCP lobby listener (socket error "+std::to_string(code)+").");
+            return false;
+        }
+        gamePort=ntohs(tcp.sin_port);
+        return true;
+    }
+    void publish(lan::Role role)
+    {
+        if (!bonjour) return;
+        const auto label=started || std::popcount(playerMask)>=maxPlayers ? std::string{} : lan::name(role,sessionId);
+        if (publication==label) return;
+        publication=label;
+        std::cerr << "[LAN] DNS-SD " << (label.empty() ? "withdraw" : label)
+                  << " TCP port " << gamePort << '\n';
+        bonjour->publish(label,gamePort);
+    }
+    void startDiscovery()
+    {
+#if defined(_WIN32) || defined(STARFARERS_IOS)
+        // Custom UDP ports isolate desktop simulations from real LAN sessions.
+        if (discoveryPort==defaultDiscoveryPort)
+        {
+            // Windows DNSAPI may resolve a VPN address when asked for all interfaces.
+            std::uint32_t index;
+            addresses=localAddresses(index);
+            bonjour=lan::browse(index);
+        }
+#endif
     }
     void search()
     {
         clear();
-        if (!networkReady || !openSocket(discovery, SOCK_DGRAM)
-            || !option(discovery.value, SO_BROADCAST))
+        automatic=true;
+        startDiscovery();
+#ifndef STARFARERS_IOS
+        const auto endpoint=address(0);
+        if (!networkReady || !openSocket(discovery,SOCK_DGRAM) || !option(discovery.value,SO_BROADCAST)
+            || ::bind(discovery.value,reinterpret_cast<const sockaddr*>(&endpoint),sizeof(endpoint))!=0)
         {
-            fail("Could not initialize LAN discovery. Try again."); return;
+            discovery.reset();
+            if (!bonjour) { fail("Could not open LAN discovery. Try again."); return; }
+            discoveryWarning="UDP discovery unavailable. Trying Bonjour.";
         }
-        const auto endpoint = address(0);
-        if (::bind(discovery.value, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != 0)
+#endif
+        if (bonjour)
         {
-            fail("Could not open LAN discovery. Try again."); return;
+            // Publish a real listening port during the election. Do not admit
+            // players or advertise via legacy UDP until the election settles.
+            if (!listenTcp()) return;
+            publish(lan::Role::Candidate);
         }
-        state = State::Searching;
-        message = "Searching for a LAN lobby...";
-        deadline = Clock::now() + 1500ms + std::chrono::milliseconds(sessionId % 500);
-        nextQuery = nextHeartbeat = Clock::now();
+        state=State::Searching;
+        message="Searching for a LAN lobby...";
+        deadline=Clock::now()+(bonjour ? 3000ms : 1500ms)+std::chrono::milliseconds(sessionId%500);
+        nextQuery=nextHeartbeat=Clock::now();
     }
     void host()
     {
-        if (!networkReady || !openSocket(listener, SOCK_STREAM) || !openSocket(advertisement, SOCK_DGRAM)
-            || !option(advertisement.value, SO_REUSEADDR))
+        if (!automatic) startDiscovery();
+        if (listener.value==invalidSocket && !listenTcp()) return;
+#ifndef STARFARERS_IOS
+        const auto udp=address(discoveryPort);
+        if (!openSocket(advertisement,SOCK_DGRAM) || !option(advertisement.value,SO_REUSEADDR)
+            || ::bind(advertisement.value,reinterpret_cast<const sockaddr*>(&udp),sizeof(udp))!=0)
         {
-            fail("Could not create a LAN lobby."); return;
+            advertisement.reset();
+            if (!bonjour) { fail("Could not host. The LAN port may be in use. Try again."); return; }
+            discoveryWarning="UDP advertising unavailable. Use Bonjour or IP.";
         }
-        auto tcp = address(0);
-        auto udp = address(discoveryPort);
-        if (::bind(listener.value, reinterpret_cast<const sockaddr*>(&tcp), sizeof(tcp)) != 0
-            || listen(listener.value, maxPlayers) != 0
-            || ::bind(advertisement.value, reinterpret_cast<const sockaddr*>(&udp), sizeof(udp)) != 0)
-        {
-            fail("Could not host. The LAN port may be in use. Try again."); return;
-        }
-        AddressSize size = sizeof(tcp);
-        if (getsockname(listener.value, reinterpret_cast<sockaddr*>(&tcp), &size) != 0)
-        {
-            fail("Could not read the lobby address."); return;
-        }
-        gamePort = ntohs(tcp.sin_port);
-        addresses = localAddresses();
+#endif
+        std::uint32_t index;
+        if (addresses.empty()) addresses=localAddresses(index);
         nextHeartbeat = Clock::now();
         state = State::Hosting; localId = 1; playerMask = 1;
         identities[0] = localIdentity;
         identities[0].id = 1;
         message = "Hosting a LAN lobby. Waiting for players...";
+        publish(automatic ? lan::Role::Automatic : lan::Role::Host);
     }
     void connectionFailed(std::string stage, int error = 0)
     {
         if (!direct)
         {
-            if (state==State::Connecting) search();
+            std::cerr << "[LAN] " << stage << ", socket error=" << error << '\n';
+            if (state==State::Connecting)
+            {
+                // Ignore a stale service while the DNS cache catches up.
+                const auto failed=joiningSession;
+                search();
+                failedSession=failed;
+                ignoreUntil=Clock::now()+10s;
+            }
             else fail("The host disconnected. Join again when the lobby is available.");
             return;
         }
         if (error) stage += " (socket error " + std::to_string(error) + ")";
-#ifdef STARFARERS_DIRECT_ONLY
+#ifdef STARFARERS_IOS
         // TN3179: a first operation may fail before the player answers the alert.
         // Only retry before TCP connects. Never replay JOIN or gameplay messages.
         if (retryEndpoint && server.id==0 &&
@@ -442,6 +519,10 @@ struct LanLobby::Impl
         clearDraft();
         cachedPlacement.reset();
         advertisement.reset(); listener.reset(); peers.clear();
+        discovery.reset();
+        bonjour.reset();
+        publication.clear();
+        discoveryWarning.clear();
         gamePort = 0;
         addresses.clear();
         playerMask = 0; localId = 0;
@@ -457,8 +538,8 @@ struct LanLobby::Impl
         if (!openSocket(server.socket, SOCK_STREAM)) { connectionFailed("TCP socket setup failed",socketError()); return; }
         const int result = ::connect(server.socket.value, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint));
         const int error = result == 0 ? 0 : socketError();
-        if (direct) std::cerr << "[LAN] TCP connect returned " << result << ", error=" << error
-                              << ", pending=" << pending(error) << ", timeout=15s\n";
+        std::cerr << "[LAN] TCP connect returned " << result << ", error=" << error
+                  << ", pending=" << pending(error) << ", timeout=15s\n";
         if (result != 0 && !pending(error)) { connectionFailed("TCP connect failed",error); return; }
         message = direct ? "Connecting to TCP host (15s timeout)..." : "Connecting to the LAN host...";
         deadline = Clock::now() + 15s;
@@ -466,6 +547,28 @@ struct LanLobby::Impl
     void discover()
     {
         const auto now = Clock::now();
+        if (bonjour)
+        {
+            bonjour->poll();
+            if (!bonjour->error.empty()) discoveryWarning=bonjour->error;
+            const bool searching=state==State::Searching;
+            const auto role=searching ? lan::Role::Candidate :
+                automatic && !started && playerMask==1 && peers.empty() ? lan::Role::Automatic : lan::Role::Host;
+            if (failedSession && now<ignoreUntil)
+                std::erase_if(bonjour->offers,[&](const auto& offer){ return offer.id==failedSession; });
+            auto best=lan::winner(bonjour->offers,role,sessionId);
+            if (best && (best->role!=lan::Role::Candidate || now>=deadline))
+            {
+                auto endpoint=address(best->port);
+                endpoint.sin_addr.s_addr=best->ipv4;
+                std::cerr << "[LAN] DNS-SD connecting to " << best->id << " port " << best->port << '\n';
+                joiningSession=best->id;
+                connectTo(endpoint);
+                return;
+            }
+        }
+        // On iOS discovery and advertisement use only the Bonjour daemon.
+        if (discovery.value==invalidSocket && advertisement.value==invalidSocket) return;
         if (discovery.value != invalidSocket && now >= nextQuery && (state == State::Searching || (state == State::Hosting && playerMask == 1)))
         {
             const std::string query = "CSF23 DISCOVER";
@@ -487,14 +590,16 @@ struct LanLobby::Impl
             std::string magic, kind, extra; std::uint64_t id = 0; unsigned int port = 0;
             if (!(packet >> magic >> kind >> id >> port) || packet >> extra
                 || magic != "CSF23" || kind != "OFFER" || port == 0 || port > 65535 || id == sessionId) continue;
+            if (failedSession==id && now<ignoreUntil) continue;
             // Two simultaneous hosts converge while still alone; populated lobbies never migrate.
-            if (state == State::Searching || (state == State::Hosting && playerMask == 1 && peers.empty() && id < sessionId))
+            if (state == State::Searching || (state == State::Hosting && automatic && !started && playerMask == 1 && peers.empty() && id < sessionId))
             {
                 from.sin_port = htons(static_cast<std::uint16_t>(port));
+                joiningSession=id;
                 connectTo(from); return;
             }
         }
-        if (state != State::Hosting) return;
+        if (state != State::Hosting || advertisement.value==invalidSocket) return;
         for (int i = 0; i < 32; ++i)
         {
             char buffer[128]; sockaddr_in from{}; AddressSize size = sizeof(from);
@@ -807,7 +912,7 @@ struct LanLobby::Impl
     }
     void updateClient()
     {
-#ifdef STARFARERS_DIRECT_ONLY
+#ifdef STARFARERS_IOS
         if (retryEndpoint && server.socket.value==invalidSocket)
         {
             if (Clock::now()>=retryAt)
@@ -837,11 +942,8 @@ struct LanLobby::Impl
             { connectionFailed("TCP SO_ERROR lookup failed",socketError()); return; }
             if (error || FD_ISSET(server.socket.value, &errors))
             { connectionFailed("TCP connect failed",error); return; }
-            if (direct)
-            {
-                message="TCP connected. Waiting for CSF23 lobby (5s idle timeout).";
-                std::cerr << "[LAN] " << message << '\n';
-            }
+            message="TCP connected. Waiting for CSF23 lobby (5s idle timeout).";
+            std::cerr << "[LAN] " << message << '\n';
             server.lastReceived = Clock::now();
             server.output = std::string(protocol) + " JOIN" + identityText(localIdentity) + "\n";
             identityDirty = false;
@@ -1167,24 +1269,14 @@ struct LanLobby::Impl
 LanLobby::LanLobby(std::uint16_t port, std::filesystem::path catalogPath, CatalogReader reader)
     : impl(std::make_unique<Impl>(port, std::move(catalogPath), reader)) {}
 LanLobby::~LanLobby() = default;
-void LanLobby::begin()
-{
-#ifdef STARFARERS_DIRECT_ONLY
-    impl->fail("Use Join LAN Game to connect to a host.");
-#else
-    impl->search();
-#endif
-}
+void LanLobby::begin() { impl->search(); }
 void LanLobby::hostGame()
 {
-#ifdef STARFARERS_DIRECT_ONLY
-    impl->fail("Hosting is unavailable on this device.");
-#else
     impl->clear();
     impl->host();
-#endif
 }
-std::uint16_t LanLobby::listeningPort() const { return impl->gamePort; }
+const std::string& LanLobby::discoveryError() const { return impl->discoveryWarning; }
+std::uint16_t LanLobby::listeningPort() const { return impl->state==State::Hosting ? impl->gamePort : 0; }
 const std::vector<std::string>& LanLobby::hostAddresses() const { return impl->addresses; }
 
 void LanLobby::joinDirect(const std::string& ipv4, const std::string& port)
@@ -1207,7 +1299,7 @@ void LanLobby::joinDirect(const std::string& ipv4, const std::string& port)
         return;
     }
     std::cerr << "[LAN] Direct join " << ipv4 << ':' << number << '\n';
-#ifdef STARFARERS_DIRECT_ONLY
+#ifdef STARFARERS_IOS
     // iOS only, after explicit Connect. UDP connect selects a route without
     // sending a packet. Its result is not a permission decision (TN3179).
     SocketOwner probe;
@@ -1250,6 +1342,7 @@ void LanLobby::update(float elapsedSeconds)
     if (impl->state == State::Hosting)
     {
         impl->updateHost();
+        impl->publish(impl->automatic && impl->playerMask==1 ? lan::Role::Automatic : lan::Role::Host);
         impl->advance(elapsedSeconds);
         if (!impl->started && impl->setupError.empty())
         {

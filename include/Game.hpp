@@ -45,6 +45,7 @@ private:
     void renderLobby();
     enum class MenuView { Home, Profile, Controls, Join };
     JoinPanel joinPanel;
+    Button joinButton{{516,556,202,54},"Join by IP"};
     Button hostButton{{80,556,420,54},"Host LAN Game"};
     Button nextAddress{{882,34,120,56},"Next IP"};
     Button copyAddress{{1016,34,204,56},"Copy Address"};
@@ -97,6 +98,7 @@ private:
 
     static bool SDLCALL lifecycle(void*,SDL_Event*);
     std::atomic<bool> background=false, interrupted=false, terminating=false;
+    std::atomic<bool> enteredBackground=false;
     bool running=false, resetClock=false;
     void cancelInput();
 
@@ -115,7 +117,8 @@ private:
     GameHUD hud;
     MatchLayout layout = MatchLayout::calculate(1280,720);
     bool matchCanvas = false, mobile=false;
-    SDL_Rect canvas{};
+    SDL_FRect canvas{};
+    SDL_FRect fullScreen{};
     SDL_Rect safePixels{};
     enum class Surface { None, Board, Anchor, Hand, Popup, Hud };
     Surface pointerSurface = Surface::None;

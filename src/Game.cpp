@@ -17,6 +17,7 @@ bool Game::init(bool preview)
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
 #if defined(SDL_PLATFORM_IOS)
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER,"1");
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
@@ -34,6 +35,13 @@ bool Game::init(bool preview)
     else
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "[LAN] Installed Info.plist: NSLocalNetworkUsageDescription missing or empty");
+    const auto services=CFBundleGetValueForInfoDictionaryKey(CFBundleGetMainBundle(),CFSTR("NSBonjourServices"));
+    if (services && CFGetTypeID(services)==CFArrayGetTypeID() &&
+        CFArrayContainsValue(static_cast<CFArrayRef>(services),
+            CFRangeMake(0,CFArrayGetCount(static_cast<CFArrayRef>(services))),CFSTR("_starfarers._tcp")))
+        SDL_Log("[LAN] Installed Info.plist: Bonjour _starfarers._tcp present");
+    else
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"[LAN] Missing _starfarers._tcp in NSBonjourServices");
     try
     {
         assets::verifyBundle();
@@ -45,11 +53,15 @@ bool Game::init(bool preview)
         return false;
     }
 #endif
+    SDL_WindowFlags flags=SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef SDL_PLATFORM_IOS
+    flags|=SDL_WINDOW_BORDERLESS;
+#endif
     window = SDL_CreateWindow(
         "Catan Starfarers 2D",
         preview?900:1280,
         preview?480:720,
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+        flags
     );
 
     if (!window)
@@ -79,9 +91,11 @@ bool Game::init(bool preview)
     doneButton.setPrimary(true);
     if (mobile)
     {
-        autoButton.setText("Join LAN Game");
+        autoButton.setText("Play LAN Multiplayer");
         autoButton.setBounds({60,278,420,68});
-        controlsButton.setBounds({60,362,420,60});
+        hostButton.setBounds({60,358,204,60});
+        joinButton.setBounds({276,358,204,60});
+        controlsButton.setBounds({60,430,420,58});
         profileButton.setBounds({60,202,420,60});
         editLobbyProfile.setBounds({524,316,376,66});
         identityPanel.useCompactLayout();
@@ -134,7 +148,9 @@ bool SDLCALL Game::lifecycle(void* data,SDL_Event* event)
     {
     case SDL_EVENT_TERMINATING: game.terminating=true; break;
     case SDL_EVENT_WILL_ENTER_BACKGROUND:
-    case SDL_EVENT_DID_ENTER_BACKGROUND: game.background=true; game.interrupted=true; break;
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        if (event->type==SDL_EVENT_DID_ENTER_BACKGROUND) game.enteredBackground=true;
+        game.background=true; game.interrupted=true; break;
     case SDL_EVENT_DID_ENTER_FOREGROUND: game.interrupted=true; game.background=false; break;
     default: break;
     }
@@ -152,7 +168,7 @@ void Game::cancelInput()
     SDL_Event lost{};
     lost.type=SDL_EVENT_WINDOW_FOCUS_LOST;
     for (auto* b:{&editLobbyProfile,&autoButton,&startButton,&settingsButton,&controlsButton,&profileButton,
-                  &doneButton,&hostButton,&copyAddress,&nextAddress}) b->handleEvent(lost);
+                  &doneButton,&hostButton,&joinButton,&copyAddress,&nextAddress}) b->handleEvent(lost);
     if (results) results->handleEvent(lost);
 }
 
@@ -191,7 +207,8 @@ void Game::layoutMatch()
     const auto pixels=MatchLayout::safeOutput(safe,ww,wh,w,h);
     const auto next=mobile ? MatchLayout::touch(pixels.w,pixels.h,SDL_GetWindowDisplayScale(window))
                            : MatchLayout::calculate(pixels.w,pixels.h);
-    const bool compactMenu=mobile && !results && !playing;
+    const bool hostLobby=lobby.state()==LanLobby::State::Hosting && menuView==MenuView::Home;
+    const bool compactMenu=mobile && !results && !playing && !hostLobby;
     const int cw=playing?next.width:compactMenu?960:1280, ch=playing?next.height:compactMenu?520:720;
     if (playing==matchCanvas && canvas.w==cw && canvas.h==ch && layout.mobile==mobile && SDL_RectsEqual(&pixels,&safePixels)
         && layout.width==next.width && layout.height==next.height) return;
@@ -203,8 +220,9 @@ void Game::layoutMatch()
     turnPanel.stackedShips_.clear();
     layout=next;
     const float scale=std::min(float(pixels.w)/cw,float(pixels.h)/ch);
-    canvas={0,0,cw,ch};
-    if (pixels.w==w && pixels.h==h)
+    canvas={0,0,float(cw),float(ch)};
+    fullScreen={0,0,w/scale,h/scale};
+    if (!mobile && pixels.w==w && pixels.h==h)
     {
         SDL_SetRenderScale(renderer,1,1);
         SDL_SetRenderLogicalPresentation(renderer,cw,ch,SDL_LOGICAL_PRESENTATION_LETTERBOX);
@@ -215,9 +233,9 @@ void Game::layoutMatch()
         // SDL's event conversion includes the viewport translation and render scale.
         SDL_SetRenderLogicalPresentation(renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
         SDL_SetRenderScale(renderer,scale,scale);
-        canvas.x=int(std::round((pixels.x+(pixels.w-cw*scale)/2)/scale));
-        canvas.y=int(std::round((pixels.y+(pixels.h-ch*scale)/2)/scale));
-        SDL_SetRenderViewport(renderer,&canvas);
+        canvas.x=(pixels.x+(pixels.w-cw*scale)/2)/scale;
+        canvas.y=(pixels.y+(pixels.h-ch*scale)/2)/scale;
+        SDL_SetRenderViewportFloat(renderer,&canvas);
     }
     identityPanel.updateKeyboard(window,renderer);
     joinPanel.updateKeyboard(window);
@@ -539,6 +557,16 @@ void Game::handleEvents()
     if (interrupted.exchange(false))
     {
         cancelInput();
+        // An alert only resigns active. A real background transition stops hosting.
+        if (enteredBackground.exchange(false) && mobile &&
+            (lobby.state()==LanLobby::State::Hosting || lobby.state()==LanLobby::State::Searching))
+        {
+            lobby.leave();
+#ifdef SDL_PLATFORM_IOS
+            SDL_EnableScreenSaver();
+#endif
+            menuView=MenuView::Home;
+        }
         resetClock=true;
         SDL_FlushEvents(SDL_EVENT_FINGER_FIRST,SDL_EVENT_FINGER_LAST);
         SDL_FlushEvents(SDL_EVENT_MOUSE_MOTION,SDL_EVENT_MOUSE_WHEEL);
@@ -700,16 +728,13 @@ void Game::dispatch(SDL_Event event)
         if (profileButton.handleEvent(event)) menuView=MenuView::Profile;
         if (controlsButton.handleEvent(event)) menuView=MenuView::Controls;
         if (quitButton.handleEvent(event)) running=false;
-        if (autoButton.handleEvent(event))
-        {
-            if (mobile) menuView=MenuView::Join;
-            else lobby.begin();
-        }
-        if (!mobile && hostButton.handleEvent(event)) lobby.hostGame();
+        if (joinButton.handleEvent(event)) menuView=MenuView::Join;
+        if (autoButton.handleEvent(event)) lobby.begin();
+        if (hostButton.handleEvent(event)) lobby.hostGame();
     }
     else
     {
-        if (editLobbyProfile.handleEvent(event))
+        if ((state==LanLobby::State::Joined || canEditSettings) && editLobbyProfile.handleEvent(event))
         {
             cancelInput();
             menuView=MenuView::Profile;
@@ -738,11 +763,15 @@ void Game::update(float deltaTime)
     menuSeconds=BoardPresentation::advance(menuSeconds,deltaTime);
     const auto previousState=lobby.state();
     lobby.update(deltaTime);
+#ifdef SDL_PLATFORM_IOS
+    const bool hosting=lobby.state()==LanLobby::State::Hosting;
+    if (hosting && SDL_ScreenSaverEnabled()) SDL_DisableScreenSaver();
+    if (!hosting && !SDL_ScreenSaverEnabled()) SDL_EnableScreenSaver();
+#endif
     if (previousState!=lobby.state())
     {
         cancelInput();
         if (menuView==MenuView::Join && lobby.state()==LanLobby::State::Joined) menuView=MenuView::Home;
-        if (mobile && lobby.state()==LanLobby::State::Error) menuView=MenuView::Join;
     }
     if (lobby.state()!=LanLobby::State::Hosting)
     {
@@ -833,7 +862,9 @@ void Game::update(float deltaTime)
     }
     else if (!gameRules)
     {
-        leaveButton.setBounds(mobile?SDL_FRect{524,398,376,66}:SDL_FRect{60,570,510,60});
+        const bool compact=mobile && lobby.state()!=LanLobby::State::Hosting;
+        editLobbyProfile.setBounds(compact?SDL_FRect{524,316,376,66}:SDL_FRect{410,102,160,46});
+        leaveButton.setBounds(compact?SDL_FRect{524,398,376,66}:SDL_FRect{60,570,510,60});
         quitButton.setBounds({298,486,202,54});
     }
 }
@@ -843,6 +874,12 @@ void Game::render()
     layoutMatch();
     SDL_SetRenderDrawColor(renderer, 30, 30, 40, 255);
     SDL_RenderClear(renderer);
+    if (mobile)
+    {
+        SDL_SetRenderViewport(renderer,nullptr);
+        art::stars(renderer,fullScreen);
+        SDL_SetRenderViewportFloat(renderer,&canvas);
+    }
     if (lobby.matchStarted() && gameRules)
     {
         renderMatch();
@@ -861,9 +898,16 @@ void Game::renderMatch()
         const auto& data = matchBoard.data();
         if (results->viewingBoard() && data)
         {
-            boardRenderer.render(renderer, data->definition, data->topology, GameOverPanel::viewport,
+            auto paint=GameOverPanel::viewport;
+            if (mobile)
+            {
+                SDL_SetRenderViewport(renderer,nullptr);
+                paint=MatchLayout::extendedBoard(paint,canvas,fullScreen.w);
+            }
+            boardRenderer.render(renderer, data->definition, data->topology, paint,
                 &*lobby.matchSetup(), {0, &lobby.colonyDraft()->boardState()});
-            colonyPanel.render(renderer, lobby, boardRenderer, GameOverPanel::viewport, false);
+            colonyPanel.render(renderer, lobby, boardRenderer, paint, false);
+            if (mobile) SDL_SetRenderViewportFloat(renderer,&canvas);
             renderPlanetInfo();
             fitButton.render(renderer);
         }
@@ -878,13 +922,20 @@ void Game::renderMatch()
     if (const auto& data = matchBoard.data(); data && lobby.colonyDraft())
     {
         const auto board = layout.board;
-        boardRenderer.render(renderer,data->definition,data->topology,board,
+        auto paint=board;
+        if (mobile)
+        {
+            SDL_SetRenderViewport(renderer,nullptr);
+            paint=MatchLayout::extendedBoard(board,canvas,fullScreen.w);
+        }
+        boardRenderer.render(renderer,data->definition,data->topology,paint,
             lobby.matchSetup() ? &*lobby.matchSetup() : nullptr,
             {hud.highlightRevision(), &lobby.colonyDraft()->boardState(), planetSeconds,
              turnPanel.inspectingBoard_ ? lobby.localPlayerId() : 0});
-        colonyPanel.render(renderer,lobby,boardRenderer,board,popup==Popup::None && !turnPanel.selectingShips(lobby)
+        colonyPanel.render(renderer,lobby,boardRenderer,paint,popup==Popup::None && !turnPanel.selectingShips(lobby)
             && !turnPanel.selectingSpaceports(lobby) && !turnPanel.selectingFlight(lobby) && !turnPanel.choosingShip(lobby),
             planetSeconds,turnPanel.inspectingBoard_);
+        if (mobile) SDL_SetRenderViewportFloat(renderer,&canvas);
         if (popup==Popup::None) turnPanel.renderConstructionSites(renderer,lobby,boardRenderer,board,planetSeconds);
         hud.render(renderer,layout,lobby,observer,turnPanel.context(lobby),turnPanel.emphasizedResources(lobby),
             turnPanel.drafting(),shipActions ? shipActions->bounds : confirmation ? confirmation->rect() : SDL_FRect{});
@@ -1003,17 +1054,15 @@ void Game::renderControls()
     if (popup==Popup::History) { hud.history(renderer,layout,lobby,observer); return; }
     auto body=layout.content;
     ui::scrollbar(renderer,{float(body.x),float(body.y),body.w+14.f,float(body.h)},layout.scroll,body.h,body.h+layout.overflow);
-    body.x+=canvas.x;
-    body.y+=canvas.y-layout.scroll;
-    body.h+=layout.overflow;
-    SDL_SetRenderViewport(renderer,&body);
+    const SDL_FRect scrolled{body.x+canvas.x,body.y+canvas.y-layout.scroll,float(body.w),float(body.h+layout.overflow)};
+    SDL_SetRenderViewportFloat(renderer,&scrolled);
     SDL_Rect clip{0,layout.scroll,body.w,layout.content.h};
     SDL_SetRenderClipRect(renderer,&clip);
     if (popup==Popup::Production) panel.renderProductionOverview(renderer,lobby);
     else if (lobby.turn()) panel.render(renderer,lobby);
     else colonyPanel.renderControls(renderer,lobby);
     SDL_SetRenderClipRect(renderer,nullptr);
-    SDL_SetRenderViewport(renderer,canvas.x||canvas.y?&canvas:nullptr);
+    SDL_SetRenderViewportFloat(renderer,mobile||canvas.x||canvas.y?&canvas:nullptr);
 }
 
 void Game::renderPlanetInfo()
@@ -1098,6 +1147,9 @@ void Game::renderPlanetInfo()
 void Game::shutdown()
 {
     SDL_RemoveEventWatch(lifecycle,this);
+#ifdef SDL_PLATFORM_IOS
+    SDL_EnableScreenSaver();
+#endif
     running = false;
     lobby.leave();
     results.reset();

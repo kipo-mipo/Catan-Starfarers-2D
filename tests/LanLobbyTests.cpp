@@ -1,5 +1,6 @@
 #include "EncounterTestSupport.hpp"
 #include "LanLobby.hpp"
+#include "../src/LanDiscovery.hpp"
 #include "board/BoardSerializer.hpp"
 
 #include <algorithm>
@@ -34,6 +35,31 @@ void pump(const std::vector<LanLobby*>& lobbies, Predicate done, const char* mes
 
 int main(int argc, char** argv)
 {
+    {
+        using lan::Role;
+        const auto label=lan::name(Role::Host,UINT64_MAX);
+        const auto decoded=lan::parse(label);
+        check(decoded && decoded->role==Role::Host && decoded->id==UINT64_MAX,"DNS-SD label round trip");
+        for (auto bad:{"CSF22-H-1","CSF23-B-2","CSF23-C-","CSF23-H-1suffix","CSF23-A-18446744073709551616"})
+            check(!lan::parse(bad),"Reject incompatible or malformed advertisements");
+        std::vector<lan::Service> offers{{Role::Candidate,7,1,2222},{Role::Candidate,3,1,3333},
+                                         {Role::Candidate,5,1,4444},{Role::Host,1,0,1234}};
+        do
+        {
+            for (auto id:{3u,5u,7u})
+            {
+                const auto selected=lan::winner(offers,Role::Candidate,id);
+                check(id==3 ? !selected : selected && selected->id==3,"Simultaneous searches elect one listener");
+            }
+            std::rotate(offers.begin(),offers.begin()+1,offers.end());
+        } while (offers.front().id!=7);
+        offers.push_back({Role::Automatic,8,1,1111});
+        check(lan::winner(offers,Role::Candidate,3).value().id==8,"Prefer existing automatic lobby");
+        check(!lan::winner(offers,Role::Automatic,3),"Empty automatic hosts converge on lowest ID");
+        offers.push_back({Role::Host,9,1,3333});
+        check(lan::winner(offers,Role::Automatic,3).value().id==9,"Prefer populated or explicit host");
+        check(!lan::winner(offers,Role::Host,10),"Never migrate an established lobby");
+    }
     check(argc >= 2, "Supply the sample map directory");
     auto selected = board::BoardSerializer::load(std::filesystem::path(argv[1]) / "classic.json");
     selected.name = "Host custom \"map\" \\ with\nnewline";
