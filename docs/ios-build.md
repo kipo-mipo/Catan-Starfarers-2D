@@ -90,6 +90,21 @@ Select a compatible iPhone simulator and run MyGame. The simulator preset uses t
 
 For a local rehearsal, launch a second Windows instance with `build\Release\MyGame.exe --mobile-preview` and enter `127.0.0.1` with the displayed port. A phone must use the Windows LAN address. Normal desktop **Play LAN Multiplayer** retains UDP discovery. The iOS target disables discovery and hosting. It declares `NSLocalNetworkUsageDescription` and uses unicast TCP. Future discovery could use [Apple-approved multicast access](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast) for the broadcast protocol, or specific Bonjour services advertised by a compatible Windows host. Neither is enabled. See [Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 
+### If the iPhone does not show a Local Network alert
+
+Run on the phone from Xcode. Filter the console for `[LAN]`. At startup the game checks the main bundle for a nonempty `NSLocalNetworkUsageDescription` string. For an independent check, use **Products → MyGame.app → Show in Finder** and substitute the path to that device build below.
+
+```sh
+plutil -extract NSLocalNetworkUsageDescription raw -o - "/path/to/MyGame.app/Info.plist"
+```
+
+If missing, regenerate with the device preset and check that the target uses the project's plist template. Run the rebuilt app. The privacy key supplies explanatory text. An eligible network operation triggers the alert.
+
+1. On Windows run `ipconfig`. Match **Next IP** to the physical Wi-Fi or Ethernet adapter on the phone's network. Avoid loopback, virtual switches and VPN addresses. A routed destination may never trigger local privacy. Compare the phone's Wi-Fi address and subnet mask with the chosen destination.
+2. Tap **Connect** in the foreground. Look for the tap, validated destination, iOS UDP probe and TCP connect result in that order. Validation failures stop before any socket opens. The probe only connects a UDP socket to the entered address, sends no data and requires no UDP listener. Its selected source can help identify the route. Neither success nor failure is a permission verdict.
+3. A pending TCP connect is normal. The client polls without blocking for up to 15 seconds. For an initial access or route error it schedules one fresh TCP attempt after 1.5 seconds of wall time, processed when foreground updates resume. If it still fails, check Settings, confirm the current host port and tap **Retry**. **Back** cancels the attempt. A prior decision can prevent another alert. See [Apple TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+4. **TCP connected** means the socket reached a listener. If the next step fails, check the host's CSF23 version, lobby capacity and whether a match already started. The first snapshot has a five-second idle limit within the original 15-second connection deadline. Capture the stage, numeric error, iOS version and host logs for diagnosis. Redact network addresses before sharing logs publicly.
+
 ## 6. Update and retest
 
 In a Git clone, pull the game changes and regenerate the project. For a source snapshot, extract the newer snapshot into a fresh directory and repeat setup instead. Check for a changed SDL pin. Rerun CMake after changing maps, presets, bundle settings or dependencies.

@@ -66,6 +66,9 @@ int main(int argc, char** argv)
                   "Failed direct join must never enter discovery or host");
             return client.state()==LanLobby::State::Error;
         },"Closed TCP port must fail",18s);
+        check(client.status().find("TCP connect")!=std::string::npos &&
+              (client.status().find("socket error")!=std::string::npos || client.status().find("timed out")!=std::string::npos),
+              "Report the failing stage and socket code or timeout");
         client.update(30);
         check(client.state()==LanLobby::State::Error && client.roster().empty(),"Wait for explicit retry");
     }

@@ -49,6 +49,7 @@ bool JoinPanel::handleEvent(const SDL_Event& e, SDL_Window* window, LanLobby& lo
     if (done.handleEvent(e)) focus(Field::None,window);
     if (connect.handleEvent(e))
     {
+        SDL_Log("[LAN] Connect tapped, validating IPv4 and TCP port");
         cancel(window);
         lobby.joinDirect(address,port);
         return false;
@@ -94,7 +95,7 @@ void JoinPanel::render(SDL_Renderer* r, const LanLobby& lobby)
     if (!busy) connect.render(r);
     back.render(r);
     if (busy) text(r,connect.rect(),"Connecting...",24,cyan);
-    wrap(r,{66,280,634,62},failed ? lobby.status() :
+    wrap(r,{66,280,634,62},failed || busy ? lobby.status() :
         "Use the address and port shown in the Windows host's lobby.",21,failed ? gold : ink);
     if (failed)
         wrap(r,{66,344,634,78},"On iPhone, check Settings > Privacy & Security > Local Network. Allow Starfarers 2D, then retry.",19,muted);

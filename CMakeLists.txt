@@ -52,6 +52,7 @@ elseif(IOS)
     target_compile_definitions(LanLobby PRIVATE STARFARERS_DIRECT_ONLY)
     set(ios_assets ${game_assets} assets/fonts/OFL.txt external/json/LICENSE.MIT external/SDL/LICENSE.txt)
     add_executable(MyGame MACOSX_BUNDLE src/main.cpp ${ios_assets} ios/Assets.xcassets)
+    target_link_libraries(MyGame PRIVATE "-framework CoreFoundation")
     set_source_files_properties(ios/Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     foreach(path IN LISTS ios_assets)
         get_filename_component(folder "${path}" DIRECTORY)
@@ -60,6 +61,7 @@ elseif(IOS)
     # Static SDL3 supplies the platform frameworks (UIKit, Metal, etc.) transitively.
     set_target_properties(MyGame PROPERTIES
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in"
+        XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE NO
         XCODE_GENERATE_SCHEME YES
         XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${STARFARERS_BUNDLE_ID}"
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1"

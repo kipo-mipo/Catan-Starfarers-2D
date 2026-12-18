@@ -4,6 +4,9 @@
 
 #include <exception>
 #include <algorithm>
+#ifdef SDL_PLATFORM_IOS
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 bool Game::init(bool preview)
 {
@@ -22,6 +25,15 @@ bool Game::init(bool preview)
     }
 
 #if defined(SDL_PLATFORM_IOS)
+    // Check the installed bundle, including any Xcode plist processing.
+    const auto description=CFBundleGetValueForInfoDictionaryKey(
+        CFBundleGetMainBundle(),CFSTR("NSLocalNetworkUsageDescription"));
+    if (description && CFGetTypeID(description)==CFStringGetTypeID()
+        && CFStringGetLength(static_cast<CFStringRef>(description))>0)
+        SDL_Log("[LAN] Installed Info.plist: NSLocalNetworkUsageDescription present");
+    else
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "[LAN] Installed Info.plist: NSLocalNetworkUsageDescription missing or empty");
     try
     {
         assets::verifyBundle();

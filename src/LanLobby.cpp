@@ -40,14 +40,16 @@ using Socket = SOCKET;
 using AddressSize = int;
 constexpr Socket invalidSocket = INVALID_SOCKET;
 void closeSocket(Socket s) { if (s != invalidSocket) closesocket(s); }
-bool pending() { const int e = WSAGetLastError(); return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
+int socketError() { return WSAGetLastError(); }
+bool pending(int e) { return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
 bool nonblocking(Socket s) { u_long mode = 1; return ioctlsocket(s, FIONBIO, &mode) == 0; }
 #else
 using Socket = int;
 using AddressSize = socklen_t;
 constexpr Socket invalidSocket = -1;
 void closeSocket(Socket s) { if (s != invalidSocket) close(s); }
-bool pending() { return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINPROGRESS; }
+int socketError() { return errno; }
+bool pending(int e) { return e == EWOULDBLOCK || e == EAGAIN || e == EINPROGRESS; }
 bool nonblocking(Socket s) { return fcntl(s, F_SETFL, O_NONBLOCK) == 0; }
 #endif
 struct SocketOwner
@@ -149,6 +151,7 @@ struct Peer
     std::uint64_t matchRevision = 0;
     std::uint64_t lastAction = 0;
     bool needsState = true;
+    int ioError = 0;
     Clock::time_point lastReceived = Clock::now();
 };
 bool flush(Peer& peer)
@@ -157,15 +160,16 @@ bool flush(Peer& peer)
     if (peer.output.empty()) return true;
     const auto sent = sendBytes(peer.socket.value, peer.output);
     if (sent > 0) peer.output.erase(0, static_cast<std::size_t>(sent));
-    return sent > 0 || (sent < 0 && pending());
+    peer.ioError = sent < 0 ? socketError() : 0;
+    return sent > 0 || (sent < 0 && pending(peer.ioError));
 }
 // Bounded work and buffering keep a stalled or malformed peer off the UI thread.
 bool receive(Peer& peer, std::size_t limit = 1024)
 {
     char bytes[64 * 1024];
     const auto count = recv(peer.socket.value, bytes, static_cast<int>(std::min(sizeof(bytes), limit)), 0);
-    if (count == 0) return false;
-    if (count < 0) return pending();
+    peer.ioError = count < 0 ? socketError() : 0;
+    if (count <= 0) return count < 0 && pending(peer.ioError);
     peer.lastReceived = Clock::now();
     peer.input.append(bytes, static_cast<std::size_t>(count));
     return peer.input.size() <= limit;
@@ -329,6 +333,10 @@ struct LanLobby::Impl
     std::uint16_t gamePort = 0;
     std::vector<std::string> addresses;
     bool direct = false;
+#ifdef STARFARERS_DIRECT_ONLY
+    std::optional<sockaddr_in> retryEndpoint;
+    Clock::time_point retryAt{};
+#endif
     Clock::time_point deadline{}, nextQuery{}, nextHeartbeat{};
 
     void clear()
@@ -336,6 +344,9 @@ struct LanLobby::Impl
         clearDraft();
         discovery.reset(); advertisement.reset(); listener.reset();
         direct = false;
+#ifdef STARFARERS_DIRECT_ONLY
+        retryEndpoint.reset();
+#endif
         gamePort = 0;
         addresses.clear();
         server = Peer{}; peers.clear();
@@ -353,6 +364,7 @@ struct LanLobby::Impl
     }
     void fail(const std::string& reason)
     {
+        if (direct) std::cerr << "[LAN] " << reason << '\n';
         clear(); state = State::Error; message = reason;
     }
     void search()
@@ -401,10 +413,29 @@ struct LanLobby::Impl
         identities[0].id = 1;
         message = "Hosting a LAN lobby. Waiting for players...";
     }
-    void connectionFailed()
+    void connectionFailed(std::string stage, int error = 0)
     {
-        if (direct) fail("Could not join. Check the host address, port and Wi-Fi, then retry.");
-        else search();
+        if (!direct)
+        {
+            if (state==State::Connecting) search();
+            else fail("The host disconnected. Join again when the lobby is available.");
+            return;
+        }
+        if (error) stage += " (socket error " + std::to_string(error) + ")";
+#ifdef STARFARERS_DIRECT_ONLY
+        // TN3179: a first operation may fail before the player answers the alert.
+        // Only retry before TCP connects. Never replay JOIN or gameplay messages.
+        if (retryEndpoint && server.id==0 &&
+            (error==EACCES || error==EPERM || error==EHOSTUNREACH || error==ENETUNREACH || error==ENETDOWN))
+        {
+            server.socket.reset();
+            retryAt=Clock::now()+1500ms;
+            message=stage+". Waiting to retry after the Local Network prompt.";
+            std::cerr << "[LAN] " << message << " Retry in 1500 ms.\n";
+            return;
+        }
+#endif
+        fail(stage+". Check the host, port and Wi-Fi, then retry.");
     }
     void connectTo(sockaddr_in endpoint)
     {
@@ -422,11 +453,14 @@ struct LanLobby::Impl
         matchRevision = pendingMatchRevision = 0;
         matchPayload.clear(); viewPayload.clear(); pendingViewPayload.clear(); setupError.clear();
         server = Peer{};
-        if (!openSocket(server.socket, SOCK_STREAM)) { connectionFailed(); return; }
-        const int result = connect(server.socket.value, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint));
-        if (result != 0 && !pending()) { connectionFailed(); return; }
         state = State::Connecting;
-        message = "Connecting to the LAN host...";
+        if (!openSocket(server.socket, SOCK_STREAM)) { connectionFailed("TCP socket setup failed",socketError()); return; }
+        const int result = ::connect(server.socket.value, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint));
+        const int error = result == 0 ? 0 : socketError();
+        if (direct) std::cerr << "[LAN] TCP connect returned " << result << ", error=" << error
+                              << ", pending=" << pending(error) << ", timeout=15s\n";
+        if (result != 0 && !pending(error)) { connectionFailed("TCP connect failed",error); return; }
+        message = direct ? "Connecting to TCP host (15s timeout)..." : "Connecting to the LAN host...";
         deadline = Clock::now() + 15s;
     }
     void discover()
@@ -773,33 +807,52 @@ struct LanLobby::Impl
     }
     void updateClient()
     {
+#ifdef STARFARERS_DIRECT_ONLY
+        if (retryEndpoint && server.socket.value==invalidSocket)
+        {
+            if (Clock::now()>=retryAt)
+            {
+                const auto endpoint=*retryEndpoint;
+                retryEndpoint.reset();
+                std::cerr << "[LAN] Retrying TCP connect once\n";
+                connectTo(endpoint);
+            }
+            return;
+        }
+#endif
         if (state == State::Connecting && server.id == 0)
         {
             fd_set writable, errors; FD_ZERO(&writable); FD_ZERO(&errors);
             FD_SET(server.socket.value, &writable); FD_SET(server.socket.value, &errors);
             timeval timeout{};
             const int ready = select(static_cast<int>(server.socket.value + 1), nullptr, &writable, &errors, &timeout);
-            if (ready < 0 || FD_ISSET(server.socket.value, &errors)) { connectionFailed(); return; }
-            if (!FD_ISSET(server.socket.value, &writable))
+            if (ready < 0) { connectionFailed("TCP select failed",socketError()); return; }
+            if (ready == 0)
             {
-                if (Clock::now() >= deadline) connectionFailed();
+                if (Clock::now() >= deadline) connectionFailed("TCP connect timed out (15s)");
                 return;
             }
             int error = 0; AddressSize size = sizeof(error);
-            if (getsockopt(server.socket.value, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) != 0 || error != 0)
-            { connectionFailed(); return; }
+            if (getsockopt(server.socket.value, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) != 0)
+            { connectionFailed("TCP SO_ERROR lookup failed",socketError()); return; }
+            if (error || FD_ISSET(server.socket.value, &errors))
+            { connectionFailed("TCP connect failed",error); return; }
+            if (direct)
+            {
+                message="TCP connected. Waiting for CSF23 lobby (5s idle timeout).";
+                std::cerr << "[LAN] " << message << '\n';
+            }
             server.lastReceived = Clock::now();
             server.output = std::string(protocol) + " JOIN" + identityText(localIdentity) + "\n";
             identityDirty = false;
             // id -1 means TCP connected, awaiting the first authoritative snapshot.
             server.id = -1;
         }
-        if (!flush(server) || !receive(server, 2 * maxBoardBytes + MatchSetupSerializer::maxBytes + 64 * 1024 + 4096) || Clock::now() - server.lastReceived >= 5s)
-        {
-            if (state == State::Connecting) connectionFailed();
-            else fail("The host disconnected. Join again when the lobby is available.");
-            return;
-        }
+        if (!flush(server)) { connectionFailed("TCP send failed",server.ioError); return; }
+        if (!receive(server, 2 * maxBoardBytes + MatchSetupSerializer::maxBytes + 64 * 1024 + 4096))
+        { connectionFailed(server.ioError ? "TCP receive failed" : "TCP stream ended or exceeded limit",server.ioError); return; }
+        if (Clock::now() - server.lastReceived >= 5s)
+        { connectionFailed("CSF23 receive timed out (5s idle)"); return; }
         std::string line;
         while (takeLine(server, line))
         {
@@ -1093,10 +1146,12 @@ struct LanLobby::Impl
             }
             identities = receivedIdentities;
             localId = id; playerMask = mask; started = playing != 0;
+            if (direct && state==State::Connecting) std::cerr << "[LAN] CSF23 lobby joined\n";
             state = State::Joined;
             message = started ? "Match started." : "Connected. Waiting for the host to start.";
         }
-        if (state == State::Connecting && Clock::now() >= deadline) { connectionFailed(); return; }
+        if (state == State::Connecting && Clock::now() >= deadline)
+        { connectionFailed("CSF23 join timed out (15s total)"); return; }
         if (state == State::Joined && identityDirty)
         {
             if (!started) server.output += "CSF23 IDENTITY" + identityText(localIdentity) + "\n";
@@ -1135,6 +1190,7 @@ const std::vector<std::string>& LanLobby::hostAddresses() const { return impl->a
 void LanLobby::joinDirect(const std::string& ipv4, const std::string& port)
 {
     impl->clear();
+    impl->direct = true;
     if (!impl->networkReady) { impl->fail("Network initialization failed."); return; }
     std::uint16_t number = 0;
     const auto [end, error] = std::from_chars(port.data(), port.data()+port.size(), number);
@@ -1150,7 +1206,30 @@ void LanLobby::joinDirect(const std::string& ipv4, const std::string& port)
         impl->fail("Enter the host IPv4 address, for example 192.168.1.12.");
         return;
     }
-    impl->direct = true;
+    std::cerr << "[LAN] Direct join " << ipv4 << ':' << number << '\n';
+#ifdef STARFARERS_DIRECT_ONLY
+    // iOS only, after explicit Connect. UDP connect selects a route without
+    // sending a packet. Its result is not a permission decision (TN3179).
+    SocketOwner probe;
+    if (openSocket(probe, SOCK_DGRAM))
+    {
+        const int result=::connect(probe.value,reinterpret_cast<const sockaddr*>(&endpoint),sizeof(endpoint));
+        const int error=result==0 ? 0 : socketError();
+        std::cerr << "[LAN] UDP local network probe returned " << result << ", errno=" << error << '\n';
+        sockaddr_in source{};
+        AddressSize size=sizeof(source);
+        char ip[INET_ADDRSTRLEN]{};
+        if (getsockname(probe.value,reinterpret_cast<sockaddr*>(&source),&size)==0 &&
+            inet_ntop(AF_INET,&source.sin_addr,ip,sizeof(ip)))
+            std::cerr << "[LAN] Selected source IPv4 " << ip << '\n';
+    }
+    else
+    {
+        const int error=socketError();
+        std::cerr << "[LAN] UDP probe setup failed, errno=" << error << '\n';
+    }
+    impl->retryEndpoint=endpoint;
+#endif
     impl->connectTo(endpoint);
 }
 void LanLobby::leave()
