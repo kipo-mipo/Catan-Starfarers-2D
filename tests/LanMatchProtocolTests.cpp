@@ -69,7 +69,7 @@ public:
     void update()
     {
         char buffer[4096]; sockaddr_in from{}; AddressSize size = sizeof(from);
-        const int n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
+        const auto n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
         if (n > 0 && std::string(buffer, n) == "CSF23 DISCOVER")
         {
             const auto offer = "CSF23 OFFER 1 " + std::to_string(port);
@@ -82,7 +82,7 @@ public:
         }
         if (peer != invalidSocket)
         {
-            const int received = recv(peer, buffer, sizeof(buffer), 0);
+            const auto received = recv(peer, buffer, sizeof(buffer), 0);
             if (received > 0) input.append(buffer, received);
             if (!output.empty())
             {
@@ -91,7 +91,7 @@ public:
 #else
                 constexpr int flags = 0;
 #endif
-                const int sent = send(peer, output.data(), static_cast<int>(std::min<std::size_t>(output.size(), 16000)), flags);
+                const auto sent = send(peer, output.data(), static_cast<int>(std::min<std::size_t>(output.size(), 16000)), flags);
                 if (sent > 0) output.erase(0, sent);
             }
         }
@@ -234,7 +234,7 @@ public:
             const std::string query = "CSF23 DISCOVER";
             sendto(udp, query.data(), static_cast<int>(query.size()), 0, reinterpret_cast<const sockaddr*>(&destination), sizeof(destination));
             sockaddr_in from{}; AddressSize size = sizeof(from);
-            const int n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
+            const auto n = recvfrom(udp, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &size);
             if (n <= 0) return;
             std::istringstream offer(std::string(buffer, n)); std::string magic, kind; std::uint64_t session; int port;
             check(static_cast<bool>(offer >> magic >> kind >> session >> port), "Read offer");
@@ -244,10 +244,10 @@ public:
         }
         if (!output.empty())
         {
-            const int n = send(peer, output.data(), static_cast<int>(output.size()), 0);
+            const auto n = send(peer, output.data(), static_cast<int>(output.size()), 0);
             if (n > 0) output.erase(0, n);
         }
-        const int n = recv(peer, buffer, sizeof(buffer), 0);
+        const auto n = recv(peer, buffer, sizeof(buffer), 0);
         if (n > 0) input.append(buffer, n);
     }
     std::string input, output;

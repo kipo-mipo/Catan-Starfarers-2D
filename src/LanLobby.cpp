@@ -70,7 +70,7 @@ bool option(Socket s, int name)
     const int yes = 1;
     return setsockopt(s, SOL_SOCKET, name, reinterpret_cast<const char*>(&yes), sizeof(yes)) == 0;
 }
-sockaddr_in address(std::uint16_t port, unsigned long ip = INADDR_ANY)
+sockaddr_in address(std::uint16_t port, std::uint32_t ip = INADDR_ANY)
 {
     sockaddr_in result{};
 #ifdef __APPLE__
@@ -130,7 +130,7 @@ bool openSocket(SocketOwner& socket, int type)
 #endif
     return true;
 }
-int sendBytes(Socket socket, const std::string& text)
+auto sendBytes(Socket socket, const std::string& text)
 {
 #ifdef MSG_NOSIGNAL
     constexpr int flags = MSG_NOSIGNAL;
@@ -155,7 +155,7 @@ bool flush(Peer& peer)
 {
     if (peer.output.size() > 2 * LanLobby::maxBoardBytes + MatchSetupSerializer::maxBytes + 4096) return false;
     if (peer.output.empty()) return true;
-    const int sent = sendBytes(peer.socket.value, peer.output);
+    const auto sent = sendBytes(peer.socket.value, peer.output);
     if (sent > 0) peer.output.erase(0, static_cast<std::size_t>(sent));
     return sent > 0 || (sent < 0 && pending());
 }
@@ -163,7 +163,7 @@ bool flush(Peer& peer)
 bool receive(Peer& peer, std::size_t limit = 1024)
 {
     char bytes[64 * 1024];
-    const int count = recv(peer.socket.value, bytes, static_cast<int>(std::min(sizeof(bytes), limit)), 0);
+    const auto count = recv(peer.socket.value, bytes, static_cast<int>(std::min(sizeof(bytes), limit)), 0);
     if (count == 0) return false;
     if (count < 0) return pending();
     peer.lastReceived = Clock::now();
@@ -364,7 +364,7 @@ struct LanLobby::Impl
             fail("Could not initialize LAN discovery. Try again."); return;
         }
         const auto endpoint = address(0);
-        if (bind(discovery.value, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != 0)
+        if (::bind(discovery.value, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != 0)
         {
             fail("Could not open LAN discovery. Try again."); return;
         }
@@ -382,9 +382,9 @@ struct LanLobby::Impl
         }
         auto tcp = address(0);
         auto udp = address(discoveryPort);
-        if (bind(listener.value, reinterpret_cast<const sockaddr*>(&tcp), sizeof(tcp)) != 0
+        if (::bind(listener.value, reinterpret_cast<const sockaddr*>(&tcp), sizeof(tcp)) != 0
             || listen(listener.value, maxPlayers) != 0
-            || bind(advertisement.value, reinterpret_cast<const sockaddr*>(&udp), sizeof(udp)) != 0)
+            || ::bind(advertisement.value, reinterpret_cast<const sockaddr*>(&udp), sizeof(udp)) != 0)
         {
             fail("Could not host. The LAN port may be in use. Try again."); return;
         }
@@ -435,7 +435,7 @@ struct LanLobby::Impl
         if (discovery.value != invalidSocket && now >= nextQuery && (state == State::Searching || (state == State::Hosting && playerMask == 1)))
         {
             const std::string query = "CSF23 DISCOVER";
-            for (auto ip : std::array<unsigned long, 2>{INADDR_BROADCAST, INADDR_LOOPBACK})
+            for (auto ip : std::array<std::uint32_t, 2>{INADDR_BROADCAST, INADDR_LOOPBACK})
             {
                 const auto target = address(discoveryPort, ip);
                 sendto(discovery.value, query.data(), static_cast<int>(query.size()), 0,
@@ -446,8 +446,8 @@ struct LanLobby::Impl
         for (int i = 0; discovery.value != invalidSocket && i < 32; ++i)
         {
             char buffer[128]; sockaddr_in from{}; AddressSize size = sizeof(from);
-            const int count = recvfrom(discovery.value, buffer, sizeof(buffer), 0,
-                                       reinterpret_cast<sockaddr*>(&from), &size);
+            const auto count = recvfrom(discovery.value, buffer, sizeof(buffer), 0,
+                                        reinterpret_cast<sockaddr*>(&from), &size);
             if (count < 0) break;
             std::istringstream packet(std::string(buffer, static_cast<std::size_t>(count)));
             std::string magic, kind, extra; std::uint64_t id = 0; unsigned int port = 0;
@@ -464,8 +464,8 @@ struct LanLobby::Impl
         for (int i = 0; i < 32; ++i)
         {
             char buffer[128]; sockaddr_in from{}; AddressSize size = sizeof(from);
-            const int count = recvfrom(advertisement.value, buffer, sizeof(buffer), 0,
-                                       reinterpret_cast<sockaddr*>(&from), &size);
+            const auto count = recvfrom(advertisement.value, buffer, sizeof(buffer), 0,
+                                        reinterpret_cast<sockaddr*>(&from), &size);
             if (count < 0) break;
             if (std::string(buffer, static_cast<std::size_t>(count)) != "CSF23 DISCOVER"
                 || started || std::popcount(playerMask) >= maxPlayers) continue;

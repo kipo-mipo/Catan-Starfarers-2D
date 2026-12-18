@@ -18,17 +18,17 @@ struct TurnRequest
     TurnAction action = TurnAction::Roll;
     int target = 0;
     ResourceHand discard{};
-    std::optional<SupplyTrade> trade;
-    std::optional<ShipUpgrade> upgrade;
-    std::optional<ShipBuildRequest> shipBuild;
-    std::optional<ShipMoveRequest> shipMove;
-    std::optional<FriendshipCardId> friendshipCard;
-    std::vector<int> helpingTargets;
-    std::optional<ResourceCard> reliefResource; // Absent means decline.
-    std::optional<EncounterDecision> encounterChoice;
-    std::optional<SpaceportBuildRequest> spaceportBuild;
-    std::optional<std::uint32_t> foundingShip; // Ship-only decision: FoundColony or StopShip.
-    std::optional<PlayerTradeRequest> playerTrade;
+    std::optional<SupplyTrade> trade{};
+    std::optional<ShipUpgrade> upgrade{};
+    std::optional<ShipBuildRequest> shipBuild{};
+    std::optional<ShipMoveRequest> shipMove{};
+    std::optional<FriendshipCardId> friendshipCard{};
+    std::vector<int> helpingTargets{};
+    std::optional<ResourceCard> reliefResource{}; // Absent means decline.
+    std::optional<EncounterDecision> encounterChoice{};
+    std::optional<SpaceportBuildRequest> spaceportBuild{};
+    std::optional<std::uint32_t> foundingShip{}; // Ship-only decision: FoundColony or StopShip.
+    std::optional<PlayerTradeRequest> playerTrade{};
 };
 // Shared by the wire parser and controller; unused fields must be absent/zero.
 std::string turnRequestRejection(const TurnRequest&);
