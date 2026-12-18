@@ -46,6 +46,9 @@ public:
     bool backupReady() const;
     void begin();
     void hostGame(); // Listen immediately, without election.
+    void hostParty(); // The authority has no player seat. All players join over LAN.
+    enum class Interface { Standard, Display, Controller };
+    Interface interfaceMode() const;
     void joinDirect(const std::string& ipv4, const std::string& port);
     static constexpr const char* protocol = "CSF25";
     std::uint16_t listeningPort() const;

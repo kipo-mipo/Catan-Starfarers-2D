@@ -11,6 +11,8 @@ public:
     void advancePresentation(float seconds) { presentation.age+=seconds; }
     void renderPresentation(SDL_Renderer*,const MatchLayout&,const LanLobby&) const;
     void update(float seconds, const LanLobby&, const MatchStateObserver&);
+    void display(SDL_Renderer*, const MatchLayout&, const LanLobby&, const MatchStateObserver&) const;
+    void controllerHome(SDL_Renderer*, const MatchLayout&, const LanLobby&, const LocalActionContext&) const;
     std::optional<int> handleEvent(const SDL_Event&, const MatchLayout&, const MatchStateObserver&);
     void render(SDL_Renderer*, const MatchLayout&, const LanLobby&, const MatchStateObserver&,
                 const LocalActionContext&, const ResourceHand& emphasized, bool drafting = false, SDL_FRect anchor = {}) const;

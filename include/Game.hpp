@@ -42,6 +42,7 @@ private:
     void update(float deltaTime);
     void render();
     void renderMatch();
+    void renderBoard();
     void renderLobby();
     enum class MenuView { Home, Profile, Controls, Join };
     JoinPanel joinPanel;
@@ -53,6 +54,7 @@ private:
     void renderPause();
     Button joinButton{{516,556,202,54},"Join by IP"};
     Button hostButton{{80,556,420,54},"Host LAN Game"};
+    Button partyButton{{516,486,284,54},"Host Party Mode (beta)"};
     Button nextAddress{{882,34,120,56},"Next IP"};
     Button copyAddress{{1016,34,204,56},"Copy Address"};
     std::size_t addressIndex=0;
@@ -67,6 +69,17 @@ private:
     void layoutMatch();
     enum class Popup { None, Menu, History, Report, Production, Cards, Build, Trade, Decision };
     Popup popup = Popup::None;
+    bool sharedDisplay() const { return lobby.interfaceMode()==LanLobby::Interface::Display; }
+    bool controller() const { return lobby.interfaceMode()==LanLobby::Interface::Controller; }
+    Button boardToggle{{},"View Board"};
+    bool boardOpen = false;
+    bool showBoard() const;
+    enum class Prompt { Waiting, Map, Actions, Trade, Decision };
+    Prompt prompt = Prompt::Waiting;
+    std::uint64_t promptedTrade = 0;
+    void syncController(const LocalActionContext&);
+    void renderDisplay();
+    void handleDisplayEvent(const SDL_Event&);
     void setPopup(Popup);
     // A single confirmation or a pair of typed actions share one projected target.
     Button* confirmation = nullptr;

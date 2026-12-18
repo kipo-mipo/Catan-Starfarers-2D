@@ -95,7 +95,7 @@ target_link_libraries(MatchUI PUBLIC SDL3::SDL3)
 
 add_library(GameUI STATIC
     src/Game.cpp src/GameAssets.cpp src/PointerInput.cpp src/GameHUD.cpp src/Menu.cpp
-    src/BoardActions.cpp src/JoinPanel.cpp
+    src/BoardActions.cpp src/JoinPanel.cpp src/PartyMode.cpp
     src/GameOverPanel.cpp
     src/Button.cpp
     src/Slider.cpp
@@ -385,6 +385,10 @@ if(BUILD_TESTING)
             ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
     endforeach()
     foreach(players IN ITEMS 2 6)
+        add_test(NAME PartyLAN${players} COMMAND FullMatchIntegrationTests ${players} "${CMAKE_CURRENT_BINARY_DIR}" party)
+        set_tests_properties(PartyLAN${players} PROPERTIES TIMEOUT 180 LABELS "lan;sdl;touch;full-match"
+            RESOURCE_LOCK playerPort${players} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            ENVIRONMENT "STARFARERS_PRIVATE_SEED=734;STARFARERS_DISCOVERY_SEED=42")
         add_test(NAME FullMatchLAN${players} COMMAND FullMatchIntegrationTests ${players} "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(FullMatchLAN${players} PROPERTIES TIMEOUT 180 LABELS "lan;sdl;full-match"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

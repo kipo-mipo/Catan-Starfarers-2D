@@ -496,8 +496,11 @@ struct LanLobby::Impl
         ++term;
         replication = {};
         replication.expires = Clock::now() + hostLease;
-        ticket = {backupAddress, localId, seats[localId-1].key, {}, matchRevision, term};
-        saveTicket();
+        if (localId)
+        {
+            ticket = {backupAddress, localId, seats[localId-1].key, {}, matchRevision, term};
+            saveTicket();
+        }
         broadcastState();
     }
 
@@ -541,7 +544,7 @@ struct LanLobby::Impl
         if (!r.dirty || r.sequence != r.stored) return;
         RecoveryCheckpoint c{proposal ? *proposal : RecoveryGame{*draft,turn,*resourceReserve,*setup},
             seats,publicSeed,encounterSeed,epoch,offline,paused,waiting};
-        c.seats[localId-1].lastAction = hostLastAction;
+        if (localId) c.seats[localId-1].lastAction = hostLastAction;
         for (const auto& p : peers) if (p.id) c.seats[p.id-1].lastAction = p.lastAction;
         const auto hiddenPayload = r.sequence ? std::string{} :
             MatchSetupSerializer::toJson(*authoritativeSetup,*selectedBoard);
@@ -587,8 +590,11 @@ struct LanLobby::Impl
         std::uint16_t port = 0;
         std::string extra;
         if (!authenticated || !(packet >> match >> generation >> leader >> successor >> ip >> port)
-            || packet >> extra || leader < 1 || leader > maxPlayers || leader == ticket.id
-            || successor < 0 || successor > maxPlayers || leader == successor
+            // ROUTE leader zero is the seatless Party Mode display. A successor
+            // is always a seated controller and takes over in standard mode.
+            || packet >> extra || leader < 0 || leader > maxPlayers || leader == ticket.id
+            || successor < 0 || successor > maxPlayers || (successor && leader == successor)
+            || (localId && leader != hostId)
             || (successor && (!ip || !port || !match))
             || (match && match == ticket.match && generation < ticket.term)
             || generation < term || (term && generation == term && (hostId != leader || backupId != successor)))
@@ -817,26 +823,42 @@ struct LanLobby::Impl
         }
 #endif
     }
-    void host()
+    void host(bool party = false)
     {
         if (!automatic) startDiscovery();
         if (listener.value==invalidSocket && !listenTcp()) return;
         advertise();
         if (state == State::Error) return;
         hostLastAction = 0;
-        seats[0].key = lan::randomToken();
-        if (seats[0].key.empty()) { fail("Cannot create a private host seat."); return; }
+        if (party)
+        {
+            hostId = 0;
+        }
+        else
+        {
+            seats[0].key = lan::randomToken();
+            if (seats[0].key.empty()) { fail("Cannot create a private host seat."); return; }
+            localId = 1;
+            playerMask = 1;
+            identities[0] = localIdentity;
+            identities[0].id = 1;
+        }
         std::uint32_t index;
         if (addresses.empty()) addresses=localAddresses(index);
         nextHeartbeat = Clock::now();
-        state = State::Hosting; localId = 1; playerMask = 1;
-        identities[0] = localIdentity;
-        identities[0].id = 1;
+        state = State::Hosting;
         message = "Hosting a LAN lobby. Waiting for players...";
         publish(automatic ? lan::Role::Automatic : lan::Role::Host);
     }
     void retry()
     {
+        // The display has no seat to recover. Never use an old player ticket
+        // here, even if this machine played in a previous session.
+        if (state == State::Hosting && !hostId)
+        {
+            fail("Shared display disconnected. Continue on the backup device if recovery succeeds.");
+            return;
+        }
         // Discard unsent intents and partial snapshots. Never fall back to JOIN or an election.
         clear();
         resuming = true;
@@ -1649,7 +1671,8 @@ struct LanLobby::Impl
                 int required = 0, wait = 0;
                 if (!localId || pendingReady || pendingSetup || pendingBoard || !readRevision(packet, generation)
                     || !(packet >> missing >> required >> wait) || packet >> extra
-                    || (missing & ~playerMask) || (missing & ((1u << (hostId-1)) | (1u << (localId-1))))
+                    || (missing & ~playerMask) || (missing & (1u << (localId-1)))
+                    || (hostId && (missing & (1u << (hostId-1))))
                     || (!started && missing) || required < 0 || required > maxPlayers
                     || (required && !(missing & (1u << (required-1)))) || (wait != 0 && (wait != 1 || !required)))
                 { fail("Invalid connection status."); return; }
@@ -1882,7 +1905,7 @@ struct LanLobby::Impl
             std::uint64_t matchRev = 0;
             if (!(packet >> id >> playing >> mask) || !readRevision(packet, revision) || !readRevision(packet, matchRev)
                 || magic != "CSF25" || kind != "STATE" || id < 1 || id > maxPlayers
-                || (playing != 0 && playing != 1) || mask > 63 || id == hostId || !(mask & (1u << (hostId-1)))
+                || (playing != 0 && playing != 1) || mask > 63 || id == hostId || (hostId && !(mask & (1u << (hostId-1))))
                 || !(mask & (1u << (id - 1))) || (playing && std::popcount(mask) < minPlayers)
                 || (authenticated && id != ticket.id) || (localId != 0 && localId != id))
             { fail("Invalid response from the LAN host. Try again."); return; }
@@ -1980,6 +2003,16 @@ void LanLobby::hostGame()
 {
     impl->clear();
     impl->host();
+}
+void LanLobby::hostParty()
+{
+    impl->clear();
+    impl->host(true);
+}
+LanLobby::Interface LanLobby::interfaceMode() const
+{
+    if (impl->hostId) return Interface::Standard;
+    return impl->state == State::Hosting ? Interface::Display : Interface::Controller;
 }
 const std::string& LanLobby::discoveryError() const { return impl->discoveryWarning; }
 std::uint16_t LanLobby::listeningPort() const { return impl->state==State::Hosting && !impl->expired() ? impl->gamePort : 0; }
@@ -2275,6 +2308,7 @@ bool LanLobby::requestTurnAction(TurnAction kind, int target, const ResourceHand
 { return requestTurnAction(TurnRequest{kind, target, discard}); }
 bool LanLobby::requestTurnAction(const TurnRequest& request)
 {
+    if (!impl->localId) return false;
     if (migrating() || pausedFor() || impl->resuming || placementPending() || !impl->turn || !impl->draft) return false;
     if (request.action==TurnAction::Roll || request.action==TurnAction::ShakeMothership ||
         (request.action==TurnAction::ChooseEncounter && impl->turn->automaticAction(*impl->draft))) return false;
@@ -2296,6 +2330,7 @@ bool LanLobby::requestTurnAction(const TurnRequest& request)
 }
 bool LanLobby::requestSetupAction(SetupAction kind, board::VertexCoord node, int value)
 {
+    if (!impl->localId) return false;
     if (migrating() || pausedFor() || impl->resuming || placementPending()) return false;
     if (!impl->started || !impl->draft) { impl->placementError = "Starting setup is not active."; return false; }
     const auto& draft = *impl->draft;
@@ -2369,7 +2404,7 @@ const std::optional<board::BoardDefinition>& LanLobby::selectedBoard() const { r
 const std::string& LanLobby::boardError() const { return impl->boardError; }
 bool LanLobby::setIdentity(const std::string& name, PlayerColor color)
 {
-    if (impl->started || !validName(name)) return false;
+    if (impl->started || interfaceMode() == Interface::Display || !validName(name)) return false;
     if (impl->localIdentity.name == name && impl->localIdentity.color == color) return true;
     impl->localIdentity.name = name;
     impl->localIdentity.color = color;

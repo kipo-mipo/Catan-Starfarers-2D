@@ -24,12 +24,15 @@ class MatchStateObserver
 public:
     void reset();
     void observe(std::uint64_t match, int local, const StartingColonyDraft&, const MatchTurnController*, const PublicMatchSetup* = nullptr);
+    // Shared screens only observe committed board changes and public results.
+    void observeDisplay(std::uint64_t match, const StartingColonyDraft&, const MatchTurnController*, const PublicMatchSetup&);
     const std::deque<ResourceUpdate>& resources() const { return resources_; }
     const std::deque<PublicActivity>& activity() const { return activity_; }
     const std::set<int>& changedPlayers() const { return changedPlayers_; }
 private:
     std::uint64_t match_ = 0, revision_ = 0;
     int local_ = 0;
+    int lastRollTurn_ = 0;
     std::optional<ResourceHand> hand_;
     BoardState board_;
     std::map<int, MatchPlayerState> players_;

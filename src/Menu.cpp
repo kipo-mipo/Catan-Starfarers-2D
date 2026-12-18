@@ -29,7 +29,7 @@ void Game::renderMobileLobby()
     }
     box(renderer,{524,32,376,256},navy,line);
     const bool joined=lobby.state()==LanLobby::State::Joined;
-    text(renderer,{548,48,328,42},joined?"Connected to host":"LAN Multiplayer",28,cyan);
+    text(renderer,{548,48,328,42},controller()?"Party controller":joined?"Connected to host":"LAN Multiplayer",28,cyan);
     if (!joined)
     {
         wrap(renderer,{548,100,328,160},lobby.discoveryError().empty()?lobby.status():lobby.discoveryError(),21,muted);
@@ -110,16 +110,17 @@ void Game::renderLobby()
         controlsButton.render(r);
         quitButton.render(r);
         hostButton.render(r);
+        partyButton.render(r);
         joinButton.render(r);
         if (state==LanLobby::State::Error)
-            wrap(r,mobile?SDL_FRect{500,395,430,100}:SDL_FRect{x,616,560,90},"Connection error   /   "+lobby.status(),19,gold);
+            wrap(r,mobile?SDL_FRect{500,422,430,94}:SDL_FRect{x,616,560,90},"Connection error   /   "+lobby.status(),19,gold);
         return;
     }
     if (mobile && state!=LanLobby::State::Hosting) { renderMobileLobby(); return; }
     fill(r,{0,0,1280,720},{5,13,27,173});
     const bool host=state==LanLobby::State::Hosting;
     const bool joined=state==LanLobby::State::Joined;
-    text(r,{60,34,500,56},"LAN lobby",40);
+    text(r,{60,34,500,56},sharedDisplay()?"Party display":controller()?"Party controller":"LAN lobby",40);
     if (host)
     {
         text(r,{312,34,554,56},std::string("Hosting   /   ")+LanLobby::protocol+"   /   TCP "+hostEndpoint(),22,cyan,Align::Right);
@@ -144,7 +145,8 @@ void Game::renderLobby()
         if (p.id==lobby.hostPlayerId()) text(r,{428,y,64,56},"HOST",16,gold);
         if (p.id==lobby.localPlayerId()) text(r,{506,y,50,56},"YOU",16,cyan);
     }
-    editLobbyProfile.render(r);
+    if (sharedDisplay()) text(r,{320,109,250,38},"No local seat",18,muted,Align::Right);
+    else editLobbyProfile.render(r);
     leaveButton.render(r);
     if (!host && !joined) return;
     boardSelectionPanel.render(r,lobby);
@@ -169,6 +171,7 @@ void Game::renderLobby()
     else wrap(r,{620,568,600,64},host && !plan.valid ? plan.error : lobby.status(),19,host?gold:muted);
     if (!lobby.setupError().empty()) wrap(r,{60,640,1160,70},lobby.setupError(),17,gold);
     else if (!lobby.discoveryError().empty()) wrap(r,{60,640,1160,70},lobby.discoveryError(),19,gold);
+    else if (sharedDisplay()) text(r,{60,640,1160,48},"On each controller, choose Play LAN Multiplayer or Join by IP. Keep this display connected.",20,cyan);
     else if (mobile && host) text(r,{60,640,1160,48},"Keep the app open while hosting. Backgrounding interrupts connections.",20,gold);
     else if (lobby.canStart()) text(r,{620,642,600,32},"Ready to start",17,cyan,Align::Center);
     settingsPanel.render(r);

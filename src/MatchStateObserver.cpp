@@ -47,6 +47,45 @@ void MatchStateObserver::add(int player, std::string description, int partner)
     if (activity_.size() > 64) activity_.pop_back();
     changedPlayers_.insert(player);
 }
+void MatchStateObserver::observeDisplay(std::uint64_t match, const StartingColonyDraft& state,
+    const MatchTurnController* turn, const PublicMatchSetup& view)
+{
+    if (match != match_ || local_) reset();
+    if (match_ == match && state.revision() <= revision_) return;
+    match_ = match;
+    changedPlayers_.clear();
+    const auto& board = state.boardState();
+    // Keep this list explicit. The player feed also describes trade replies,
+    // encounter outcomes and card choices that don't belong on the TV.
+    if (turn && turn->total() && lastRollTurn_ != turn->turnNumber())
+    {
+        lastRollTurn_ = turn->turnNumber();
+        add(turn->pilot1(), "rolled " + std::to_string(turn->total()) + " on turn " + std::to_string(lastRollTurn_) + ".");
+    }
+    if (turn)
+        for (const auto& trade : turn->recentTrades())
+            if (trade.revision > revision_) add(trade.agreement.active,"completed a trade with",trade.agreement.partner);
+    for (const auto& [node, settlement] : board.settlements())
+    {
+        const auto old = board_.settlements().find(node);
+        if (old == board_.settlements().end() || old->second.type != settlement.type)
+            add(settlement.ownerPlayerId,settlement.type == SettlementType::Colony ? "established a colony." : "built a spaceport.");
+    }
+    for (const auto& ship : board.shipHistory())
+    {
+        const auto* old = board_.historicalShip(ship.id);
+        if (!old) add(ship.ownerPlayerId,"launched a ship.");
+        else if (old->position != ship.position) add(ship.ownerPlayerId,"moved a ship.");
+    }
+    for (const auto& [dock, station] : board.tradeStations())
+        if (!board_.tradeStations().contains(dock)) add(station.ship.ownerPlayerId,"built a trade station.");
+    for (const auto& [center, record] : view.discovery.records())
+        if (discoveries_.insert(center).second) add(record.player,"discovered a sector.");
+    if (turn && turn->winner(state)) add(turn->winner(state),"won the game!");
+    revision_ = state.revision();
+    board_ = board;
+}
+
 void MatchStateObserver::observe(std::uint64_t match, int local, const StartingColonyDraft& state, const MatchTurnController* turn, const PublicMatchSetup* view)
 {
     if (match_ != match || local_ != local || (!players_.empty() && players_.size() != state.players().size()))

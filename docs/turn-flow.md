@@ -58,7 +58,15 @@ as normal play. The UI shows public counts and the local player's own hand.
 Each new seat receives a 256-bit random key in a private SEAT message. A
 client proves receipt before joining the roster. Before match start an empty
 slot is reusable and assignment replaces its key. After start, fresh JOIN
-requests cannot claim seats. The original host also has a private seat key.
+requests cannot claim seats. A playing host also has a private seat key.
+
+Party Mode uses the same CSF25 messages. A zero host ID in ROUTE marks a
+seatless display. Only authenticated player IDs 1–6 appear in the roster,
+presence masks, recovery seats and turn order. Controllers learn their role
+from ROUTE on both join and resume. A display has no seat key and never
+resumes as a player. On backup promotion the new host advertises its own
+positive seat ID and everyone returns to the full interface. Use matching
+builds for Party Mode because older CSF25 clients reject host ID zero.
 
 RESUME supplies a seat number and fresh nonce. CHALLENGE adds a fresh host
 nonce. Both sides authenticate the nonce pair with HMAC-SHA256 using different

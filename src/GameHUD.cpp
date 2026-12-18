@@ -42,8 +42,19 @@ void GameHUD::update(float seconds, const LanLobby& lobby, const MatchStateObser
 {
     if (!lobby.colonyDraft()) return;
     advancePresentation(seconds);
-    observePresentation(lobby);
+    if (lobby.interfaceMode()!=LanLobby::Interface::Controller) observePresentation(lobby);
     const auto& state = *lobby.colonyDraft();
+    if (lobby.interfaceMode()==LanLobby::Interface::Display)
+    {
+        highlight = std::max(0.f,highlight-seconds);
+        if (revision != state.revision())
+        {
+            revision=state.revision();
+            highlight=.8f;
+            activityIndex=0;
+        }
+        return;
+    }
     const int local = lobby.localPlayerId();
     choosing = lobby.turn() && (lobby.turn()->pendingDiscards().contains(local)
         || (lobby.turn()->step() == ProductionStep::Steal && lobby.turn()->decisionPlayer()==local));
@@ -242,6 +253,22 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
                 : "Starting hand pending",16,ink,Align::Center);
         }
     }
+    if (lobby.interfaceMode()==LanLobby::Interface::Controller)
+    {
+        const int local=lobby.localPlayerId();
+        const auto& equipment=state.players().at(local).equipment;
+        const float h=l.players.h, step=(l.players.w-310)/6;
+        for (const auto& p : roster) if (p.id==local)
+            ui::identity(r,{12,0,step*2,h},p.name,{p.color.r,p.color.g,p.color.b,255});
+        text(r,{12+step*2,0,step,h},to_string(state.setupVictoryPoints(local))+" VP",19,gold,Align::Center);
+        for (int i=0;i<3;++i)
+        {
+            const float x=12+(3+i)*step;
+            art::icon(r,static_cast<art::Icon>(i),{x,h/2-20,40,40});
+            text(r,{x+42,0,step-44,h},to_string(equipment[i]),22);
+        }
+        return;
+    }
     for (int i=0;i<static_cast<int>(roster.size());++i)
     {
         const auto& p=roster[i];
@@ -289,6 +316,72 @@ void GameHUD::render(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobb
     }
 }
 
+void GameHUD::controllerHome(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby,
+    const LocalActionContext& actions) const
+{
+    art::stars(r,l.board);
+    const float x=l.board.w/2, y=l.board.y+l.board.h/2;
+    const std::string who=name(lobby,actions.decisionPlayer);
+    const auto& turn=lobby.turn();
+    const bool offer=actions.respondTrade &&
+        turn->pendingTrade()->responses.at(lobby.localPlayerId()).status==PlayerTradeStatus::Waiting;
+    const auto title=actions.tradeAndBuild ? "Your turn" : actions.pending ? "Sending action" :
+        offer ? "Trade offer" : "Waiting";
+    text(r,{x-320,y-90,640,48},title,32,cyan,Align::Center);
+    const auto message=actions.tradeAndBuild ? "Trade, build or finish this phase." :
+        actions.respondTrade && !offer ? "Waiting for the trade to finish." :
+        !actions.pending && turn && turn->encounter().active() && !actions.encounter &&
+            actions.decisionPlayer==lobby.localPlayerId() ? "Resolving the encounter..." :
+        actions.message(who,lobby.localPlayerId());
+    text(r,{x-340,y-42,680,42},message,22,ink,Align::Center);
+    if (!actions.tradeAndBuild)
+        text(r,{x-320,y+24,640,40},"Your next decision will appear here.",18,muted,Align::Center);
+}
+
+void GameHUD::display(SDL_Renderer* r, const MatchLayout& l, const LanLobby& lobby,
+    const MatchStateObserver& observer) const
+{
+    const auto& state=*lobby.colonyDraft();
+    const auto& turn=lobby.turn();
+    const auto actions=LocalActionContext::query(state,turn ? &*turn : nullptr,0,false);
+    auto roster=lobby.roster();
+    std::stable_sort(roster.begin(),roster.end(),[&](const auto& a,const auto& b) {
+        return state.setupVictoryPoints(a.id)>state.setupVictoryPoints(b.id);
+    });
+    fill(r,l.players,navy);
+    for (int i=0;i<int(roster.size());++i)
+    {
+        const auto& p=roster[i];
+        const auto b=l.player(i,int(roster.size()));
+        const SDL_Color color{p.color.r,p.color.g,p.color.b,255};
+        const bool active=p.id==actions.decisionPlayer;
+        box(r,b,active ? SDL_Color{31,53,74,255} : panel,active ? color : line);
+        fill(r,{b.x,b.y,5,b.h},color);
+        text(r,{b.x+14,b.y,b.w-22,b.h/2},p.name,20);
+        text(r,{b.x+14,b.y+b.h/2,b.w-22,b.h/2},to_string(state.setupVictoryPoints(p.id))+" VP",19,gold);
+    }
+    fill(r,l.bar,navy);
+    const std::string title=turn ? "Turn "+to_string(turn->turnNumber())+"   /   "+phase(lobby) :
+        "Setup   /   "+actions.activity;
+    const auto actor=actions.decisionPlayer ? name(lobby,actions.decisionPlayer) : "All players";
+    const auto dice=turn && turn->total() ? "    /    Dice  "+to_string(turn->total()) : "";
+    text(r,{18,l.bar.y,l.fit.x-32,l.bar.h},title+"    /    "+actor+dice,21,cyan);
+
+    const auto& events=observer.activity();
+    const auto b=l.activity;
+    fill(r,b,navy);
+    text(r,{16,b.y,134,b.h},"Turn history",20,cyan);
+    if (events.empty()) text(r,{166,b.y,b.w-184,b.h},"Waiting for the first move",18,muted);
+    const float step=b.h/l.activityRows;
+    for (int i=0;i<l.activityRows && i+activityIndex<int(events.size());++i)
+    {
+        const auto& e=events[activityIndex+i];
+        const auto lineText=name(lobby,e.player)+" "+e.description+(e.partner ? " "+name(lobby,e.partner) : "");
+        text(r,{166,b.y+i*step,b.w-192,step},lineText,19,i ? muted : ink);
+    }
+    scrollbar(r,b,activityIndex,l.activityRows,int(events.size()));
+}
+
 void GameHUD::observePresentation(const LanLobby& lobby)
 {
     const auto& t=lobby.turn();
@@ -319,7 +412,9 @@ void GameHUD::observePresentation(const LanLobby& lobby)
         p.duration=2.4f;
         p.localSpeed=t->flightSpeed(lobby.localPlayerId());
     }
-    if (flight.turn==p.turn)
+    // Encounter outcomes include private decisions. The display only
+    // animates the public dice and mothership results.
+    if (lobby.interfaceMode()!=LanLobby::Interface::Display && flight.turn==p.turn)
         for (const auto& record : t->encounter().history)
         {
             if (record.revision<=p.revision || record.outcome=="Initial choice committed." ||

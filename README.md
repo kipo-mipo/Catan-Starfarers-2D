@@ -34,6 +34,31 @@ automatic Flight completion, touch input and reproducible screenshots.
 The [mobile roadmap](docs/mobile-integration-roadmap.md) describes packaging,
 LAN permissions and the remaining device work. Windows remains the verified target.
 
+## Experimental Party Mode
+
+1. On the computer connected to the TV, choose **Host Party Mode (beta)**.
+   Keep this instance open. It hosts the match and takes no player seat.
+2. Use the same Party Mode build on each of 2–6 controllers. Join with
+   **Play LAN Multiplayer** or **Join by IP**. Each device gets one seat.
+3. Select the board, match settings and **Start Match** on the shared display.
+
+The shared screen shows the discovered board, standings, current activity,
+dice and mothership animations. Scroll the history at the bottom for earlier
+moves. Pan, zoom and **Fit Board** affect only that screen.
+
+Your controller shows your hand, equipment and score. Open **Production**
+for potential yields by roll. **View Board** lets you inspect the map while
+waiting. Required choices, new trade offers and map selections open automatically.
+For construction, choose **Build / Upgrade** and then the piece to place.
+Use **Controller** to leave an optional map view. The normal **Host LAN Game**
+and automatic hosting options still use the full interface.
+
+Controller seats support the usual pause and rejoin flow. The display has no
+player ticket. If a backup takes over after the display disconnects, players
+continue in the standard interface. This prototype cannot reattach the TV
+mid-match. As with standard LAN play, use trusted devices. The display host
+and backup hold authoritative private state in memory.
+
 ## Finishing a match
 
 At victory, **Game Over** shows the winner's name, color, points and target on

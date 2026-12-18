@@ -107,7 +107,7 @@ struct GameBoardIntegrationTest
     }
     void start()
     {
-        pump([&] { return host().canStart() && host().roster().size() == games.size(); });
+        pump([&] { return host().canStart() && int(host().roster().size()) == config.players; });
         check(host().setSettings(config.settings()) && host().startMatch(config.seed),"Start seeded match");
         converge(0);
         for (const auto& game : games)
@@ -166,7 +166,7 @@ struct GameBoardIntegrationTest
             check(game.shipActions && !peer.placementPending() && peer.colonyDraft()->revision()==revision,"Disabled action cannot submit");
         }
         const auto prefix="mobile-"+std::to_string(config.players);
-        capture(game,prefix+(!paid ? "-launch" : other.isVisible() ? "-build" : "-one-ship"));
+        capture(game,(game.controller()?"party-":"")+prefix+(!paid ? "-launch" : other.isVisible() ? "-build" : "-one-ship"));
         // A second finger over a button must suppress the pending tap.
         const auto center=choice().center();
         const auto finger=[&](SDL_EventType event,SDL_FingerID id,float x) {
@@ -331,10 +331,32 @@ struct GameBoardIntegrationTest
         converge(revision);
     }
 
+    void joinParty()
+    {
+        auto display=std::make_unique<Game>(static_cast<std::uint16_t>(45930+config.players));
+        check(display->init(),"Initialize party display");
+        games.insert(games.begin(),std::move(display));
+        auto& tv=*games.front();
+        tap(tv,tv.partyButton.center());
+        check(tv.sharedDisplay() && !host().localPlayerId() && !host().hostPlayerId() &&
+            host().roster().empty() && !host().canStart() && !host().setIdentity("TV",{}),"Seatless display");
+        for (int i=1;i<=config.players;++i)
+        {
+            auto& game=*games[i];
+            if (i==1) game.lobby.begin();
+            else game.lobby.joinDirect("127.0.0.1",std::to_string(host().listeningPort()));
+            pump([&] { return game.lobby.state()==LanLobby::State::Joined; });
+            check(game.controller() && game.lobby.localPlayerId()==i && !game.lobby.hostPlayerId(),
+                "Party role and seat from authenticated host route");
+            if (i==1) check(!host().canStart(),"Display cannot satisfy minimum player count");
+        }
+        capture(tv,"party-lobby-"+std::to_string(config.players));
+    }
+
     void setup(bool direct=false)
     {
         if (direct) joinByTouch();
-        else
+        else if (!games.front()->sharedDisplay())
         {
             host().begin();
             pump([&] { return host().state() == LanLobby::State::Hosting; });
@@ -351,6 +373,21 @@ struct GameBoardIntegrationTest
             capture(*games.front(),"lobby-six");
         }
         start();
+        if (games.front()->sharedDisplay())
+        {
+            auto& tv=*games.front();
+            auto& idle=owner(host().colonyDraft()->activePlayer()==1 ? 2 : 1);
+            check(!idle.showBoard() && !host().requestColony(setupSite(*host().colonyDraft())),
+                "Waiting controller and no local placement on display");
+            tap(idle,idle.boardToggle.center());
+            check(idle.showBoard(),"Waiting controller inspects board");
+            tap(idle,idle.boardToggle.center());
+            check(!idle.showBoard(),"Return to controller");
+            tap(tv,tv.menuButton.center());
+            check(tv.popup==Game::Popup::Menu,"Shared menu");
+            tap(tv,tv.closeButton.center());
+            check(tv.popup==Game::Popup::None,"Close shared menu");
+        }
         std::set<MatchSetupPhase> interrupted;
         while (!host().turn())
         {
@@ -359,10 +396,33 @@ struct GameBoardIntegrationTest
             const auto& s = *host().colonyDraft();
             const auto revision = s.revision();
             auto& peer = owner(s.activePlayer()).lobby;
+            if (games.front()->sharedDisplay())
+            {
+                const auto& active=owner(s.activePlayer());
+                check(s.phase()==MatchSetupPhase::StartingMothershipUpgrades ?
+                    active.popup==Game::Popup::Decision : active.showBoard(),"Automatic private setup prompt");
+            }
             bool ok = false;
             switch (s.phase())
             {
-            case MatchSetupPhase::StartingColonies: ok = peer.requestColony(setupSite(s)); break;
+            case MatchSetupPhase::StartingColonies:
+                if (games.front()->sharedDisplay() && !revision)
+                {
+                    auto& tv=*games.front();
+                    auto& active=owner(s.activePlayer());
+                    const auto before=frame(tv);
+                    const auto point=active.boardRenderer.toScreen(BoardRenderer::world(setupSite(s)),active.layout.board);
+                    tap(active,{float(point.x),float(point.y)});
+                    check(active.confirmation && !peer.placementPending(),"Private colony preview");
+                    const auto after=frame(tv);
+                    check(before->pitch==after->pitch && before->h==after->h &&
+                        std::memcmp(before->pixels,after->pixels,before->h*before->pitch)==0,
+                        "A tentative colony must not change the shared screen");
+                    tap(active,active.confirmation->center());
+                    ok=peer.placementPending();
+                }
+                else ok=peer.requestColony(setupSite(s));
+                break;
             case MatchSetupPhase::StartingSpaceports: ok = peer.requestStartingSpaceport(setupSite(s)); break;
             case MatchSetupPhase::StartingShips:
                 if (owner(s.activePlayer()).mobile)
@@ -1085,13 +1145,48 @@ struct GameBoardIntegrationTest
         }
     }
 
+    void checkParty(const TurnRequest& request, Game& active)
+    {
+        auto& tv=*games.front();
+        check(!tv.hud.hand && tv.observer.resources().empty() && tv.popup==Game::Popup::None &&
+            !tv.confirmation && !tv.shipActions && !tv.turnPanel.action_.isVisible() &&
+            tv.hud.presentation.kind!=GameHUD::Event::Outcome && !host().requestTurnAction(request),
+            "Display is read-only and has no hand, choice panel or encounter outcome");
+        for (const auto& event:tv.observer.activity())
+            check(event.description.find("offer")==std::string::npos && event.description.find("claimed")==std::string::npos
+                && event.description.find("cards")==std::string::npos,"Private detail on display");
+        const auto actions=active.turnPanel.context(active.lobby);
+        if (actions.discard || actions.steal || actions.friendshipChoice || actions.relief ||
+            (actions.encounter && !active.turnPanel.choosingShip(active.lobby)))
+            check(active.popup==Game::Popup::Decision,"Automatic private decision panel");
+        if (actions.movement || (actions.encounter && active.turnPanel.choosingShip(active.lobby)))
+            check(active.showBoard() && active.popup==Game::Popup::None,"Automatic map prompt");
+        if (request.action==Action::AcceptPlayerTrade || request.action==Action::CounterPlayerTrade ||
+            request.action==Action::FinalizePlayerTrade)
+            check(active.popup==Game::Popup::Trade,"Automatic private trade panel");
+    }
+
     void run(bool direct=false)
     {
         setup(direct);
+        const bool party=games.front()->sharedDisplay();
         for (auto& game : games)
-            if (!direct && game->mobile) preview(*game,false);
+            if (!direct && !party && game->mobile) preview(*game,false);
+        if (party)
+        {
+            interruptPhone();
+            auto& idle=*games.back();
+            check(idle.controller() && !idle.showBoard(),"Rejoin restores controller mode");
+            capture(idle,"party-waiting-"+std::to_string(config.players));
+            tap(idle,idle.productionButton.center());
+            check(idle.popup==Game::Popup::Production,"Private production overview");
+            idle.render();
+            tap(idle,idle.closeButton.center());
+            capture(*games.front(),"party-display-"+std::to_string(config.players));
+        }
         for (auto& game : games)
         {
+            if (game->sharedDisplay()) continue;
             const auto& lobby = game->lobby;
             const auto& turn = *lobby.turn();
             const auto context = game->turnPanel.context(lobby);
@@ -1134,6 +1229,17 @@ struct GameBoardIntegrationTest
             auto& game = owner(id);
             auto& peer = game.lobby;
             const auto request = decide(*peer.turn(),*peer.colonyDraft(),game.matchBoard.data()->topology,*peer.matchSetup());
+            if (party)
+            {
+                checkParty(request,game);
+                if (!actions.contains(request.action))
+                {
+                    games.front()->render();
+                    game.render();
+                    if (request.action==Action::ProposePlayerTrade)
+                        capture(game,"party-actions-"+std::to_string(config.players));
+                }
+            }
             if (direct && interrupted.insert(request.action).second) interruptPhone();
             trace.begin(request,id);
             actions.insert(request.action);
@@ -1180,12 +1286,12 @@ struct GameBoardIntegrationTest
                 check(id == winner && host().colonyDraft()->setupVictoryPoints(winner) >= config.target,
                     "Winning request did not earn the configured score");
                 check(beforeVP < config.target,"Already winning before authoritative commit");
-                check(request.action == (games.size()==6 ? Action::BuildSpaceport : Action::FoundColony),
+                check(request.action == (config.players==6 ? Action::BuildSpaceport : Action::FoundColony),
                     "Unexpected LAN victory path");
             }
         }
         const auto& s = *host().colonyDraft();
-        std::cout << "LAN players=" << games.size() << " completed=" << host().turn()->turnNumber()-1
+        std::cout << "LAN players=" << config.players << " completed=" << host().turn()->turnNumber()-1
             << " actions=" << trace.accepted << " revision=" << s.revision() << " winner=" << host().turn()->winner(s)
             << " stations=" << s.boardState().tradeStationCount() << " actions:";
         for (auto a : actions) std::cout << " " << int(a);
@@ -1193,9 +1299,20 @@ struct GameBoardIntegrationTest
         check(host().turn()->turnNumber() >= 3 && host().turn()->playerTradeCount() && s.builtShipCount()
             && actions.contains(Action::ChooseEncounter) && actions.contains(Action::MoveShip)
             && host().matchSetup()->sectors.size() < host().selectedBoard()->sectors.size(),"Incomplete LAN lifecycle or missing fog");
-        if (games.size() == 2) check(actions.contains(Action::ClaimFriendshipCard),"Missing LAN station and claim");
-        if (games.size() == 6) check(host().turn()->turnNumber() >= 7 && actions.contains(Action::CounterPlayerTrade)
+        if (config.players == 2) check(actions.contains(Action::ClaimFriendshipCard),"Missing LAN station and claim");
+        if (config.players == 6) check(host().turn()->turnNumber() >= 7 && actions.contains(Action::CounterPlayerTrade)
             && actions.contains(Action::BuildSpaceport),"Expected full extension rotation, counter and Spaceport");
+        if (party)
+        {
+            auto& tv=*games.front();
+            check(int(tv.results->rows_.size())==config.players && tv.observer.activity().front().description=="won the game!",
+                "Public standings and victory");
+            tv.render();
+            tap(tv,tv.results->toggle_.center());
+            tv.render();
+            check(tv.results->viewingBoard(),"Final public board");
+            return;
+        }
         if (direct)
         {
             auto& phone=*games.back();
@@ -1248,7 +1365,9 @@ try
         hostPilot.stealing(true);
     }
     const bool direct=argc==4 && std::string_view(argv[3])=="direct";
-    GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2],argc==3 && std::stoi(argv[1])==2,direct);
+    const bool party=argc==4 && std::string_view(argv[3])=="party";
+    GameBoardIntegrationTest test(std::stoi(argv[1]),argv[2],party || (argc==3 && std::stoi(argv[1])==2),direct);
+    if (party) { test.joinParty(); test.run(); return 0; }
     try { if (argc == 3 || direct) test.run(direct); else if (std::string_view(argv[3])=="cargo") test.encounterUI(7); else if (std::string_view(argv[3])=="storm") test.encounterUI(8); else if (std::string_view(argv[3])=="steal") test.stealing(); else test.broadcast(); }
     catch (...)
     {

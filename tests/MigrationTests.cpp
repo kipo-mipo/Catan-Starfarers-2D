@@ -89,6 +89,29 @@ void termination()
     },"Host edits its own seat after reset");
 }
 
+void lostDisplay()
+{
+    LanLobby display(port), first(port), second(port);
+    const std::vector<LanLobby*> all{&display,&first,&second};
+    display.hostParty();
+    join(display,first,1,all);
+    join(display,second,2,all);
+    check(display.setBoard(board::BoardSerializer::load("assets/boards/classic.json")) &&
+        display.startMatch(42),"Start party migration");
+    pump(all,[&]{ return display.backupReady() && first.backupReady() && second.backupPlayerId()==1; },
+        "Party checkpoint replicated");
+    const auto roster=display.roster();
+    const auto match=display.matchId();
+    display.suspend();
+    check(!display.listeningPort() && !display.rejoining(),"Display cannot resume a private seat");
+    pump({&first,&second},[&]{
+        return first.state()==State::Hosting && first.backupReady() && second.matchStarted() && !first.pausedFor();
+    },"Controller takeover after losing the display");
+    check(first.interfaceMode()==LanLobby::Interface::Standard && second.interfaceMode()==LanLobby::Interface::Standard &&
+        second.hostPlayerId()==1 && first.matchId()==match && second.matchId()==match && first.roster()==roster,
+        "Resume standard play without a missing display seat");
+}
+
 void lostBackup()
 {
     LanLobby host(port), observer(port);
@@ -206,6 +229,7 @@ int main()
 try
 {
     termination();
+    lostDisplay();
     lostBackup();
     repeatedMigration();
     std::cout << "Host migration checks passed\n";
